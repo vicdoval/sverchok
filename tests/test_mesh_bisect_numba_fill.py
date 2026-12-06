@@ -68,13 +68,15 @@ class TestNumbaClassificationFill(unittest.TestCase):
                              patch.object(core,'_boundary_loops',loops):
                             equal_result(self,expected,core.bisect_mesh(v,f,point,normal,**kw))
 
-    def test_nested_caps_still_rejected(self):
+    def test_nested_caps_match_numpy(self):
         v,f=prisms(70,(4,))
         for i in range(len(v)-8,len(v)):
             x,y,z=v[i];v[i]=((x-4*69)*.25,y*.25,z)
+        args=(v,f,(0,0,0),(0,0,1))
+        kw=dict(clear_inner=True,fill=True)
+        expected=core.bisect_mesh(*args,**kw)
         with patch.object(core,'_boundary_loops',jit.numba_boundary_loops):
-            with self.assertRaisesRegex(ValueError,'nested cut loops'):
-                core.bisect_mesh(v,f,(0,0,0),(0,0,1),clear_inner=True,fill=True)
+            equal_result(self,expected,core.bisect_mesh(*args,**kw))
 
     def test_prepared_multiple_planes(self):
         v,f=prisms(128,(4,8))

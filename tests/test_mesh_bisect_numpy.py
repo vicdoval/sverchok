@@ -178,12 +178,13 @@ class TestMeshBisect(unittest.TestCase):
         neg = bisect_mesh(v,f,(1.5,0,0),(1,0,0),clear_outer=True)
         self.assertAlmostEqual(area(neg.vertices,neg.faces),3.5)
 
-    def test_nested_capping_holes_rejected(self):
+    def test_nested_capping_holes(self):
         inner = V * 0.4
         verts = np.vstack((V,inner))
         faces = F + [[i+8 for i in reversed(f)] for f in F]
-        with self.assertRaisesRegex(ValueError,'nested cut loops'):
-            bisect_mesh(verts,faces,(0,0,0),(0,0,1),clear_inner=True,fill=True)
+        result = bisect_mesh(verts,faces,(0,0,0),(0,0,1),clear_inner=True,fill=True)
+        self.assertEqual(set(incidence(result.faces).values()), {2})
+        self.assertAlmostEqual(volume(result.vertices,result.faces), 4*(1-.4**3))
 
     def test_disconnected_caps(self):
         v = np.vstack((V + (-3,0,0), V + (3,0,0)))

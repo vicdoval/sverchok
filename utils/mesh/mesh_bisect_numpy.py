@@ -3,8 +3,8 @@
 
 Plane clipping preserves polygon faces (including n-gons) rather than
 triangulating them. Intersections are shared by all faces incident to an edge.
-Optional Fill caps simple closed loops after keeping a single side. Nested
-cap loops (holes) are deliberately rejected instead of filling the hole.
+Optional Fill caps closed loops after keeping a single side. Nested loops
+are triangulated with even/odd containment to preserve holes.
 """
 from __future__ import annotations
 
@@ -118,8 +118,25 @@ def _boundary_loops(faces, signed, threshold):
     return loops
 
 
+class _NestedCapLoopsError(ValueError):
+    """Internal signal that simple independent cap faces are insufficient."""
+
+
+def _nested_cap_faces(loops, projected, low, high, keep_positive):
+    try:
+        _check_cap_nesting(projected, low, high)
+    except _NestedCapLoopsError:
+        # Keep the optional triangulation algorithm out of the hot path.
+        try:
+            from .mesh_bisect_caps import triangulate_nested_loops
+        except ImportError:
+            from mesh_bisect_caps import triangulate_nested_loops
+        return triangulate_nested_loops(loops, projected, keep_positive)
+    return None
+
+
 def _cap_loops(faces, coords, signed, normal, threshold, keep_positive):
-    """Cap boundary loops that lie on the cut plane, rejecting nested rings."""
+    """Cap closed cut-plane loops, preserving holes in nested contours."""
     loops = _boundary_loops(faces, signed, threshold)
     if not loops:
         return []
@@ -132,7 +149,9 @@ def _cap_loops(faces, coords, signed, normal, threshold, keep_positive):
     if len(loops) < 16:
         low = np.asarray([poly.min(axis=0) for poly in projected])
         high = np.asarray([poly.max(axis=0) for poly in projected])
-        _check_cap_nesting(projected, low, high)
+        nested = _nested_cap_faces(loops, projected, low, high, keep_positive)
+        if nested is not None:
+            return nested
         desired = -normal if keep_positive else normal
         caps = []
         for ring in loops:
@@ -155,7 +174,9 @@ def _cap_loops(faces, coords, signed, normal, threshold, keep_positive):
             block = np.asarray([projected[i] for i in batch])
             low[batch] = block.min(axis=1)
             high[batch] = block.max(axis=1)
-    _check_cap_nesting(projected, low, high)
+    nested = _nested_cap_faces(loops, projected, low, high, keep_positive)
+    if nested is not None:
+        return nested
     # Positive half-space needs its cap facing -normal, negative needs +normal.
     desired = -normal if keep_positive else normal
     caps = list(loops)
@@ -186,7 +207,7 @@ def _check_cap_nesting(projected, low, high):
                 (low[:, 1] <= y) & (y <= high[:, 1]))
             for j in candidates:
                 if i != j and _point_inside_2d(poly[0], projected[j]):
-                    raise ValueError('Fill does not yet support nested cut loops (holes)')
+                    raise _NestedCapLoopsError('Fill detected nested cut loops (holes)')
         return
     span = high.max(axis=0) - low.min(axis=0)
     coverage = (high - low).sum(axis=0) / np.maximum(span, 1e-300)
@@ -214,7 +235,7 @@ def _check_cap_nesting(projected, low, high):
         for j in active:
             if i != j and lows[j] <= y <= highs[j]:
                 if _point_inside_2d(projected[i][0], projected[j]):
-                    raise ValueError('Fill does not yet support nested cut loops (holes)')
+                    raise _NestedCapLoopsError('Fill detected nested cut loops (holes)')
 
 
 def _is_concave(face, xyz, tolerance):
@@ -740,8 +761,7 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
             positive_flags, negative_flags = _dense_face_flags(sides, geometries_array)
         else:
             positive_flags, negative_flags = parallel_flags
-        if (geometries_array.shape[1] == 4 and len(polys) >= 64
-                and not (clear_inner and clear_outer)):
+        if geometries_array.shape[1] == 4 and len(polys) >= 64:
             crossing = positive_flags & negative_flags
             quad_concave_flags = np.zeros(len(polys), dtype=np.bool_)
             if np.any(crossing):
@@ -756,7 +776,6 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
             positive_flags, negative_flags, quad_concave_flags = \
                 _batch_face_flags_and_concavity(
                     xyz, sides, polys, threshold, cache=classification_cache,
-                    check_concavity=not (clear_inner and clear_outer),
                     face_flags=parallel_flags)
     else:
         positive_flags = negative_flags = None
@@ -791,8 +810,7 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
     def clip(face, positive):
         # For a crossing quad with strictly off-plane, distinct vertex IDs,
         # there can be no consecutive duplicates to remove. Concave quads
-        # are triangulated by the caller before clipping (except section-only,
-        # whose behavior remains unchanged).
+        # are triangulated by the caller before clipping.
         if len(face) == 4:
             a, b, c, d = face
             sa, sb, sc, sd = (side_values[a], side_values[b],
@@ -835,6 +853,8 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
 
     faces = []
     section_edges = set()
+    section_only = clear_inner and clear_outer
+    section_has_on_plane = section_only and (0 in sides)
     batch = _batch_clip_faces(polys, geometries_array, sides, positive_flags,
                               negative_flags, quad_concave_flags, n,
                               clear_inner, clear_outer)
@@ -857,17 +877,35 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
                         has_neg = True
                     if has_pos and has_neg:
                         break
-            if clear_inner and clear_outer:
-                # Keep only cut-plane geometry in this mode.
+            if section_only:
+                # A concave face may meet the plane in several disjoint
+                # intervals. Clip its ear triangles rather than introduce
+                # a fictitious edge across the gap.
                 if has_pos and has_neg:
-                    clipped = clip(source_face, True)
-                    for a, b in zip(clipped, clipped[1:] + clipped[:1]):
-                        if abs(signed_list[a]) <= threshold and abs(signed_list[b]) <= threshold:
-                            if a != b:
+                    concave = (bool(quad_concave_flags[face_index]) if
+                               quad_concave_flags is not None and len(source_face) == 4
+                               else _is_concave(source_face, xyz, threshold))
+                    pieces = (_earclip_face(source_face, xyz, threshold)
+                              if concave else [source_face])
+                    for piece in pieces:
+                        clipped = clip(piece, True)
+                        for a, b in zip(clipped, clipped[1:] + clipped[:1]):
+                            if (a != b and abs(signed_list[a]) <= threshold
+                                    and abs(signed_list[b]) <= threshold):
                                 section_edges.add(_edge(a, b))
+                        if section_has_on_plane:
+                            # Clipping may discard a two-vertex ring. Keep
+                            # existing on-plane edges even in that case.
+                            section_edges.update(
+                                _edge(a, b) for a, b in zip(piece, piece[1:] + piece[:1])
+                                if a != b and side_values[a] == side_values[b] == 0)
                 elif not has_pos and not has_neg:
                     section_edges.update(_edge(a, b) for a, b in
                                          zip(source_face, source_face[1:] + source_face[:1]))
+                elif section_has_on_plane:
+                    section_edges.update(
+                        _edge(a, b) for a, b in zip(source_face, source_face[1:] + source_face[:1])
+                        if a != b and side_values[a] == side_values[b] == 0)
                 continue
             if not has_pos and not has_neg:
                 faces.append(source_face)

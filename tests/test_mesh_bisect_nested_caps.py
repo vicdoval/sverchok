@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Standalone prototype: nested caps and geometric audit regressions."""
+"""Integrated nested caps and geometric audit regressions."""
 from collections import Counter
 import unittest
-from unittest.mock import patch
 import numpy as np
 from test_mesh_bisect_batch_fastpath import cube_grid
 from test_mesh_bisect_numpy import V,F,volume
@@ -71,9 +70,8 @@ class TestNestedCaps(unittest.TestCase):
         v=np.vstack((V,V*.4))
         f=F+[[i+8 for i in reversed(r)] for r in F]
         for positive in (False,True):
-            with patch.object(core,'_cap_loops',caps.cap_loops_with_holes):
-                result=core.bisect_mesh(v,f,(0,0,0),(0,0,1),clear_inner=positive,
-                                        clear_outer=not positive,fill=True)
+            result=core.bisect_mesh(v,f,(0,0,0),(0,0,1),clear_inner=positive,
+                                    clear_outer=not positive,fill=True)
             counts=Counter(core._edge(a,b) for r in result.faces for a,b in caps.edge_pairs(r))
             self.assertEqual(set(counts.values()),{2})
             self.assertAlmostEqual(volume(result.vertices,result.faces),4*(1-.4**3))
@@ -83,8 +81,7 @@ class TestNestedCaps(unittest.TestCase):
         for positive in (False,True):
             kw=dict(clear_inner=positive,clear_outer=not positive)
             raw=core.bisect_mesh(v,f,(0,0,0),(0,0,1),**kw)
-            with patch.object(core,'_cap_loops',caps.cap_loops_with_holes):
-                result=core.bisect_mesh(v,f,(0,0,0),(0,0,1),fill=True,**kw)
+            result=core.bisect_mesh(v,f,(0,0,0),(0,0,1),fill=True,**kw)
             np.testing.assert_array_equal(raw.vertices,result.vertices)
             self.assertEqual(raw.faces,result.faces[:len(raw.faces)])
             counts=Counter(core._edge(a,b) for r in result.faces for a,b in caps.edge_pairs(r))
@@ -94,6 +91,20 @@ class TestNestedCaps(unittest.TestCase):
                 p=result.vertices[t]
                 self.assertTrue(np.allclose(p[:,2],0))
                 self.assertGreater(np.cross(p[1]-p[0],p[2]-p[0])[2] * (-1 if positive else 1),0)
+
+    def test_prepared_nested_caps_and_independent_outputs(self):
+        v,f=torus()
+        prepared=core.PreparedBisectMesh(v,f)
+        for z in (.1,-.1,.2):
+            kw=dict(clear_inner=True,fill=True)
+            args=((0,0,z),(0,0,1))
+            expected=core.bisect_mesh(v,f,*args,**kw)
+            result=prepared.bisect(*args,**kw)
+            np.testing.assert_array_equal(result.vertices,expected.vertices)
+            np.testing.assert_array_equal(result.edges,expected.edges)
+            self.assertEqual(result.faces,expected.faces)
+            result.faces[-1][0]=-1
+            self.assertEqual(prepared.bisect(*args,**kw).faces,expected.faces)
 
     def test_nonfinite_plane_rejected(self):
         v,f=cube_grid(2)

@@ -83,8 +83,10 @@ class TestFillFast(unittest.TestCase):
         # Move the final prism inside the first, without sharing vertices.
         for i in range(len(v)-8,len(v)):
             x,y,z = v[i]; v[i] = ((x-4*69)*.25,y*.25,z)
-        with self.assertRaisesRegex(ValueError,'nested cut loops'):
-            core.bisect_mesh(v,f,(0,0,0),(0,0,1),clear_inner=True,fill=True)
+        result = core.bisect_mesh(v,f,(0,0,0),(0,0,1),clear_inner=True,fill=True)
+        incidence = Counter(core._edge(a,b) for face in result.faces
+                            for a,b in zip(face,face[1:]+face[:1]))
+        self.assertEqual(set(incidence.values()), {2})
 
     def test_open_seam_and_incidence(self):
         v, f = prisms(2,(4,))

@@ -41,6 +41,19 @@ try:
             [[V], [F], [[Matrix.Identity(4)]]])
         assert len(verts) == len(edges) == len(faces) == 1
         assert len(verts[0]) == 8 and len(faces[0]) == 6
+        # Hollow cube: the cap must have a hole, and the complete result
+        # must have exactly two incident faces on each undirected edge.
+        from collections import Counter
+        hollow_v = V + [tuple(.4*x for x in v) for v in V]
+        hollow_f = F + [[i+8 for i in reversed(f)] for f in F]
+        hv, he, hf = candidate.process_data(
+            [[hollow_v], [hollow_f], [[Matrix.Identity(4)]]])
+        assert len(hv[0]) == 16
+        incidence = Counter(tuple(sorted((a,b))) for face in hf[0]
+                            for a,b in zip(face,face[1:]+face[:1]))
+        assert set(incidence.values()) == {2}
+        cap = [face for face in hf[0] if all(abs(hv[0][i][2]) < 1e-8 for i in face)]
+        assert len(cap) == 8 and all(len(face) == 3 for face in cap)
         candidate.correct_output = 'FLAT'
         mats = [Matrix.Translation((0, 0, z)) for z in (-0.5, 0.5, 2.)]
         many = candidate.process_data([[V], [F], [mats]])

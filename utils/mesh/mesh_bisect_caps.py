@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Experimental NumPy-only triangulation of planar caps with holes.
+"""NumPy-only triangulation of planar caps with holes.
 
 Strictly disjoint simple contours are interpreted by even/odd nesting.
 No new vertices are introduced. A visibility bridge converts each hole to
 a weakly simple ring, then ear clipping and topology/area checks validate
 the triangulation. Invalid/touching contours are rejected, not filled.
-This module is not yet enabled in the production Bisect node.
+Loaded lazily by Bisect only when nested contours are detected.
 """
 from collections import Counter
 import numpy as np
@@ -233,30 +233,3 @@ def triangulate_nested_loops(loops, projected, keep_positive):
                 face=face[::-1]
             result.append([ids[v] for v in face])
     return result
-
-
-def cap_loops_with_holes(faces,coords,signed,normal,threshold,keep_positive):
-    """Prototype replacement for core._cap_loops, retaining ordinary caps."""
-    loops=core._boundary_loops(faces,signed,threshold)
-    if not loops:
-        return []
-    axis=np.eye(3)[np.argmin(np.abs(normal))]
-    u=np.cross(normal,axis)
-    u/=np.linalg.norm(u)
-    v=np.cross(normal,u)
-    projected=[np.column_stack((coords[r]@u,coords[r]@v)) for r in loops]
-    low=np.asarray([p.min(axis=0) for p in projected])
-    high=np.asarray([p.max(axis=0) for p in projected])
-    try:
-        core._check_cap_nesting(projected,low,high)
-    except ValueError as exc:
-        if 'nested cut loops' not in str(exc):
-            raise
-        return triangulate_nested_loops(loops,projected,keep_positive)
-    desired=-normal if keep_positive else normal
-    caps=[]
-    for ring in loops:
-        poly=coords[ring]
-        area=np.cross(poly,np.roll(poly,-1,axis=0)).sum(axis=0)
-        caps.append(ring[::-1] if np.dot(area,desired)<0 else ring)
-    return caps

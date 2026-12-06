@@ -40,7 +40,9 @@ Parameters
 ----------
 
 * **Inner / Outer:** control which half-spaces are removed.
-* **Fill:** cap simple, closed section loops when exactly one side is removed.
+* **Fill:** cap closed section loops when exactly one side is removed.
+  Nested contours preserve holes using triangulated caps; simple isolated
+  contours remain n-gons.
 * **Per Object:** match meshes and matrices one-to-one; otherwise evaluate each
   input mesh against every matrix independently.
 * **Clean Output:** omit empty results.
@@ -53,8 +55,11 @@ the legacy node for benchmarking.
 Limitations
 -----------
 
-* Fill supports simple loops. Nested loops (such as an annular cross section)
-  raise an explicit error rather than incorrectly filling holes.
+* Fill supports disjoint simple closed contours, including nested loops
+  (for example the annular section of a hollow tube). Containment uses
+  even/odd parity. Touching, intersecting or very near-degenerate contours
+  are not guaranteed to be supported. Complex nested caps can be slower
+  than simple caps.
 * Fill with neither side removed does not introduce overlapping caps; this
   differs from some legacy Bisect + Fill configurations.
 * Very near-degenerate geometry and non-manifold input can produce different
