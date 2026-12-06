@@ -18,6 +18,7 @@ from sverchok.utils.handle_blender_data import correct_collection_length
 from sverchok.utils.nodes_mixins.show_3d_properties import Show3DProperties
 import sverchok.utils.meshes as me
 from sverchok.utils.sv_logging import fix_error_msg
+from sverchok.utils.nodes_mixins.mesh_socket import SvMeshSocketMixin, mesh_input_mode_property
 
 class SV_PT_SvMeshViewerVieweportDsiplayOptionsMenu(bpy.types.Panel):
     bl_label = "Like Object Viewport Display properties"
@@ -77,7 +78,7 @@ class SV_PT_SvMeshViewerVieweportDsiplayOptionsMenu(bpy.types.Panel):
             
         pass
 
-class SvMeshViewer(Show3DProperties, SvViewerNode, SverchCustomTreeNode, bpy.types.Node):
+class SvMeshViewer(SvMeshSocketMixin, Show3DProperties, SvViewerNode, SverchCustomTreeNode, bpy.types.Node):
     """
     Triggers: viewer mesh object instance
     Tooltip: Generate/Update mesh objects in viewport. Blender’s Modifier stack can be used but Skin modifier.\n\tIn: Vertices, Edges, Faces, Materials/idx, Matrixes\n\tParams: Mesh Name, Origin, Merge\n\tExtra:Fast Update, Smooth Shade (N-panel)
@@ -169,6 +170,13 @@ class SvMeshViewer(Show3DProperties, SvViewerNode, SverchCustomTreeNode, bpy.typ
         default=True, update=updateNode,
         description="Usually should be enabled. If some glitches with mesh update, switch it off")
 
+    mesh_component_inputs = ('vertices', 'edges', 'faces')
+    mesh_input_mode: mesh_input_mode_property()
+
+    def sv_update(self):
+        self.sync_mesh_inputs()
+        super().sv_update()
+
     def sv_init(self, context):
         self.init_viewer()
         self.inputs.new('SvVerticesSocket', 'vertices')
@@ -176,6 +184,7 @@ class SvMeshViewer(Show3DProperties, SvViewerNode, SverchCustomTreeNode, bpy.typ
         self.inputs.new('SvStringsSocket', 'faces')
         self.inputs.new('SvStringsSocket', 'material_idx')
         self.inputs.new('SvMatrixSocket', 'matrix').custom_draw = 'draw_matrix_props'
+        self.init_mesh_input()
 
     def draw_buttons(self, context, layout):
         self.draw_viewer_properties(layout)
@@ -197,7 +206,11 @@ class SvMeshViewer(Show3DProperties, SvViewerNode, SverchCustomTreeNode, bpy.typ
 
 
 
+    def rclick_menu(self, context, layout):
+        layout.prop_menu_enum(self, 'mesh_input_mode', text='Geometry Input')
+
     def draw_buttons_ext(self, context, layout):
+        layout.prop(self, 'mesh_input_mode')
         layout.prop(self, 'fast_mesh_update', text='Fast mesh update')
         layout.prop(self, 'is_smooth_mesh', text='smooth shade')
         layout.prop(self, 'draw_3dpanel')
@@ -267,14 +280,25 @@ class SvMeshViewer(Show3DProperties, SvViewerNode, SverchCustomTreeNode, bpy.typ
         if not self.is_active:
             return
 
-        verts = self.inputs['vertices'].sv_get(deepcopy=False, default=[])
-        edges = self.inputs['edges'].sv_get(deepcopy=False, default=[[]])
-        faces = self.inputs['faces'].sv_get(deepcopy=False, default=[[]])
+        use_mesh = self.uses_mesh_input()
+        if use_mesh:
+            # Reuse the established viewer pipeline. Give it independent
+            # topology lists: merge and matrix routines can mutate pydata.
+            verts, edges, faces = [], [], []
+            for mesh in self.iter_input_meshes():
+                v, e, f = mesh.to_pydata()
+                verts.append(v)
+                edges.append(e)
+                faces.append(f)
+        else:
+            verts = self.inputs['vertices'].sv_get(deepcopy=False, default=[])
+            edges = self.inputs['edges'].sv_get(deepcopy=False, default=[[]])
+            faces = self.inputs['faces'].sv_get(deepcopy=False, default=[[]])
         mat_indexes = self.inputs['material_idx'].sv_get(deepcopy=False, default=[[]])
         matrices = self.inputs['matrix'].sv_get(deepcopy=False, default=[])
 
         # first step is merge everything if the option
-        if self.is_merge:
+        if self.is_merge and (not use_mesh or verts):
             objects_number = max([len(verts), len(matrices)])
             meshes = []
             for i, *elements, materials, matrix in zip(
@@ -328,7 +352,11 @@ class SvMeshViewer(Show3DProperties, SvViewerNode, SverchCustomTreeNode, bpy.typ
         create_mesh_data = zip(self.mesh_data, cycle(verts), cycle(edges), cycle(faces), cycle(mesh_matrices),
                                cycle(mat_indexes))
         for me_data, v, e, f, m, mat_i in create_mesh_data:
-            me_data.regenerate_mesh(self.base_data_name, v, e, f, m, self.fast_mesh_update)
+            # The legacy fast topology heuristic samples only a few faces.
+            # Mesh values can have changed connectivity with identical counts.
+            # Use the exact rebuild route until a topology identity cache exists.
+            me_data.regenerate_mesh(self.base_data_name, v, e, f, m,
+                                    self.fast_mesh_update and not use_mesh)
             if self.material:
                 me_data.mesh.materials.clear()
                 me_data.mesh.materials.append(self.material)

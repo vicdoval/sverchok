@@ -25,6 +25,7 @@ from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode, list_match_func, list_match_modes
 from sverchok.utils.modules.matrix_utils import matrix_apply_np
 from sverchok.utils.mesh.sv_mesh_core.mesh import SvMesh
+from sverchok.utils.nodes_mixins.mesh_socket import SvMeshSocketMixin, mesh_output_mode_property
 
 def extend_lists(data, result):
     for d, r in zip(data, result):
@@ -246,11 +247,7 @@ socket_names = ['Vertices', 'Edges', 'Polygons']
 
 component_outputs = ('Vers', 'Edgs', 'Pols')
 
-def update_mesh_output_mode(node, context):
-    node.sync_mesh_outputs()
-    updateNode(node, context)
-
-class SvBoxNodeMk2(SverchCustomTreeNode, bpy.types.Node):
+class SvBoxNodeMk2(SvMeshSocketMixin, SverchCustomTreeNode, bpy.types.Node):
     """
     Triggers: Box
     Tooltip: Generate a Box primitive. [default]\n\tOrigin: Center/Bottom/Corner, [Center]\n\tSize: (float). Num or List of float, [1.0] \n\tDivisions: X / Y / Z (int), [1]\n\tMatrix Transform
@@ -319,26 +316,8 @@ class SvBoxNodeMk2(SverchCustomTreeNode, bpy.types.Node):
         default=(False, False, False),
         size=3, update=updateNode)
 
-    mesh_output_mode: EnumProperty(
-        name='Geometry Output',
-        description='Choose which geometry sockets are visible',
-        items=[('COMPONENTS', 'Components', 'Traditional Sverchok geometry sockets'),
-               ('MESH', 'Mesh', 'One mesh socket'),
-               ('BOTH', 'Both', 'Mesh and individual components')],
-        default='COMPONENTS', update=update_mesh_output_mode)
-
-    def sync_mesh_outputs(self):
-        # Old .blend files may not have the new socket yet. Add it lazily
-        # only when a mesh mode is requested; keep legacy socket identities.
-        if 'Mesh' not in self.outputs and self.mesh_output_mode != 'COMPONENTS':
-            self.outputs.new('SvMeshSocket', 'Mesh')
-        for socket in self.outputs:
-            wanted = (self.mesh_output_mode != 'COMPONENTS' if socket.name == 'Mesh'
-                      else self.mesh_output_mode != 'MESH')
-            # Never remove links or hide sockets that still have connections.
-            hide = not wanted and not socket.is_linked
-            if socket.hide != hide:
-                socket.hide = hide
+    mesh_component_outputs = component_outputs
+    mesh_output_mode: mesh_output_mode_property()
 
     def sv_update(self):
         self.sync_mesh_outputs()
@@ -352,7 +331,7 @@ class SvBoxNodeMk2(SverchCustomTreeNode, bpy.types.Node):
         self.outputs.new('SvVerticesSocket', "Vers").description = "Box vertices"
         self.outputs.new('SvStringsSocket', "Edgs")
         self.outputs.new('SvStringsSocket', "Pols")
-        self.outputs.new('SvMeshSocket', 'Mesh').hide = True
+        self.init_mesh_output()
 
     def draw_buttons(self, context, layout):
         layout.prop(self, "origin", expand=False)
@@ -411,7 +390,7 @@ class SvBoxNodeMk2(SverchCustomTreeNode, bpy.types.Node):
 
         verts_out, edges_out, pols_out = [], [], []
         mesh_socket = outputs.get('Mesh')
-        mesh_linked = mesh_socket is not None and mesh_socket.is_linked
+        mesh_linked = self.mesh_output_linked()
         flags = [mesh_linked or outputs[name].is_linked for name in component_outputs]
         meshes_out = []
         legacy_linked = any(outputs[n].is_linked for n in component_outputs)

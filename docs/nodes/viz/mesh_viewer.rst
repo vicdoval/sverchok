@@ -31,11 +31,22 @@ Inputs
 - Verts
 - Edges
 - Faces
+- Mesh (experimental): complete mesh values from a Mesh socket.
 - material_idx - material indexes per object face.
 - Matrix
 
 Parameters & Features
 ---------------------
+
+**Geometry Input** (experimental, in the N-panel or right-click menu):
+Components is the default and preserves existing trees. Mesh shows one
+geometry input instead of the three component sockets. Connected sockets
+remain visible; when both representations are connected, the selected mode
+takes precedence. If the preferred geometry is disconnected, the other
+connected representation is used. Matrix and material inputs are unchanged.
+Nested mesh groups are displayed in depth-first object order. The Mesh route
+currently rebuilds topology on every evaluation for correctness; the legacy
+fast mesh update option still applies to the Components route.
 
 +-----------------------------------+-------------------------------------------------------------------------------------------------------------------------+
 | Param                             | Description                                                                                                             |

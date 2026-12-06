@@ -1,5 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 from types import SimpleNamespace
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import bpy
+from mathutils import Matrix
+from sverchok.utils.sv_json_export import JSONExporter
+from sverchok.utils.sv_json_import import JSONImporter
 from sverchok.core.update_system import prepare_input_data
 from sverchok.core.mesh_socket_conversions import component_for_socket
 from sverchok.core.sv_custom_exceptions import ImplicitConversionProhibited
@@ -111,3 +118,120 @@ class MeshSocketTests(EmptyTreeTestCase):
         self.assertEqual(len(result), 2)
         self.assertIs(result[0], a.outputs['Mesh'].sv_get()[0])
         self.assertIs(result[1], b.outputs['Mesh'].sv_get()[0])
+
+    def test_native_viewer_geometry(self):
+        self.tree.sv_process = False
+        box = self.box()
+        viewer = self.create('SvMeshViewer')
+        viewer.mesh_input_mode = 'MESH'
+        self.assertTrue(viewer.inputs['vertices'].hide)
+        self.assertFalse(viewer.inputs['Mesh'].hide)
+        self.assertFalse(viewer.inputs['matrix'].hide)
+        self.assertFalse(viewer.inputs['material_idx'].hide)
+        self.tree.links.new(box.outputs['Mesh'], viewer.inputs['Mesh'])
+        box.process()
+        self.transfer(box.outputs['Mesh'], viewer.inputs['Mesh'])
+        viewer.process()
+        result = viewer.mesh_data[0].mesh
+        self.assertEqual((len(result.vertices), len(result.edges), len(result.polygons)), (8, 12, 6))
+        # Mesh input is still usable in Components mode if no legacy link exists.
+        viewer.mesh_input_mode = 'COMPONENTS'
+        self.assertTrue(viewer.uses_mesh_input())
+        self.assertFalse(viewer.inputs['Mesh'].hide)
+        self.assertTrue(viewer.inputs['Mesh'].is_linked)
+        self.tree.links.new(box.outputs['Mesh'], viewer.inputs['vertices'])
+        self.assertFalse(viewer.uses_mesh_input())
+        viewer.mesh_input_mode = 'MESH'
+        self.assertTrue(viewer.uses_mesh_input())
+        self.assertFalse(viewer.inputs['vertices'].hide)
+        self.assertTrue(viewer.inputs['vertices'].is_linked)
+
+    def test_native_viewer_nested_wire_and_empty(self):
+        self.tree.sv_process = False
+        box = self.box()
+        viewer = self.create('SvMeshViewer')
+        viewer.mesh_input_mode = 'MESH'
+        self.tree.links.new(box.outputs['Mesh'], viewer.inputs['Mesh'])
+        wire = SvMesh([[0, 0, 0], [1, 0, 0]], [[0, 1]])
+        point = SvMesh([[2, 0, 0]])
+        data = [[wire], [], [point]]
+        box.outputs['Mesh'].sv_set(data)
+        self.transfer(box.outputs['Mesh'], viewer.inputs['Mesh'])
+        viewer.process()
+        self.assertEqual(len(viewer.mesh_data), 2)
+        self.assertEqual(len(viewer.mesh_data[0].mesh.edges), 1)
+        self.assertEqual(len(viewer.mesh_data[1].mesh.vertices), 1)
+        self.assertEqual(wire.edges.tolist(), [[0, 1]])
+        viewer.is_merge = True
+        box.outputs['Mesh'].sv_set([])
+        self.transfer(box.outputs['Mesh'], viewer.inputs['Mesh'])
+        viewer.process()
+        self.assertEqual(len(viewer.mesh_data), 0)
+
+    def _persistence_tree(self):
+        self.tree.sv_process = False
+        box = self.box()
+        box.name = 'MeshBox'
+        box.mesh_output_mode = 'BOTH'
+        viewer = self.create('SvMeshViewer')
+        viewer.name = 'NativeViewer'
+        viewer.is_active = False
+        viewer.mesh_input_mode = 'MESH'
+        self.tree.links.new(box.outputs['Mesh'], viewer.inputs['Mesh'])
+        legacy = self.create('SvMeshViewer')
+        legacy.name = 'LegacyViewer'
+        legacy.is_active = False
+        self.tree.links.new(box.outputs['Mesh'], legacy.inputs['faces'])
+        legacy.inputs['faces'].mesh_component = 'FACES'
+        # Simulate the socket collections of a pre-Mesh-Socket saved tree.
+        legacy.inputs.remove(legacy.inputs['Mesh'])
+        old_box = self.create('SvBoxNodeMk2')
+        old_box.name = 'LegacyBox'
+        old_box.outputs.remove(old_box.outputs['Mesh'])
+        self.tree.links.new(old_box.outputs['Vers'], legacy.inputs['vertices'])
+
+    def _check_persistence(self, tree):
+        box = tree.nodes['MeshBox']
+        viewer = tree.nodes['NativeViewer']
+        legacy = tree.nodes['LegacyViewer']
+        old_box = tree.nodes['LegacyBox']
+        self.assertEqual(box.mesh_output_mode, 'BOTH')
+        self.assertEqual(viewer.mesh_input_mode, 'MESH')
+        self.assertEqual(viewer.inputs['Mesh'].bl_idname, 'SvMeshSocket')
+        self.assertEqual(viewer.inputs['Mesh'].links[0].from_node.name, 'MeshBox')
+        self.assertEqual(legacy.inputs['faces'].mesh_component, 'FACES')
+        self.assertEqual(legacy.inputs['vertices'].links[0].from_node.name, 'LegacyBox')
+        self.assertEqual(old_box.mesh_output_mode, 'COMPONENTS')
+        self.assertNotIn('Mesh', old_box.outputs)
+        self.assertNotIn('Mesh', legacy.inputs)
+        old_box.mesh_output_mode = 'MESH'
+        legacy.mesh_input_mode = 'MESH'
+        self.assertIn('Mesh', old_box.outputs)
+        self.assertIn('Mesh', legacy.inputs)
+        self.assertTrue(old_box.outputs['Vers'].is_linked)
+        self.assertFalse(old_box.outputs['Vers'].hide)
+        self.assertTrue(legacy.inputs['vertices'].is_linked)
+
+    def test_json_roundtrip_and_legacy_socket_upgrade(self):
+        self._persistence_tree()
+        structure = json.loads(json.dumps(JSONExporter.get_tree_structure(self.tree)))
+        with self.temporary_node_tree('MeshSocketJSONRoundtrip') as restored:
+            restored.sv_process = False
+            importer = JSONImporter(structure)
+            importer.import_into_tree(restored, print_log=False)
+            self.assertFalse(importer.has_fails, importer.fail_massage)
+            self._check_persistence(restored)
+
+    def test_blend_library_roundtrip(self):
+        self._persistence_tree()
+        with TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'mesh_socket.blend')
+            bpy.data.libraries.write(path, {self.tree})
+            with bpy.data.libraries.load(path, link=False) as (source, target):
+                target.node_groups = [self.tree.name]
+            restored = target.node_groups[0]
+            self.assertIsNotNone(restored)
+            try:
+                self._check_persistence(restored)
+            finally:
+                bpy.data.node_groups.remove(restored)
