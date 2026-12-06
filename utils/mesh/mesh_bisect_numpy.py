@@ -322,27 +322,86 @@ def _cached_quad_concavity(xyz, quads, indices, count, tolerance, cache):
     return values[indices]
 
 
+def _cached_polygon_groups(polys, cache):
+    if cache is None:
+        return _polygon_groups(polys)
+    if 'groups' not in cache:
+        cache['groups'] = _polygon_groups(polys)
+    return cache['groups']
+
+
+def _axis_extreme_vertices(xyz, polys, dense, axis, cache):
+    """Return original vertex IDs at the two extremes of every face."""
+    if dense is not None:
+        groups = [(dense.shape[1], slice(None), dense)]
+    else:
+        groups = _cached_polygon_groups(polys, cache)
+    low = np.empty(len(polys), dtype=np.intp)
+    high = np.empty_like(low)
+    for width, indices, array in groups:
+        # Keep temporary arrays bounded even for high-degree n-gons.
+        chunk_size = max(1, 262144 // width)
+        for start in range(0, len(array), chunk_size):
+            stop = min(start + chunk_size, len(array))
+            rings = array[start:stop]
+            values = xyz[rings, axis]
+            rows = np.arange(len(rings))
+            dest = slice(start, stop) if dense is not None else indices[start:stop]
+            low[dest] = rings[rows, values.argmin(axis=1)]
+            high[dest] = rings[rows, values.argmax(axis=1)]
+    return low, high
+
+
+def _parallel_face_flags(xyz, sides, signed, polys, dense, normal, cache):
+    """Reuse axis-aligned extrema, but classify using the original distances.
+
+    For a finite, exactly axis-aligned normal the signed distances are
+    monotone along that axis. Reading the already-computed side flags at
+    the extrema therefore gives the same answer even at the tolerance
+    boundary. Do not approximate oblique normals or nonfinite distances.
+    Cache only the most recent axis, and build extrema on its second use.
+    """
+    if cache is None or len(polys) < 128:
+        return None
+    axis = int(np.argmax(np.abs(normal)))
+    if abs(normal[axis]) != 1.0 or np.count_nonzero(normal) != 1:
+        return None
+    if not np.isfinite(signed).all():
+        return None
+    if cache.get('parallel_axis') != axis:
+        cache['parallel_axis'] = axis
+        cache.pop('parallel_extrema', None)
+        return None
+    if 'parallel_extrema' not in cache:
+        cache['parallel_extrema'] = _axis_extreme_vertices(
+            xyz, polys, dense, axis, cache)
+    low, high = cache['parallel_extrema']
+    if normal[axis] < 0:
+        low, high = high, low
+    return sides[high] > 0, sides[low] < 0
+
+
 def _batch_face_flags_and_concavity(xyz, sides, polys, tolerance, *,
-                                    cache=None, check_concavity=True):
+                                    cache=None, check_concavity=True,
+                                    face_flags=None):
     """Classify uniform-size groups within mixed face meshes without Python per-face probes.
 
     Return positive/negative and a quad concavity mask. Non-quad n-gons keep
     the original concavity predicate. This is only profitable for sizable meshes.
     """
     count = len(polys)
-    if cache is None:
-        groups = _polygon_groups(polys)
+    groups = _cached_polygon_groups(polys, cache)
+    if face_flags is None:
+        positive = np.empty(count, dtype=np.bool_)
+        negative = np.empty(count, dtype=np.bool_)
     else:
-        if 'groups' not in cache:
-            cache['groups'] = _polygon_groups(polys)
-        groups = cache['groups']
-    positive = np.empty(count, dtype=np.bool_)
-    negative = np.empty(count, dtype=np.bool_)
+        positive, negative = face_flags
     quad_concave = np.zeros(count, dtype=np.bool_)
     for size, indices, array in groups:
-        flags = sides[array]
-        positive[indices] = np.any(flags > 0, axis=1)
-        negative[indices] = np.any(flags < 0, axis=1)
+        if face_flags is None:
+            flags = sides[array]
+            positive[indices] = np.any(flags > 0, axis=1)
+            negative[indices] = np.any(flags < 0, axis=1)
         if size == 4 and check_concavity:
             # Only faces crossing the plane need concavity checks. The rest
             # are copied or dropped without clipping.
@@ -561,8 +620,8 @@ class PreparedBisectMesh:
 
     Input coordinates and topology are copied once. Each result owns its
     vertices, edges and polygon lists. Cache unchanged edge topology,
-    polygon-degree groups and plane-independent quad concavity (at the last
-    tolerance), never plane-dependent clipping or results.
+    polygon-degree groups, axis-aligned face extrema and plane-independent
+    quad concavity (at the last tolerance), never clipped results.
     """
 
     def __init__(self, vertices, edge_pol):
@@ -654,10 +713,16 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
     # Classify all equally sized faces in one NumPy operation. Delayed until
     # after the unchanged-mesh fast path to avoid unnecessary allocations.
     quad_concave_flags = None
+    parallel_flags = (_parallel_face_flags(
+        xyz, sides, signed, polys, geometries_array, normal,
+        classification_cache) if is_faces and classification_cache is not None else None)
     if is_faces and geometries_array is not None and len(polys) >= 32:
-        face_sides = sides[geometries_array]
-        positive_flags = np.any(face_sides > 0, axis=1)
-        negative_flags = np.any(face_sides < 0, axis=1)
+        if parallel_flags is None:
+            face_sides = sides[geometries_array]
+            positive_flags = np.any(face_sides > 0, axis=1)
+            negative_flags = np.any(face_sides < 0, axis=1)
+        else:
+            positive_flags, negative_flags = parallel_flags
         if (geometries_array.shape[1] == 4 and len(polys) >= 64
                 and not (clear_inner and clear_outer)):
             crossing = positive_flags & negative_flags
@@ -674,7 +739,8 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
             positive_flags, negative_flags, quad_concave_flags = \
                 _batch_face_flags_and_concavity(
                     xyz, sides, polys, threshold, cache=classification_cache,
-                    check_concavity=not (clear_inner and clear_outer))
+                    check_concavity=not (clear_inner and clear_outer),
+                    face_flags=parallel_flags)
     else:
         positive_flags = negative_flags = None
 
