@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: bisect-numpy-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   OPENBLAS_NUM_THREADS: '1'
   OMP_NUM_THREADS: '1'
@@ -31,6 +35,18 @@ jobs:
             python -B "$test"
             echo "::endgroup::"
           done
+      - name: Compare with Fill Fast on the same runner
+        run: |
+          git fetch --no-tags --depth=1 origin 787aaf03b315431f0dc1f4a488983d1626b0054a
+          git show 787aaf03b315431f0dc1f4a488983d1626b0054a:utils/mesh/mesh_bisect_numpy.py > "$RUNNER_TEMP/bisect_baseline.py"
+          mkdir -p bisect-results
+          python tests/benchmark_mesh_bisect_revision.py "$RUNNER_TEMP/bisect_baseline.py" bisect-results/revision.csv
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bisect-revision
+          path: bisect-results/
+          if-no-files-found: warn
 
   blender:
     runs-on: ubuntu-24.04

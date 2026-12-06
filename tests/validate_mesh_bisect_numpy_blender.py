@@ -23,7 +23,9 @@ V = [(-1,-1,-1), (1,-1,-1), (1,1,-1), (-1,1,-1),
 F = [[0,3,2,1], [4,5,6,7], [0,1,5,4],
      [1,2,6,5], [2,3,7,6], [3,0,4,7]]
 
-sverchok.register()
+# Enable through Blender so AddonPreferences exists during registration.
+assert bpy.ops.preferences.addon_enable(module='sverchok') == {'FINISHED'}
+assert bpy.context.preferences.addons.get('sverchok') is not None
 try:
     tree = bpy.data.node_groups.new('Bisect NumPy smoke', 'SverchCustomTreeType')
     try:
@@ -43,4 +45,4 @@ try:
     finally:
         bpy.data.node_groups.remove(tree)
 finally:
-    sverchok.unregister()
+    bpy.ops.preferences.addon_disable(module='sverchok')

@@ -524,13 +524,27 @@ def bisect_mesh(vertices, edge_pol, plane_point, plane_normal, *,
     sides = np.where(signed > threshold, 1, np.where(signed < -threshold, -1, 0))
     # A bisect that leaves all mesh geometry unchanged is by far the common
     # fast path when slicing objects with a list of matrices.
-    if not clear_inner and not clear_outer and not (1 in sides and -1 in sides):
+    keep_both = not clear_inner and not clear_outer
+    unchanged = keep_both and not (1 in sides and -1 in sides)
+    if clear_inner != clear_outer:
+        # A plane entirely outside the retained half-space needs neither
+        # clipping nor topology reconstruction. Keep the existing behavior
+        # for on-plane vertices and for caps within the wider Fill tolerance.
+        low, high = sides.min(), sides.max()
+        if (clear_inner and high < 0) or (clear_outer and low > 0):
+            return _empty()
+        all_kept = low >= 0 if clear_inner else high <= 0
+        if all_kept and (not fill or np.min(np.abs(signed)) >
+                         max(threshold * 2, 1e-12)):
+            unchanged = True
+    if unchanged:
         if is_faces and len(polys) >= 128:
             mesh_edges, _ = _face_edges(polys, len(xyz),
-                                        array=geometries_array, keep_self=True)
+                                        array=geometries_array, keep_self=keep_both)
         else:
             mesh_edges = set(_edge(a, b) for face in polys
-                             for a, b in zip(face, face[1:] + face[:1]))
+                             for a, b in zip(face, face[1:] + face[:1])
+                             if keep_both or a != b)
             mesh_edges.update(_edge(*edge) for edge in wire_edges)
             mesh_edges = np.asarray(sorted(mesh_edges), dtype=np.int64).reshape(-1, 2)
         return BisectResult(xyz.copy(), mesh_edges, polys)
@@ -538,7 +552,7 @@ def bisect_mesh(vertices, edge_pol, plane_point, plane_normal, *,
     # Classify all equally sized faces in one NumPy operation. Delayed until
     # after the unchanged-mesh fast path to avoid unnecessary allocations.
     quad_concave_flags = None
-    if is_faces and geometries_array is not None:
+    if is_faces and geometries_array is not None and len(polys) >= 32:
         face_sides = sides[geometries_array]
         positive_flags = np.any(face_sides > 0, axis=1)
         negative_flags = np.any(face_sides < 0, axis=1)
@@ -557,7 +571,9 @@ def bisect_mesh(vertices, edge_pol, plane_point, plane_normal, *,
 
     n = len(xyz)
     cut_pairs = []
-    signed_list = list(map(float, signed))
+    # Only the section and cap algorithms read the expanded distances.
+    need_distances = (clear_inner and clear_outer) or (fill and clear_inner != clear_outer)
+    signed_list = signed.tolist() if need_distances else None
     cut_cache = {}
     # Python-native side flags avoid thousands of NumPy scalar wrappers inside
     # the edge and polygon loops. The batched paths above still use arrays.
@@ -575,7 +591,8 @@ def bisect_mesh(vertices, edge_pol, plane_point, plane_normal, *,
         # Allocate the index now; geometry is computed in a batch below.
         idx = n + len(cut_pairs)
         cut_pairs.append((a, b))
-        signed_list.append(0.)
+        if signed_list is not None:
+            signed_list.append(0.)
         cut_cache[key] = idx
         return idx
 
@@ -631,7 +648,8 @@ def bisect_mesh(vertices, edge_pol, plane_point, plane_normal, *,
                               clear_inner, clear_outer)
     if batch is not None:
         faces, cut_pairs = batch
-        signed_list.extend([0.] * len(cut_pairs))
+        if signed_list is not None:
+            signed_list.extend([0.] * len(cut_pairs))
     else:
         for face_index, source_face in enumerate(polys):
             if positive_flags is not None:
@@ -750,13 +768,19 @@ def bisect_mesh(vertices, edge_pol, plane_point, plane_normal, *,
         retain = set(range(n))
     retain.update(i for face in faces for i in face)
     retain.update(i for edge in edges_set for i in edge)
-    ids = sorted(retain)
-    if not ids:
+    if not retain:
         return _empty()
+    sorted_edges = sorted(edges_set)
+    if len(retain) == len(coords):
+        return BisectResult(coords,
+                            np.asarray(sorted_edges, dtype=np.int64).reshape(-1, 2),
+                            faces)
+    ids = sorted(retain)
     mapping = {old: new for new, old in enumerate(ids)}
+    # The mapping is monotonic and edges are already sorted and canonical.
     return BisectResult(
         coords[ids],
-        np.asarray([(_edge(mapping[a], mapping[b])) for a, b in sorted(edges_set)],
+        np.asarray([(mapping[a], mapping[b]) for a, b in sorted_edges],
                    dtype=np.int64).reshape(-1, 2),
         [[mapping[i] for i in face] for face in faces],
     )
