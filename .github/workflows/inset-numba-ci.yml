@@ -33,7 +33,7 @@ jobs:
           python -m pip install 'bpy==4.5.0' 'numpy==1.26.4' 'numba==0.61.2'
       - name: Regression tests and benchmark
         timeout-minutes: 4
-        run: python -u tests/benchmark_inset_numba.py inset-results/benchmark.csv
+        run: python -u tests/benchmark_inset_numba.py inset-results/benchmark.csv --bpy-worker
       - name: Publish summary
         run: |
           python - <<'PY'
