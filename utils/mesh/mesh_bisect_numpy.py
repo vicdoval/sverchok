@@ -1,0 +1,762 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Blender-independent planar mesh bisect (NumPy only).
+
+Plane clipping preserves polygon faces (including n-gons) rather than
+triangulating them. Intersections are shared by all faces incident to an edge.
+Optional Fill caps simple closed loops after keeping a single side. Nested
+cap loops (holes) are deliberately rejected instead of filling the hole.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from collections import Counter, defaultdict
+import numpy as np
+
+
+@dataclass
+class BisectResult:
+    vertices: np.ndarray
+    edges: np.ndarray
+    faces: list[list[int]]
+
+
+def _empty():
+    return BisectResult(np.empty((0, 3), dtype=np.float64),
+                        np.empty((0, 2), dtype=np.int64), [])
+
+
+def _edge(a, b):
+    return (a, b) if a < b else (b, a)
+
+
+def _valid_ring(ring):
+    """Remove repeated consecutive vertices but preserve legitimate collinearity."""
+    out = []
+    for i in ring:
+        i = int(i)
+        if not out or out[-1] != i:
+            out.append(i)
+    if len(out) > 1 and out[0] == out[-1]:
+        out.pop()
+    return out if len(out) >= 3 and len(set(out)) >= 3 else []
+
+
+def _point_inside_2d(p, polygon):
+    inside = False
+    x, y = p
+    for a, b in zip(polygon, np.roll(polygon, -1, axis=0)):
+        if (a[1] > y) != (b[1] > y):
+            at_x = a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1])
+            if x < at_x:
+                inside = not inside
+    return inside
+
+
+def _cap_loops(faces, coords, signed, normal, threshold, keep_positive):
+    """Cap boundary loops that lie on the cut plane, rejecting nested rings."""
+    # Only on-plane edges can become cap boundaries. Counting all face
+    # edges is unnecessary; retain self-edges and incidence multiplicity
+    # exactly as in the original implementation.
+    eps = max(threshold * 2, 1e-12)
+    on_plane = [abs(d) <= eps for d in signed]
+    incidence = Counter()
+    for face in faces:
+        if not face:
+            continue
+        a = face[0]
+        a_on = on_plane[a]
+        for b in face[1:] + face[:1]:
+            b_on = on_plane[b]
+            if a_on and b_on:
+                incidence[_edge(a, b)] += 1
+            a, a_on = b, b_on
+    segments = [e for e, count in incidence.items() if count == 1]
+    if not segments:
+        return []
+    adjacency = defaultdict(list)
+    for a, b in segments:
+        adjacency[a].append(b)
+        adjacency[b].append(a)
+    # Open seams are not capped; they may belong to open source surfaces.
+    links = {_edge(a, b) for a, b in segments}
+    loops = []
+    # Walk the initially sorted segments once. Repeated min(links) scans the
+    # remaining set for every loop and becomes quadratic for many cut contours.
+    for a, b in sorted(links):
+        if (a, b) not in links:
+            continue
+        if len(adjacency[a]) != 2 or len(adjacency[b]) != 2:
+            # Discard this open/non-manifold component; keep exploring others.
+            pending = [a, b]
+            visited = set()
+            while pending:
+                v = pending.pop()
+                if v in visited:
+                    continue
+                visited.add(v)
+                pending.extend(adjacency[v])
+            for vertex in visited:
+                for neighbor in adjacency[vertex]:
+                    links.discard(_edge(vertex, neighbor))
+            continue
+        ring = [a]
+        previous, current = a, b
+        for _ in range(len(segments) + 1):
+            ring.append(current)
+            links.discard(_edge(previous, current))
+            if current == a:
+                break
+            if len(adjacency[current]) != 2:
+                ring = []
+                break
+            neighbor = adjacency[current]
+            nxt = neighbor[0] if neighbor[1] == previous else neighbor[1]
+            previous, current = current, nxt
+        if len(ring) > 3 and ring[0] == ring[-1]:
+            loops.append(ring[:-1])
+
+    if not loops:
+        return []
+    # Use one plane basis for all loops to identify holes, including annuli.
+    axis = np.eye(3)[np.argmin(np.abs(normal))]
+    u = np.cross(normal, axis)
+    u /= np.linalg.norm(u)
+    v = np.cross(normal, u)
+    projected = [np.column_stack((coords[ring] @ u, coords[ring] @ v)) for ring in loops]
+    if len(loops) < 16:
+        low = np.asarray([poly.min(axis=0) for poly in projected])
+        high = np.asarray([poly.max(axis=0) for poly in projected])
+        _check_cap_nesting(projected, low, high)
+        desired = -normal if keep_positive else normal
+        caps = []
+        for ring in loops:
+            poly = coords[ring]
+            area = np.cross(poly, np.roll(poly, -1, axis=0)).sum(axis=0)
+            caps.append(list(reversed(ring)) if np.dot(area, desired) < 0 else ring)
+        return caps
+    # Group equal-size loops to amortize the AABB and orientation work.
+    # Projection retains the original per-ring arithmetic for the nesting
+    # predicate, including points lying exactly on another ring's boundary.
+    groups = defaultdict(list)
+    for i, ring in enumerate(loops):
+        groups[len(ring)].append(i)
+    low = np.empty((len(loops), 2))
+    high = np.empty_like(low)
+    for width, indices in groups.items():
+        chunk = max(1, 65536 // width)
+        for start in range(0, len(indices), chunk):
+            batch = indices[start:start + chunk]
+            block = np.asarray([projected[i] for i in batch])
+            low[batch] = block.min(axis=1)
+            high[batch] = block.max(axis=1)
+    _check_cap_nesting(projected, low, high)
+    # Positive half-space needs its cap facing -normal, negative needs +normal.
+    desired = -normal if keep_positive else normal
+    caps = list(loops)
+    for indices in groups.values():
+        # Bounded batches avoid large temporaries for many large rings.
+        width = len(loops[indices[0]])
+        chunk = max(1, 65536 // width)
+        for start in range(0, len(indices), chunk):
+            batch = indices[start:start + chunk]
+            poly = coords[np.asarray([loops[i] for i in batch])]
+            area = np.cross(poly, np.roll(poly, -1, axis=1)).sum(axis=1)
+            # Same per-ring dot arithmetic as before (near-zero areas can
+            # otherwise flip winding because of rounding).
+            for i, vector in zip(batch, area):
+                if np.dot(vector, desired) < 0:
+                    caps[i] = list(reversed(loops[i]))
+    return caps
+
+
+def _check_cap_nesting(projected, low, high):
+    """Sweep AABBs along their sparsest axis, testing only active candidates."""
+    # For a few contours the vectorized scan is cheaper than sorting.
+    if len(projected) < 64 or not (np.isfinite(low).all() and np.isfinite(high).all()):
+        for i, poly in enumerate(projected):
+            x, y = poly[0]
+            candidates = np.flatnonzero(
+                (low[:, 0] <= x) & (x <= high[:, 0]) &
+                (low[:, 1] <= y) & (y <= high[:, 1]))
+            for j in candidates:
+                if i != j and _point_inside_2d(poly[0], projected[j]):
+                    raise ValueError('Fill does not yet support nested cut loops (holes)')
+        return
+    span = high.max(axis=0) - low.min(axis=0)
+    coverage = (high - low).sum(axis=0) / np.maximum(span, 1e-300)
+    axis = int(np.argmin(coverage))
+    other = 1 - axis
+    starts = low[:, axis].tolist()
+    ends = high[:, axis].tolist()
+    lows = low[:, other].tolist()
+    highs = high[:, other].tolist()
+    points = [poly[0].tolist() for poly in projected]
+    count = len(points)
+    by_start = sorted(range(count), key=starts.__getitem__)
+    by_end = sorted(range(count), key=ends.__getitem__)
+    order = sorted(range(count), key=lambda i: points[i][axis])
+    active = set()
+    first = last = 0
+    for i in order:
+        x, y = points[i][axis], points[i][other]
+        while first < count and starts[by_start[first]] <= x:
+            active.add(by_start[first])
+            first += 1
+        while last < count and ends[by_end[last]] < x:
+            active.discard(by_end[last])
+            last += 1
+        for j in active:
+            if i != j and lows[j] <= y <= highs[j]:
+                if _point_inside_2d(projected[i][0], projected[j]):
+                    raise ValueError('Fill does not yet support nested cut loops (holes)')
+
+
+def _is_concave(face, xyz, tolerance):
+    """Detect reflex corners in a planar polygon without tiny NumPy allocations."""
+    if len(face) <= 3:
+        return False
+    # Small n-gons dominate mesh cuts. For large faces, NumPy amortizes
+    # its per-call setup better than a Python scalar loop.
+    if len(face) > 16:
+        p = xyz[face]
+        vectors = np.roll(p, -1, axis=0) - p
+        turns = np.cross(vectors, np.roll(vectors, -1, axis=0))
+        normal = turns.sum(axis=0)
+        if np.linalg.norm(normal) < tolerance * tolerance:
+            return False
+        signed_turns = turns @ normal
+        eps = max(float(np.dot(normal, normal)) * 1e-12, 1e-24)
+        return bool(np.any(signed_turns < -eps) and
+                    np.any(signed_turns > eps))
+    p = [xyz[i] for i in face]
+    vectors = [p[(i + 1) % len(p)] - p[i] for i in range(len(p))]
+    nx = ny = nz = 0.0
+    crosses = []
+    for i in range(len(face)):
+        ax, ay, az = vectors[i]
+        bx, by, bz = vectors[(i + 1) % len(face)]
+        cx = ay * bz - az * by
+        cy = az * bx - ax * bz
+        cz = ax * by - ay * bx
+        crosses.append((cx, cy, cz))
+        nx += cx
+        ny += cy
+        nz += cz
+    norm2 = nx * nx + ny * ny + nz * nz
+    if norm2 < tolerance ** 4:
+        return False
+    eps = max(norm2 * 1e-12, 1e-24)
+    pos = neg = False
+    for cx, cy, cz in crosses:
+        turn = cx * nx + cy * ny + cz * nz
+        if turn < -eps:
+            neg = True
+        if turn > eps:
+            pos = True
+        if pos and neg:
+            return True
+    return False
+
+
+def _earclip_face(face, xyz, tolerance):
+    """Reuse Sverchok's proven n-gon ear-clipper only on concave cut faces."""
+    try:
+        from .mesh_intersections import _earclip
+    except ImportError:
+        from mesh_intersections import _earclip
+    return _earclip(np.asarray(face, dtype=np.int64), xyz[face],
+                    max(tolerance, 1e-10))
+
+
+def _quad_concavity(xyz, quads, tolerance):
+    """Batched scalar-equivalent reflex-corner test for crossing quads."""
+    q = xyz[quads]
+    # Same signed-turn definition as _is_concave, but batched for
+    # the cut quads in a mixed mesh of polygons and n-gons.
+    vectors = np.roll(q, -1, axis=1) - q
+    turns = np.cross(vectors, np.roll(vectors, -1, axis=1))
+    normals = turns.sum(axis=1)
+    norm2 = np.sum(normals * normals, axis=1)
+    signed_turns = np.sum(turns * normals[:, None, :], axis=2)
+    eps = np.maximum(norm2 * 1e-12, 1e-24)
+    decisions = ((norm2 >= tolerance**4) &
+                 np.any(signed_turns < -eps[:, None], axis=1) &
+                 np.any(signed_turns > eps[:, None], axis=1))
+    # Near-zero turns and nearly degenerate normals may lie on a
+    # floating-point decision boundary. Retain the scalar predicate.
+    margin = np.maximum(eps * 16.0, norm2 * 1e-14)
+    uncertain = (np.any(np.abs(signed_turns) <= margin[:, None], axis=1) |
+                 (norm2 <= tolerance**4 * 16.0))
+    for k in np.flatnonzero(uncertain):
+        decisions[k] = _is_concave(quads[k], xyz, tolerance)
+    return decisions
+
+
+def _batch_face_flags_and_concavity(xyz, sides, polys, tolerance):
+    """Classify uniform-size groups within mixed face meshes without Python per-face probes.
+
+    Return positive/negative and a quad concavity mask. Non-quad n-gons keep
+    the original concavity predicate. This is only profitable for sizable meshes.
+    """
+    count = len(polys)
+    lengths = np.fromiter((len(f) for f in polys), dtype=np.int64, count=count)
+    positive = np.empty(count, dtype=np.bool_)
+    negative = np.empty(count, dtype=np.bool_)
+    quad_concave = np.zeros(count, dtype=np.bool_)
+    for size in np.unique(lengths):
+        indices = np.flatnonzero(lengths == size)
+        array = np.asarray([polys[int(j)] for j in indices], dtype=np.intp)
+        flags = sides[array]
+        positive[indices] = np.any(flags > 0, axis=1)
+        negative[indices] = np.any(flags < 0, axis=1)
+        if size == 4:
+            # Only faces crossing the plane need concavity checks. The rest
+            # are copied or dropped without clipping.
+            crosses = positive[indices] & negative[indices]
+            if not np.any(crosses):
+                continue
+            crossing_indices = indices[crosses]
+            quad_concave[crossing_indices] = _quad_concavity(
+                xyz, array[crosses], tolerance)
+    return positive, negative, quad_concave
+
+
+def _face_edges(faces, vertex_count, *, array=None, keep_self=False):
+    """Return lexicographically sorted unique undirected edges and flat corners.
+
+    Dense face arrays avoid flattening in Python. Ragged rings use one flat
+    buffer and reset successors at ring boundaries. Packed integer keys avoid
+    the more costly two-column unique/sort operation.
+    """
+    if array is not None:
+        corners = array.ravel()
+        successor = np.roll(array, -1, axis=1).ravel()
+    else:
+        lengths = np.fromiter((len(f) for f in faces), dtype=np.intp,
+                              count=len(faces))
+        ends = np.cumsum(lengths)
+        corners = np.fromiter((i for f in faces for i in f), dtype=np.int64,
+                              count=int(ends[-1]) if len(ends) else 0)
+        successor = np.roll(corners, -1)
+        if len(ends):
+            successor[ends - 1] = corners[ends - lengths]
+    lo = np.minimum(corners, successor)
+    hi = np.maximum(corners, successor)
+    if not keep_self:
+        valid = lo != hi
+        lo, hi = lo[valid], hi[valid]
+    if vertex_count <= 3037000499:
+        keys = np.unique(lo * vertex_count + hi)
+        edges = np.column_stack((keys // vertex_count, keys % vertex_count))
+    else:
+        edges = np.unique(np.column_stack((lo, hi)), axis=0)
+    return edges, corners
+
+
+def _intersection_coordinates(xyz, signed, point, normal, pairs):
+    """Evaluate intersections in first-encounter order, after clipping.
+
+    Keep the scalar arithmetic for tiny batches. Larger batches use bounded
+    chunks so temporary arrays do not grow with the full mesh size.
+    """
+    count = len(pairs)
+    if not count:
+        return xyz.copy()
+    result = np.empty((len(xyz) + count, 3), dtype=np.float64)
+    result[:len(xyz)] = xyz
+    if count < 32:
+        for i, (a, b) in enumerate(pairs, len(xyz)):
+            s0, s1 = signed[a], signed[b]
+            t = float(s0 / (s0 - s1))
+            p = xyz[a] + t * (xyz[b] - xyz[a])
+            result[i] = p - np.dot(p - point, normal) * normal
+    else:
+        for start in range(0, count, 65536):
+            batch = np.asarray(pairs[start:start + 65536], dtype=np.intp)
+            a, b = batch.T
+            s0, s1 = signed[a], signed[b]
+            t = s0 / (s0 - s1)
+            pa = xyz[a]
+            p = pa + t[:, None] * (xyz[b] - pa)
+            # Avoid a BLAS thread launch for a three-component dot product.
+            distance = np.einsum('ij,j->i', p - point, normal)
+            result[len(xyz) + start:len(xyz) + start + len(batch)] = \
+                p - distance[:, None] * normal
+    return result
+
+
+def _batch_clip_faces(polys, dense, sides, positive, negative, concave,
+                      vertex_count, clear_inner, clear_outer):
+    """Clip strict convex triangles/quads, preserving encounter and face order.
+
+    If any crossing ring needs the general path, leave the entire mesh to it:
+    interleaving scalar and batched cuts must not change shared vertex IDs.
+    Mixed meshes with uniform crossing rings (e.g. capped prisms) are eligible.
+    """
+    if positive is None or (clear_inner and clear_outer):
+        return None
+    crossing = positive & negative
+    indices = np.flatnonzero(crossing)
+    if len(indices) < 384 or vertex_count > 3037000499:
+        return None
+    if dense is not None:
+        if dense.shape[1] not in (3, 4):
+            return None
+        rings = dense[indices]
+    else:
+        selected = [polys[i] for i in indices.tolist()]
+        width = len(selected[0])
+        if width not in (3, 4) or any(len(f) != width for f in selected):
+            return None
+        rings = np.asarray(selected, dtype=np.int64)
+    width = rings.shape[1]
+    if width == 4 and (concave is None or np.any(concave[indices])):
+        return None
+    flags = sides[rings]
+    if np.any(flags == 0):
+        return None
+    ordered = np.sort(rings, axis=1)
+    if np.any(ordered[:, 1:] == ordered[:, :-1]):
+        return None
+    inside = flags > 0
+    next_inside = np.roll(inside, -1, axis=1)
+    crossings = inside != next_inside
+    successors = np.roll(rings, -1, axis=1)
+    a, b = rings[crossings], successors[crossings]
+    keys = np.minimum(a, b) * vertex_count + np.maximum(a, b)
+    _, first, inverse = np.unique(keys, return_index=True, return_inverse=True)
+    order = np.argsort(first)
+    first = first[order]
+    remap = np.empty(len(order), dtype=np.int64)
+    remap[order] = np.arange(len(order)) + vertex_count
+    pairs = np.column_stack((a[first], b[first])).tolist()
+    slots = np.empty((len(rings), 2 * width), dtype=np.int64)
+    slots[:, ::2] = rings
+    slots[:, 1::2] = -1
+    slots[:, 1::2][crossings] = remap[inverse]
+    masks = inside @ (1 << np.arange(width, dtype=np.int64))
+    clipped = [None] * len(rings)
+    for mask in np.unique(masks):
+        local = np.flatnonzero(masks == mask)
+        flags_row = [(int(mask) >> j) & 1 for j in range(width)]
+        def columns(positive_side):
+            result = []
+            for j in range(width):
+                if bool(flags_row[j]) == positive_side:
+                    result.append(2*j)
+                if flags_row[j] != flags_row[(j+1) % width]:
+                    result.append(2*j+1)
+            return result
+        pos = slots[np.ix_(local, columns(True))].tolist() if not clear_outer else None
+        neg = slots[np.ix_(local, columns(False))].tolist() if not clear_inner else None
+        for k, i in enumerate(local.tolist()):
+            clipped[i] = ([pos[k], neg[k]] if pos is not None and neg is not None
+                          else [pos[k]] if pos is not None else [neg[k]])
+    by_face = dict(zip(indices.tolist(), clipped))
+    kept = crossing | ((~negative) if not clear_outer else False) | ((~positive) if not clear_inner else False)
+    # Coplanar faces are kept regardless of the retained half-space.
+    faces = []
+    for i in np.flatnonzero(kept).tolist():
+        result = by_face.get(i)
+        if result is None:
+            faces.append(polys[i])
+        else:
+            faces.extend(result)
+    return faces, pairs
+
+
+def bisect_mesh(vertices, edge_pol, plane_point, plane_normal, *,
+                clear_inner=False, clear_outer=False, fill=False, threshold=1e-5):
+    """Cut a surface mesh with an infinite plane; return vertices/edges/faces.
+
+    ``edge_pol`` accepts either edges (pairs) or faces (3+ indices), like
+    Sverchok's existing Bisect node. ``clear_inner`` removes signed-negative
+    geometry; ``clear_outer`` removes signed-positive geometry. With both
+    enabled only on-plane vertices/edges remain.
+    """
+    xyz = np.asarray(vertices, dtype=np.float64)
+    if xyz.size == 0:
+        return _empty()
+    if xyz.ndim != 2 or xyz.shape[1] != 3 or not np.isfinite(xyz).all():
+        raise ValueError('Vertices must be finite Nx3 coordinates')
+    point = np.asarray(plane_point, dtype=np.float64).reshape(3)
+    normal = np.asarray(plane_normal, dtype=np.float64).reshape(3).copy()
+    magnitude = float(np.linalg.norm(normal))
+    if magnitude <= 1e-15 or not np.isfinite(magnitude):
+        raise ValueError('Bisect plane normal must be nonzero')
+    normal /= magnitude
+    threshold = float(threshold)
+    if not np.isfinite(threshold) or threshold < 0:
+        raise ValueError('Threshold must be nonnegative and finite')
+
+    # Regular triangles/quads support batch validation and classification;
+    # mixed n-gons and one-shot iterators use the general Python path.
+    geometries_array = None
+    if edge_pol is not None:
+        try:
+            candidate = np.asarray(edge_pol, dtype=np.int64)
+        except (TypeError, ValueError):
+            candidate = None
+        if candidate is not None and candidate.ndim == 2 and candidate.shape[1] >= 2:
+            geometries_array = candidate
+    if geometries_array is not None:
+        geometries = geometries_array.tolist()
+        is_faces = geometries_array.shape[1] > 2
+        if (geometries_array.size and
+                (geometries_array.min() < 0 or geometries_array.max() >= len(xyz))):
+            raise ValueError('Invalid edge/face indices')
+    else:
+        geometries = [list(map(int, row)) for row in edge_pol] if edge_pol is not None else []
+        is_faces = bool(geometries and len(geometries[0]) > 2)
+        max_index = len(xyz)
+        if is_faces:
+            for row in geometries:
+                if len(row) < 3 or min(row) < 0 or max(row) >= max_index:
+                    raise ValueError('Invalid edge/face indices')
+        else:
+            for row in geometries:
+                if len(row) != 2 or min(row) < 0 or max(row) >= max_index:
+                    raise ValueError('Invalid edge/face indices')
+    polys = geometries if is_faces else []
+    wire_edges = [] if is_faces else geometries
+
+    signed = (xyz - point) @ normal
+    sides = np.where(signed > threshold, 1, np.where(signed < -threshold, -1, 0))
+    # A bisect that leaves all mesh geometry unchanged is by far the common
+    # fast path when slicing objects with a list of matrices.
+    if not clear_inner and not clear_outer and not (1 in sides and -1 in sides):
+        if is_faces and len(polys) >= 128:
+            mesh_edges, _ = _face_edges(polys, len(xyz),
+                                        array=geometries_array, keep_self=True)
+        else:
+            mesh_edges = set(_edge(a, b) for face in polys
+                             for a, b in zip(face, face[1:] + face[:1]))
+            mesh_edges.update(_edge(*edge) for edge in wire_edges)
+            mesh_edges = np.asarray(sorted(mesh_edges), dtype=np.int64).reshape(-1, 2)
+        return BisectResult(xyz.copy(), mesh_edges, polys)
+
+    # Classify all equally sized faces in one NumPy operation. Delayed until
+    # after the unchanged-mesh fast path to avoid unnecessary allocations.
+    quad_concave_flags = None
+    if is_faces and geometries_array is not None:
+        face_sides = sides[geometries_array]
+        positive_flags = np.any(face_sides > 0, axis=1)
+        negative_flags = np.any(face_sides < 0, axis=1)
+        if (geometries_array.shape[1] == 4 and len(polys) >= 64
+                and not (clear_inner and clear_outer)):
+            crossing = positive_flags & negative_flags
+            quad_concave_flags = np.zeros(len(polys), dtype=np.bool_)
+            if np.any(crossing):
+                quad_concave_flags[crossing] = _quad_concavity(
+                    xyz, geometries_array[crossing], threshold)
+    elif is_faces and len(polys) >= 64:
+        positive_flags, negative_flags, quad_concave_flags = \
+            _batch_face_flags_and_concavity(xyz, sides, polys, threshold)
+    else:
+        positive_flags = negative_flags = None
+
+    n = len(xyz)
+    cut_pairs = []
+    signed_list = list(map(float, signed))
+    cut_cache = {}
+    # Python-native side flags avoid thousands of NumPy scalar wrappers inside
+    # the edge and polygon loops. The batched paths above still use arrays.
+    side_values = sides.tolist()
+
+    def cross(a, b):
+        # Every incident polygon and loose edge must use one crossing vertex.
+        if side_values[a] == 0:
+            return a
+        if side_values[b] == 0:
+            return b
+        key = _edge(a, b)
+        if key in cut_cache:
+            return cut_cache[key]
+        # Allocate the index now; geometry is computed in a batch below.
+        idx = n + len(cut_pairs)
+        cut_pairs.append((a, b))
+        signed_list.append(0.)
+        cut_cache[key] = idx
+        return idx
+
+    def clip(face, positive):
+        # For a crossing quad with strictly off-plane, distinct vertex IDs,
+        # there can be no consecutive duplicates to remove. Concave quads
+        # are triangulated by the caller before clipping (except section-only,
+        # whose behavior remains unchanged).
+        if len(face) == 4:
+            a, b, c, d = face
+            sa, sb, sc, sd = (side_values[a], side_values[b],
+                              side_values[c], side_values[d])
+            if (sa and sb and sc and sd and
+                    a != b and a != c and a != d and
+                    b != c and b != d and c != d):
+                if positive:
+                    ia, ib, ic, id_ = sa > 0, sb > 0, sc > 0, sd > 0
+                else:
+                    ia, ib, ic, id_ = sa < 0, sb < 0, sc < 0, sd < 0
+                output = []
+                if ia:
+                    output.append(a)
+                if ia != ib:
+                    output.append(cross(a, b))
+                if ib:
+                    output.append(b)
+                if ib != ic:
+                    output.append(cross(b, c))
+                if ic:
+                    output.append(c)
+                if ic != id_:
+                    output.append(cross(c, d))
+                if id_:
+                    output.append(d)
+                if id_ != ia:
+                    output.append(cross(d, a))
+                return output
+        output = []
+        for a, b in zip(face, face[1:] + face[:1]):
+            ia = side_values[a] >= 0 if positive else side_values[a] <= 0
+            ib = side_values[b] >= 0 if positive else side_values[b] <= 0
+            if ia:
+                output.append(a)
+            if ia != ib:
+                # Splitting from (or to) an on-plane vertex needs no new point.
+                output.append(cross(a, b))
+        return _valid_ring(output)
+
+    faces = []
+    section_edges = set()
+    batch = _batch_clip_faces(polys, geometries_array, sides, positive_flags,
+                              negative_flags, quad_concave_flags, n,
+                              clear_inner, clear_outer)
+    if batch is not None:
+        faces, cut_pairs = batch
+        signed_list.extend([0.] * len(cut_pairs))
+    else:
+        for face_index, source_face in enumerate(polys):
+            if positive_flags is not None:
+                has_pos = positive_flags[face_index]
+                has_neg = negative_flags[face_index]
+            else:
+                has_pos = has_neg = False
+                for i in source_face:
+                    s = side_values[i]
+                    if s > 0:
+                        has_pos = True
+                    elif s < 0:
+                        has_neg = True
+                    if has_pos and has_neg:
+                        break
+            if clear_inner and clear_outer:
+                # Keep only cut-plane geometry in this mode.
+                if has_pos and has_neg:
+                    clipped = clip(source_face, True)
+                    for a, b in zip(clipped, clipped[1:] + clipped[:1]):
+                        if abs(signed_list[a]) <= threshold and abs(signed_list[b]) <= threshold:
+                            if a != b:
+                                section_edges.add(_edge(a, b))
+                elif not has_pos and not has_neg:
+                    section_edges.update(_edge(a, b) for a, b in
+                                         zip(source_face, source_face[1:] + source_face[:1]))
+                continue
+            if not has_pos and not has_neg:
+                faces.append(source_face)
+            elif has_pos and not has_neg:
+                if not clear_outer:
+                    faces.append(source_face)
+            elif has_neg and not has_pos:
+                if not clear_inner:
+                    faces.append(source_face)
+            else:
+                # A concave polygon can intersect the half-plane in disconnected
+                # pieces; Sutherland-Hodgman would otherwise bridge the gaps.
+                concave = (bool(quad_concave_flags[face_index]) if
+                           quad_concave_flags is not None and len(source_face) == 4
+                           else _is_concave(source_face, xyz, threshold))
+                pieces = (_earclip_face(source_face, xyz, threshold)
+                          if concave else [source_face])
+                for face in pieces:
+                    if not clear_outer:
+                        pos = clip(face, True)
+                        if pos:
+                            faces.append(pos)
+                    if not clear_inner:
+                        neg = clip(face, False)
+                        if neg:
+                            faces.append(neg)
+
+    edges_set = set()
+    wire_cut_points = set()
+    batch_topology = len(faces) >= 128
+    if not batch_topology:
+        edges_set.update(_edge(a, b) for face in faces
+                         for a, b in zip(face, face[1:] + face[:1]) if a != b)
+    edges_set.update(section_edges)
+    for a, b in wire_edges:
+        ia, ib = side_values[a], side_values[b]
+        if ia * ib < 0:
+            k = cross(a, b)
+            if clear_inner and clear_outer:
+                wire_cut_points.add(k)
+                continue
+            if not clear_outer:
+                edges_set.add(_edge(k, a if ia > 0 else b))
+            if not clear_inner:
+                edges_set.add(_edge(k, a if ia < 0 else b))
+        elif (not clear_inner or (ia >= 0 and ib >= 0)) and \
+             (not clear_outer or (ia <= 0 and ib <= 0)):
+            edges_set.add(_edge(a, b))
+
+    coords = _intersection_coordinates(xyz, signed, point, normal, cut_pairs)
+
+    if fill and not (clear_inner and clear_outer) and (clear_inner != clear_outer):
+        cap = _cap_loops(faces, coords, signed_list, normal,
+                         threshold, keep_positive=clear_inner)
+        for ring in cap:
+            faces.append(ring)
+            if not batch_topology:
+                edges_set.update(_edge(a, b) for a, b in zip(ring, ring[1:] + ring[:1]))
+
+    if batch_topology:
+        # Face meshes have no loose edges or section edges in this path.
+        # Include every corner, even vertices of degenerate self-edge rings.
+        mesh_edges, corners = _face_edges(faces, len(coords))
+        retained = np.ones(len(coords), dtype=np.bool_)
+        retained[n:] = False
+        if clear_inner:
+            retained[:n] = sides >= 0
+        elif clear_outer:
+            retained[:n] = sides <= 0
+        retained[corners] = True
+        ids = np.flatnonzero(retained)
+        coordinates = coords
+        if len(ids) == len(coords):
+            return BisectResult(coordinates, mesh_edges, faces)
+        mapping = (np.cumsum(retained, dtype=np.int64) - 1)
+        # Native Python list lookup is cheaper than wrapping every NumPy scalar.
+        lookup = mapping.tolist()
+        return BisectResult(coordinates[ids], mapping[mesh_edges],
+                            [[lookup[i] for i in face] for face in faces])
+
+    if clear_inner and clear_outer:
+        # Retain section edges and on-plane vertices, including isolated ones.
+        retain = {i for i in range(n) if side_values[i] == 0}
+        retain.update(wire_cut_points)
+    elif clear_inner:
+        retain = {i for i in range(n) if side_values[i] >= 0}
+    elif clear_outer:
+        retain = {i for i in range(n) if side_values[i] <= 0}
+    else:
+        retain = set(range(n))
+    retain.update(i for face in faces for i in face)
+    retain.update(i for edge in edges_set for i in edge)
+    ids = sorted(retain)
+    if not ids:
+        return _empty()
+    mapping = {old: new for new, old in enumerate(ids)}
+    return BisectResult(
+        coords[ids],
+        np.asarray([(_edge(mapping[a], mapping[b])) for a, b in sorted(edges_set)],
+                   dtype=np.int64).reshape(-1, 2),
+        [[mapping[i] for i in face] for face in faces],
+    )

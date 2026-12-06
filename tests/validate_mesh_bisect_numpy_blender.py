@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Real Blender registration and node processing smoke test.
+
+From the Sverchok root:
+
+  blender -b --factory-startup \
+    --python tests/validate_mesh_bisect_numpy_blender.py
+
+Imports the working tree, not Blender's installed Sverchok copy.
+"""
+from pathlib import Path
+import sys
+
+import bpy
+from mathutils import Matrix
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT.parent))
+import sverchok
+
+V = [(-1,-1,-1), (1,-1,-1), (1,1,-1), (-1,1,-1),
+     (-1,-1,1), (1,-1,1), (1,1,1), (-1,1,1)]
+F = [[0,3,2,1], [4,5,6,7], [0,1,5,4],
+     [1,2,6,5], [2,3,7,6], [3,0,4,7]]
+
+sverchok.register()
+try:
+    tree = bpy.data.node_groups.new('Bisect NumPy smoke', 'SverchCustomTreeType')
+    try:
+        legacy = tree.nodes.new('SvBisectNode')
+        candidate = tree.nodes.new('SvBisectNpNode')
+        for node in (legacy, candidate):
+            assert [sock.name for sock in node.inputs] == ['vertices', 'edg_pol', 'cut_matrix']
+            assert [sock.name for sock in node.outputs] == ['vertices', 'edges', 'polygons']
+        assert candidate.bl_idname != legacy.bl_idname
+        candidate.inner = True
+        candidate.fill = True
+        verts, edges, faces = candidate.process_data(
+            [[V], [F], [[Matrix.Identity(4)]]])
+        assert len(verts) == len(edges) == len(faces) == 1
+        assert len(verts[0]) == 8 and len(faces[0]) == 6
+        print('BLENDER BISECT NODE SMOKE: OK (registration, sockets, capped cube)')
+    finally:
+        bpy.data.node_groups.remove(tree)
+finally:
+    sverchok.unregister()

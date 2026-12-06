@@ -175,6 +175,7 @@
         - SvSmoothLines
         - ---
         - SvBisectNode
+        - SvBisectNpNode
         - SvCutObjBySurfaceNode
         - SvMeshIntersectionNpNode
         - SvCutByMeshNpNode
