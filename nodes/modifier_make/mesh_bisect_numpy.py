@@ -10,7 +10,7 @@ from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode
 from sverchok.utils.mesh_functions import mesh_join
 from sverchok.utils.nodes_mixins.recursive_nodes import SvRecursiveNode
-from sverchok.utils.mesh.mesh_bisect_numpy import bisect_mesh
+from sverchok.utils.mesh.mesh_bisect_numpy import bisect_mesh, PreparedBisectMesh
 
 
 class SvBisectNpNode(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
@@ -104,14 +104,14 @@ class SvBisectNpNode(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
         edges = result.edges if self.out_np[1] else result.edges.tolist()
         return vertices, edges, result.faces
 
-    def _bisect(self, vertices, edge_pol, cut_mat):
+    def _bisect(self, vertices, edge_pol, cut_mat, prepared=None):
         pp = cut_mat.to_translation()
         pno = Vector((0.0, 0.0, 1.0)) @ cut_mat.to_3x3().transposed()
-        return bisect_mesh(
-            vertices, edge_pol, pp, pno,
-            clear_inner=self.inner, clear_outer=self.outer,
-            fill=self.fill, threshold=self.threshold,
-        )
+        options = dict(clear_inner=self.inner, clear_outer=self.outer,
+                       fill=self.fill, threshold=self.threshold)
+        if prepared is not None:
+            return prepared.bisect(pp, pno, **options)
+        return bisect_mesh(vertices, edge_pol, pp, pno, **options)
 
     def process_data(self, params):
         verts_s, edge_pol_s, cut_mats_s = params
@@ -128,8 +128,11 @@ class SvBisectNpNode(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
         else:
             for vertices, edge_pol, cut_mats in zip(verts_s, edge_pol_s, cut_mats_s):
                 vs, es, ps = [], [], []
+                # Reuse only within this evaluation: no stale socket cache.
+                prepared = (PreparedBisectMesh(vertices, edge_pol)
+                            if len(cut_mats) > 1 else None)
                 for mat in cut_mats:
-                    result = self._bisect(vertices, edge_pol, mat)
+                    result = self._bisect(vertices, edge_pol, mat, prepared)
                     if self.remove_empty and not len(result.vertices):
                         continue
                     if self.correct_output == 'JOIN':

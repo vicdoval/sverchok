@@ -41,7 +41,16 @@ try:
             [[V], [F], [[Matrix.Identity(4)]]])
         assert len(verts) == len(edges) == len(faces) == 1
         assert len(verts[0]) == 8 and len(faces[0]) == 6
-        print('BLENDER BISECT NODE SMOKE: OK (registration, sockets, capped cube)')
+        candidate.correct_output = 'FLAT'
+        mats = [Matrix.Translation((0, 0, z)) for z in (-0.5, 0.5, 2.)]
+        many = candidate.process_data([[V], [F], [mats]])
+        expected = [candidate.process_data([[V], [F], [[mat]]]) for mat in mats]
+        for output, single in zip(many, zip(*expected)):
+            assert output == [x[0] for x in single]
+        candidate.out_np = (True, True)
+        many = candidate.process_data([[V], [F], [mats]])
+        assert all(hasattr(v, 'shape') for v in many[0] + many[1])
+        print('BLENDER BISECT NODE SMOKE: OK (registration, sockets, capped cube, multiple planes)')
     finally:
         bpy.data.node_groups.remove(tree)
 finally:

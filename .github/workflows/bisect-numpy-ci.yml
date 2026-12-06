@@ -41,6 +41,9 @@ jobs:
           git show 787aaf03b315431f0dc1f4a488983d1626b0054a:utils/mesh/mesh_bisect_numpy.py > "$RUNNER_TEMP/bisect_baseline.py"
           mkdir -p bisect-results
           python tests/benchmark_mesh_bisect_revision.py "$RUNNER_TEMP/bisect_baseline.py" bisect-results/revision.csv
+      - name: Benchmark multiple planes against independent cuts
+        run: |
+          python tests/benchmark_mesh_bisect_prepared.py bisect-results/prepared.csv
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -53,22 +56,38 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: ~/blender-ci/blender-4.5.0-linux-x64
+          key: blender-4.5.0-linux-x64-v1
       - name: Install Blender 4.5 LTS
+        id: blender-install
         run: |
-          curl --fail --location --retry 3 https://download.blender.org/release/Blender4.5/blender-4.5.0-linux-x64.tar.xz -o /tmp/blender.tar.xz
-          tar -xf /tmp/blender.tar.xz -C /tmp
-          echo /tmp/blender-4.5.0-linux-x64 >> "$GITHUB_PATH"
+          mkdir -p "$HOME/blender-ci"
+          if ! test -x "$HOME/blender-ci/blender-4.5.0-linux-x64/blender"; then
+            archive=blender-4.5.0-linux-x64.tar.xz
+            downloaded=false
+            for host in https://mirror.blender.org/release https://download.blender.org/release https://mirror.nju.edu.cn/blender/release; do
+              if curl --fail --location --retry 2 --connect-timeout 20 --max-time 240 "$host/Blender4.5/$archive" -o "/tmp/$archive" && tar -tJf "/tmp/$archive" > /dev/null; then
+                downloaded=true
+                break
+              fi
+            done
+            test "$downloaded" = true
+            tar -xf "/tmp/$archive" -C "$HOME/blender-ci"
+          fi
+          echo "$HOME/blender-ci/blender-4.5.0-linux-x64" >> "$GITHUB_PATH"
           sudo apt-get update
           sudo apt-get install -y libgl1 libx11-6 libxi6 libxrender1 libxkbcommon0 libsm6 libxxf86vm1
       - name: Node registration and processing
         run: blender -b --factory-startup --python-exit-code 1 --python tests/validate_mesh_bisect_numpy_blender.py
       - name: Benchmark matrix
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.blender-install.outcome == 'success' }}
         run: |
           mkdir -p bisect-results
           blender -b --factory-startup --python-exit-code 1 --python tests/benchmark_mesh_bisect_matrix.py -- --sizes 4,20,40 --runs 7 --csv bisect-results/benchmark.csv
       - name: Report benchmark results
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.blender-install.outcome == 'success' }}
         run: |
           python3 - <<'PY'
           import csv, statistics, os

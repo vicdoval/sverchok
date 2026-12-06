@@ -465,20 +465,7 @@ def _batch_clip_faces(polys, dense, sides, positive, negative, concave,
     return faces, pairs
 
 
-def bisect_mesh(vertices, edge_pol, plane_point, plane_normal, *,
-                clear_inner=False, clear_outer=False, fill=False, threshold=1e-5):
-    """Cut a surface mesh with an infinite plane; return vertices/edges/faces.
-
-    ``edge_pol`` accepts either edges (pairs) or faces (3+ indices), like
-    Sverchok's existing Bisect node. ``clear_inner`` removes signed-negative
-    geometry; ``clear_outer`` removes signed-positive geometry. With both
-    enabled only on-plane vertices/edges remain.
-    """
-    xyz = np.asarray(vertices, dtype=np.float64)
-    if xyz.size == 0:
-        return _empty()
-    if xyz.ndim != 2 or xyz.shape[1] != 3 or not np.isfinite(xyz).all():
-        raise ValueError('Vertices must be finite Nx3 coordinates')
+def _plane_parameters(plane_point, plane_normal, threshold):
     point = np.asarray(plane_point, dtype=np.float64).reshape(3)
     normal = np.asarray(plane_normal, dtype=np.float64).reshape(3).copy()
     magnitude = float(np.linalg.norm(normal))
@@ -489,6 +476,10 @@ def bisect_mesh(vertices, edge_pol, plane_point, plane_normal, *,
     if not np.isfinite(threshold) or threshold < 0:
         raise ValueError('Threshold must be nonnegative and finite')
 
+    return point, normal, threshold
+
+
+def _prepare_topology(xyz, edge_pol):
     # Regular triangles/quads support batch validation and classification;
     # mixed n-gons and one-shot iterators use the general Python path.
     geometries_array = None
@@ -520,6 +511,74 @@ def bisect_mesh(vertices, edge_pol, plane_point, plane_normal, *,
     polys = geometries if is_faces else []
     wire_edges = [] if is_faces else geometries
 
+    return geometries_array, polys, wire_edges, is_faces
+
+
+def _validated_vertices(vertices):
+    xyz = np.asarray(vertices, dtype=np.float64)
+    if xyz.size and (xyz.ndim != 2 or xyz.shape[1] != 3 or
+                     not np.isfinite(xyz).all()):
+        raise ValueError('Vertices must be finite Nx3 coordinates')
+    return xyz
+
+
+class PreparedBisectMesh:
+    """Snapshot of one mesh for independent cuts with multiple planes.
+
+    Input coordinates and topology are copied once. Each result owns its
+    vertices, edges and polygon lists. Cache only unchanged edge topology,
+    never plane-dependent clipping or results.
+    """
+
+    def __init__(self, vertices, edge_pol):
+        self._xyz = _validated_vertices(vertices).copy()
+        self._edge_cache = {}
+        if self._xyz.size:
+            dense, polys, wires, is_faces = _prepare_topology(self._xyz, edge_pol)
+            self._topology = (None if dense is None else dense.copy(),
+                              polys, wires, is_faces)
+        else:
+            self._topology = None
+
+    def bisect(self, plane_point, plane_normal, *, clear_inner=False,
+               clear_outer=False, fill=False, threshold=1e-5):
+        if self._topology is None:
+            return _empty()
+        point, normal, threshold = _plane_parameters(
+            plane_point, plane_normal, threshold)
+        result = _bisect_prepared(
+            self._xyz, *self._topology, point, normal, threshold,
+            clear_inner, clear_outer, fill, unchanged_cache=self._edge_cache)
+        # Some unchanged source polygons are borrowed internally; do not
+        # expose them through mutable Sverchok socket output.
+        result.faces = [face.copy() for face in result.faces]
+        return result
+
+
+def bisect_mesh(vertices, edge_pol, plane_point, plane_normal, *,
+                clear_inner=False, clear_outer=False, fill=False, threshold=1e-5):
+    """Cut a surface mesh with an infinite plane; return vertices/edges/faces.
+
+    ``edge_pol`` accepts either edges (pairs) or faces (3+ indices), like
+    Sverchok's existing Bisect node. ``clear_inner`` removes signed-negative
+    geometry; ``clear_outer`` removes signed-positive geometry. With both
+    enabled only on-plane vertices/edges remain.
+    """
+    xyz = np.asarray(vertices, dtype=np.float64)
+    if xyz.size == 0:
+        return _empty()
+    if xyz.ndim != 2 or xyz.shape[1] != 3 or not np.isfinite(xyz).all():
+        raise ValueError('Vertices must be finite Nx3 coordinates')
+    point, normal, threshold = _plane_parameters(
+        plane_point, plane_normal, threshold)
+    return _bisect_prepared(
+        xyz, *_prepare_topology(xyz, edge_pol), point, normal, threshold,
+        clear_inner, clear_outer, fill)
+
+
+def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
+                     point, normal, threshold, clear_inner, clear_outer, fill,
+                     *, unchanged_cache=None):
     signed = (xyz - point) @ normal
     sides = np.where(signed > threshold, 1, np.where(signed < -threshold, -1, 0))
     # A bisect that leaves all mesh geometry unchanged is by far the common
@@ -538,6 +597,10 @@ def bisect_mesh(vertices, edge_pol, plane_point, plane_normal, *,
                          max(threshold * 2, 1e-12)):
             unchanged = True
     if unchanged:
+        # Keep-both intentionally preserves face self-edges, whereas
+        # single-side output omits them. Cache these variants separately.
+        if unchanged_cache is not None and keep_both in unchanged_cache:
+            return BisectResult(xyz.copy(), unchanged_cache[keep_both].copy(), polys)
         if is_faces and len(polys) >= 128:
             mesh_edges, _ = _face_edges(polys, len(xyz),
                                         array=geometries_array, keep_self=keep_both)
@@ -547,6 +610,8 @@ def bisect_mesh(vertices, edge_pol, plane_point, plane_normal, *,
                              if keep_both or a != b)
             mesh_edges.update(_edge(*edge) for edge in wire_edges)
             mesh_edges = np.asarray(sorted(mesh_edges), dtype=np.int64).reshape(-1, 2)
+        if unchanged_cache is not None:
+            unchanged_cache[keep_both] = mesh_edges.copy()
         return BisectResult(xyz.copy(), mesh_edges, polys)
 
     # Classify all equally sized faces in one NumPy operation. Delayed until
