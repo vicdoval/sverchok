@@ -96,3 +96,13 @@ class SvMeshSocketMixin:
             else:
                 raise TypeError('Expected Mesh socket values')
         yield from visit(self.inputs['Mesh'].sv_get(deepcopy=False, default=[]))
+
+    def mesh_input_pydata(self):
+        """Independent component lists for existing viewer pipelines."""
+        verts, edges, faces = [], [], []
+        for mesh in self.iter_input_meshes():
+            v, e, f = mesh.to_pydata()
+            verts.append(v)
+            edges.append(e)
+            faces.append(f)
+        return verts, edges, faces

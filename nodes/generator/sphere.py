@@ -12,6 +12,8 @@ import bpy
 from bpy.props import IntProperty, FloatProperty, BoolProperty, EnumProperty
 
 from sverchok.node_tree import SverchCustomTreeNode
+from sverchok.utils.nodes_mixins.mesh_socket import SvMeshSocketMixin, mesh_output_mode_property
+from sverchok.utils.mesh.sv_mesh_core.mesh import SvMesh
 from sverchok.data_structure import updateNode, list_match_modes, list_match_func
 from sverchok.utils.decorators_compilation import jit, njit
 import numpy as np
@@ -129,7 +131,7 @@ def sphere_faces(U, V):
     _list_faces.extend( _arr_faces_top_bottom )
     return _list_faces
 
-class SphereNode(SverchCustomTreeNode, bpy.types.Node):
+class SphereNode(SvMeshSocketMixin, SverchCustomTreeNode, bpy.types.Node):
     '''UV Sphere. [default]
     Radius: [1.0]
     U, min 3: [24]
@@ -160,6 +162,13 @@ class SphereNode(SverchCustomTreeNode, bpy.types.Node):
         items=list_match_modes, default="REPEAT",
         update=updateNode)
 
+    mesh_component_outputs = ('Vertices', 'Edges', 'Polygons')
+    mesh_output_mode: mesh_output_mode_property()
+
+    def sv_update(self):
+        self.sync_mesh_outputs()
+        super().sv_update()
+
     def sv_init(self, context):
         self.inputs.new('SvStringsSocket', "Radius").prop_name = 'rad_'
         self.inputs.new('SvStringsSocket', "U").prop_name = 'U_'
@@ -168,13 +177,18 @@ class SphereNode(SverchCustomTreeNode, bpy.types.Node):
         self.outputs.new('SvVerticesSocket', "Vertices")
         self.outputs.new('SvStringsSocket', "Edges")
         self.outputs.new('SvStringsSocket', "Polygons")
+        self.init_mesh_output()
 
     def draw_buttons(self, context, layout):
         layout.prop(self, "Separate", text="Separate")
         
     def draw_buttons_ext(self, context, layout):
+        layout.prop(self, 'mesh_output_mode')
         layout.prop(self, "Separate", text="Separate")
         layout.prop(self, "list_match")
+
+    def rclick_menu(self, context, layout):
+        layout.prop_menu_enum(self, 'mesh_output_mode', text='Geometry Output')
 
     def process(self):
         # inputs
@@ -187,18 +201,28 @@ class SphereNode(SverchCustomTreeNode, bpy.types.Node):
 
         params = list_match_func[self.list_match]([U, V, Radius])
 
-        # outputs
-        if self.outputs['Vertices'].is_linked:
-            verts = [sphere_verts(u, v, r, self.Separate) for u, v, r in zip(*params)]
-            self.outputs['Vertices'].sv_set(verts)
-
-        if self.outputs['Edges'].is_linked:
+        # Separate is a legacy UV coordinate layout; its connectivity
+        # refers to the combined sphere, not the separated coordinates.
+        # Mesh always describes the coherent combined sphere.
+        mesh_linked = self.mesh_output_linked()
+        outputs = self.outputs
+        if mesh_linked or outputs['Vertices'].is_linked:
+            verts = [sphere_verts(u, v, r, False if mesh_linked else self.Separate)
+                     for u, v, r in zip(*params)]
+            if outputs['Vertices'].is_linked:
+                legacy = ([sphere_verts(u, v, r, True) for u, v, r in zip(*params)]
+                          if mesh_linked and self.Separate else verts)
+                outputs['Vertices'].sv_set(legacy)
+        if mesh_linked or outputs['Edges'].is_linked:
             edges = [sphere_edges(u, v) for u, v, r in zip(*params)]
-            self.outputs['Edges'].sv_set(edges)
-
-        if self.outputs['Polygons'].is_linked:
+            if outputs['Edges'].is_linked:
+                outputs['Edges'].sv_set(edges)
+        if mesh_linked or outputs['Polygons'].is_linked:
             faces = [sphere_faces(u, v) for u, v, r in zip(*params)]
-            self.outputs['Polygons'].sv_set(faces)
+            if outputs['Polygons'].is_linked:
+                outputs['Polygons'].sv_set(faces)
+        if mesh_linked:
+            outputs['Mesh'].sv_set([SvMesh(v, e, f) for v, e, f in zip(verts, edges, faces)])
 
 
 def register():

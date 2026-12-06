@@ -112,3 +112,10 @@ The "OD" mode (Origin Direction) can be used to visualize normals
 * Analyzers-> :ref:`Component Analyzer/Faces/Center <FACES_CENTER>`
 * Analyzers-> :ref:`Component Analyzer/Faces/Normal <FACES_NORMAL>`
 * Viz-> :doc:`Viewer Draw </nodes/viz/viewer_draw_mk4>`
+
+Mesh Socket (experimental)
+--------------------------
+
+The experimental **Geometry Output** mode (N-panel or context menu)
+offers Components (default), Mesh and Both. Connected sockets remain visible.
+Mesh output contains complete immutable mesh values. Lines are meshes with explicit edges and no faces.

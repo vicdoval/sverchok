@@ -55,3 +55,12 @@ Example of usage
   :alt: SphereDemo1.PNG
 
 As you can see, lot of different outputs can be generated with this node.
+
+
+Mesh Socket (experimental)
+--------------------------
+
+The experimental **Geometry Output** mode (N-panel or context menu)
+offers Components (default), Mesh and Both. Connected sockets remain visible.
+Mesh output contains complete immutable mesh values. Separate UV coordinates remain
+available on the legacy Vertices output; Mesh always describes the combined sphere.

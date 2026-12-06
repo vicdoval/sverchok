@@ -143,3 +143,13 @@ Support
 -------
 
 Mk5 builds on the Mk4 node, which has been in development on and off since the first 2.8 releases. It should be stable, but you will find bugs, let us know. Better yet, suggest fixes (preferably not requiring dedicated hardware) :)
+
+
+Mesh Socket (experimental)
+--------------------------
+
+The experimental **Geometry Input** mode (N-panel or context menu)
+accepts a single Mesh socket, with the same matrix and color inputs.
+The legacy component inputs remain available and connected inputs are preserved.
+The baker also accepts mesh data. Groups are flattened in object order.
+GPU drawing itself is unchanged.

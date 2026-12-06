@@ -130,3 +130,11 @@ The matrix input is be vectorized and accepts many lists of matrixes, note in th
 - The second 'Line' node generates two lines with five verts.
 - The 'Matrix In' node generates two list with five matrix in each list
 - The Plane node will match the first matrix list with the first value of the 'List input' node (two vert per direction) and the second matrix list with the second value  of the 'List Input' node. 
+
+
+Mesh Socket (experimental)
+--------------------------
+
+The experimental **Geometry Output** mode (N-panel or context menu)
+offers Components (default), Mesh and Both. Connected sockets remain visible.
+Mesh output contains complete immutable mesh values.

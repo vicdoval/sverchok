@@ -56,6 +56,7 @@ from gpu_extras.batch import batch_for_shader
 
 from sverchok.data_structure import updateNode, node_id, match_long_repeat, enum_item_5
 from sverchok.node_tree import SverchCustomTreeNode
+from sverchok.utils.nodes_mixins.mesh_socket import SvMeshSocketMixin, mesh_input_mode_property
 from sverchok.ui.bgl_callback_3dview import callback_disable, callback_enable
 from sverchok.utils.sv_batch_primitives import MatrixDraw28
 from sverchok.utils.sv_mesh_utils import polygons_to_edges_np
@@ -715,7 +716,7 @@ MIGRATE_PROPS = (
     'matrix_draw_scale', 'use_dashed', 'custom_shader_location', 'node_ui_show_attrs_socket')
 
 
-class SvViewerDrawMk5(SverchCustomTreeNode, bpy.types.Node):
+class SvViewerDrawMk5(SvMeshSocketMixin, SverchCustomTreeNode, bpy.types.Node):
     """
     Triggers: vd geometry preview
     Tooltip: Drawing preview on 3d scene.\n\tIn: Vertices, Edges, Polygons, Matrix, Colors for vertices, edges, polygons\n\tParams: Vertices size, Edges width, Draw mode, Align 3DView\n\tExtra: Depth offset, dashes, custom shader (N-panel)
@@ -857,6 +858,7 @@ class SvViewerDrawMk5(SverchCustomTreeNode, bpy.types.Node):
         self.wrapper_tracked_ui_draw_op(row, Sv3DviewAlign.bl_idname, icon='CURSOR', text='')
 
     def draw_buttons_ext(self, context, layout):
+        layout.prop(self, 'mesh_input_mode')
         self.draw_buttons(context, layout)
         row = layout.row(align=True)
         row.prop(self, "point_size")
@@ -879,6 +881,7 @@ class SvViewerDrawMk5(SverchCustomTreeNode, bpy.types.Node):
         layout.prop(self, "all_triangles")
 
     def rclick_menu(self, context, layout):
+        layout.prop_menu_enum(self, 'mesh_input_mode', text='Geometry Input')
         self.draw_additional_props(context, layout)
 
     def draw_property_socket(self, socket, context, layout):
@@ -911,6 +914,13 @@ class SvViewerDrawMk5(SverchCustomTreeNode, bpy.types.Node):
 
     # -- lifecycle ----------------------------------------------------------
 
+    mesh_component_inputs = ('Vertices', 'Edges', 'Polygons')
+    mesh_input_mode: mesh_input_mode_property()
+
+    def sv_update(self):
+        self.sync_mesh_inputs()
+        super().sv_update()
+
     def sv_init(self, context):
         new_input = self.sv_new_input
         new_input('SvVerticesSocket', "Vertices", custom_draw="draw_property_socket")
@@ -921,6 +931,7 @@ class SvViewerDrawMk5(SverchCustomTreeNode, bpy.types.Node):
         new_input('SvColorSocket', "Edge Color", custom_draw='draw_color_socket', prop_name='edge_color')
         new_input('SvColorSocket', "Polygon Color", custom_draw='draw_color_socket', prop_name='polygon_color')
         new_input('SvStringsSocket', 'attrs', quick_link_to_node="SvVDAttrsNodeMk2", hide=True)
+        self.init_mesh_input()
 
     def migrate_from(self, old_node):
         for name in MIGRATE_PROPS:
@@ -962,7 +973,7 @@ class SvViewerDrawMk5(SverchCustomTreeNode, bpy.types.Node):
         cfg = SimpleNamespace(
             draw_verts=self.display_verts,
             draw_edges=self.display_edges,
-            draw_polys=self.display_faces and inputs['Polygons'].is_linked,
+            draw_polys=self.display_faces and (self.uses_mesh_input() or inputs['Polygons'].is_linked),
             point_size=self.point_size,
             line_width=self.line_width,
             random_colors=self.vector_random_colors,
@@ -1006,14 +1017,17 @@ class SvViewerDrawMk5(SverchCustomTreeNode, bpy.types.Node):
         edge_indices = [[]]
         face_indices = [[]]
 
-        propv = verts_socket.sv_get(deepcopy=False, default=[[]])
+        if self.uses_mesh_input():
+            propv, edge_indices, face_indices = self.mesh_input_pydata()
+            if not propv:
+                return [[], [], [], [], []]
+        else:
+            propv = verts_socket.sv_get(deepcopy=False, default=[[]])
+            if edges_socket.is_linked:
+                edge_indices = edges_socket.sv_get(deepcopy=False, default=[[]])
+            if faces_socket.is_linked:
+                face_indices = faces_socket.sv_get(deepcopy=False, default=[[]])
         coords = propv
-
-        if edges_socket.is_linked:
-            edge_indices = edges_socket.sv_get(deepcopy=False, default=[[]])
-
-        if faces_socket.is_linked:
-            face_indices = faces_socket.sv_get(deepcopy=False, default=[[]])
 
         if matrix_socket.is_linked:
             m = matrix_socket.sv_get(deepcopy=False, default=[Matrix()])
@@ -1034,24 +1048,28 @@ class SvViewerDrawMk5(SverchCustomTreeNode, bpy.types.Node):
             return
 
         inputs = self.inputs
-        if inputs['Vertices'].is_linked:
-            vecs = inputs['Vertices'].sv_get(deepcopy=False, default=[[]])
+        use_mesh = self.uses_mesh_input()
+        if use_mesh or inputs['Vertices'].is_linked:
+            cfg = self.create_config()
+            if use_mesh:
+                vecs, edges_s, polys_s = self.mesh_input_pydata()
+                if cfg.draw_edges:
+                    edges_s = [polygons_to_edges_np([f], unique_edges=True)[0]
+                               if not e and f else e for e, f in zip(edges_s, polys_s)]
+            else:
+                vecs = inputs['Vertices'].sv_get(deepcopy=False, default=[[]])
+                polys_s = inputs['Polygons'].sv_get(deepcopy=False, default=[[]]) if inputs['Polygons'].is_linked else [[]]
+                if not len(polys_s):
+                    polys_s = [[]]
+                edges_s = inputs['Edges'].sv_get(deepcopy=False, default=[[]]) if inputs['Edges'].is_linked else [[]]
+                if not len(edges_s):
+                    edges_s = [[]]
+                has_edges = inputs['Edges'].is_linked and any(len(e) for e in edges_s)
+                has_polys = inputs['Polygons'].is_linked and any(len(p) for p in polys_s)
+                if cfg.draw_edges and not has_edges and has_polys:
+                    edges_s = polygons_to_edges_np(polys_s, unique_edges=True)
             if not any(len(v) for v in vecs):
                 return
-
-            cfg = self.create_config()
-
-            polys_s = inputs['Polygons'].sv_get(deepcopy=False, default=[[]]) if inputs['Polygons'].is_linked else [[]]
-            if not len(polys_s):
-                polys_s = [[]]
-
-            edges_s = inputs['Edges'].sv_get(deepcopy=False, default=[[]]) if inputs['Edges'].is_linked else [[]]
-            if not len(edges_s):
-                edges_s = [[]]
-            has_edges = inputs['Edges'].is_linked and any(len(e) for e in edges_s)
-            has_polys = inputs['Polygons'].is_linked and any(len(p) for p in polys_s)
-            if cfg.draw_edges and not has_edges and has_polys:
-                edges_s = polygons_to_edges_np(polys_s, unique_edges=True)
 
             mats = []
             if inputs['Matrix'].is_linked:

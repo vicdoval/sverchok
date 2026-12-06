@@ -20,6 +20,8 @@ import bpy
 from bpy.props import BoolProperty, IntProperty, FloatProperty, EnumProperty
 
 from sverchok.node_tree import SverchCustomTreeNode
+from sverchok.utils.nodes_mixins.mesh_socket import SvMeshSocketMixin, mesh_output_mode_property
+from sverchok.utils.mesh.sv_mesh_core.mesh import SvMesh, compose_meshes
 from sverchok.data_structure import (updateNode, get_edge_loop, list_match_modes, list_match_func)
 from sverchok.utils.geom import CubicSpline
 
@@ -176,7 +178,7 @@ def make_edges_and_faces(P, M, cap_bottom, cap_top, flags, get_edges, get_faces)
 
     return _list_edges, _list_faces
 
-class SvCylinderNodeMK2(SverchCustomTreeNode, bpy.types.Node):
+class SvCylinderNodeMK2(SvMeshSocketMixin, SverchCustomTreeNode, bpy.types.Node):
     """
     Triggers: Cylinder, Tube
     Tooltip: Generate cylinder based meshes [def]\n\tCap B/T [On/On]\n\tCenter ([On]/Off)\n\t[Rad]/Deg/Uni\n\tRadius Top/Bottom [1/1]\n\tParallels/Meridians [2/32]\n\tHeight [2]\n\tTwist [0]\n\tPhase [0]\n\tScale [1]\n\tPar/Mer Profile
@@ -303,6 +305,13 @@ class SvCylinderNodeMK2(SverchCustomTreeNode, bpy.types.Node):
         self.center = False
         self.parallels = old_node.subd_ + 2
 
+    mesh_component_outputs = ('Vertices', 'Edges', 'Polygons')
+    mesh_output_mode: mesh_output_mode_property()
+
+    def sv_update(self):
+        self.sync_mesh_outputs()
+        super().sv_update()
+
     def sv_init(self, context):
         self.inputs.new('SvStringsSocket', "RadiusT").prop_name = 'radius_t'
         self.inputs.new('SvStringsSocket', "RadiusB").prop_name = 'radius_b'
@@ -318,6 +327,7 @@ class SvCylinderNodeMK2(SverchCustomTreeNode, bpy.types.Node):
         self.outputs.new('SvVerticesSocket', "Vertices")
         self.outputs.new('SvStringsSocket', "Edges")
         self.outputs.new('SvStringsSocket', "Polygons")
+        self.init_mesh_output()
 
     def draw_buttons(self, context, layout):
         column = layout.column(align=True)
@@ -331,8 +341,12 @@ class SvCylinderNodeMK2(SverchCustomTreeNode, bpy.types.Node):
         row.prop(self, "angle_units", expand=True)
 
     def draw_buttons_ext(self, context, layout):
+        layout.prop(self, 'mesh_output_mode')
         layout.prop(self, "cyclic", toggle=True)
         layout.prop(self, "list_match")
+
+    def rclick_menu(self, context, layout):
+        layout.prop_menu_enum(self, 'mesh_output_mode', text='Geometry Output')
 
     def process(self):
         if not any(s.is_linked for s in self.outputs):
@@ -366,9 +380,10 @@ class SvCylinderNodeMK2(SverchCustomTreeNode, bpy.types.Node):
 
         au = angle_conversion[self.angle_units] # angle conversion to radians
 
-        verts_output_linked = self.outputs['Vertices'].is_linked
-        edges_output_linked = self.outputs['Edges'].is_linked
-        polys_output_linked = self.outputs['Polygons'].is_linked
+        mesh_linked = self.mesh_output_linked()
+        verts_output_linked = mesh_linked or self.outputs['Vertices'].is_linked
+        edges_output_linked = mesh_linked or self.outputs['Edges'].is_linked
+        polys_output_linked = mesh_linked or self.outputs['Polygons'].is_linked
 
         verts_list = []
         edges_list = []
@@ -393,6 +408,8 @@ class SvCylinderNodeMK2(SverchCustomTreeNode, bpy.types.Node):
 
         if polys_output_linked:
             self.outputs['Polygons'].sv_set(polys_list)
+        if mesh_linked:
+            self.outputs['Mesh'].sv_set(compose_meshes(verts_list, edges_list, polys_list))
 
 
 def register():

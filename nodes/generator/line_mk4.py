@@ -24,6 +24,8 @@ import bpy
 from bpy.props import IntProperty, FloatProperty, BoolProperty, EnumProperty, FloatVectorProperty
 
 from sverchok.node_tree import SverchCustomTreeNode
+from sverchok.utils.nodes_mixins.mesh_socket import SvMeshSocketMixin, mesh_output_mode_property
+from sverchok.utils.mesh.sv_mesh_core.mesh import SvMesh
 from sverchok.data_structure import updateNode, numpy_list_match_modes, iter_list_match_func, list_match_func
 
 
@@ -210,7 +212,7 @@ def split_lines_to_objects(verts, edges):
     return np.split(verts, split_slice)[:-1], edges_out
 
 
-class SvLineNodeMK4(SverchCustomTreeNode, bpy.types.Node):
+class SvLineNodeMK4(SvMeshSocketMixin, SverchCustomTreeNode, bpy.types.Node):
     """
     Triggers: Line, segment.
     Tooltip: Generate line. [default]\n\tOrientation: [X], Y, Z, Origin+Point, Origin+Direction\n\tSize: [Size], Num, Step, St+Si (Step+Size)\n\tNum verts: [2]\n\tSize: [10.0]
@@ -279,6 +281,13 @@ class SvLineNodeMK4(SverchCustomTreeNode, bpy.types.Node):
         items=numpy_list_match_modes, default="REPEAT",
         update=updateNode)
 
+    mesh_component_outputs = ('Verts', 'Edges')
+    mesh_output_mode: mesh_output_mode_property()
+
+    def sv_update(self):
+        self.sync_mesh_outputs()
+        super().sv_update()
+
     def sv_init(self, context):
         self.inputs.new('SvStringsSocket', "Num").prop_name = 'num'
         self.inputs.new('SvStringsSocket', "Steps").prop_name = 'step'
@@ -287,6 +296,7 @@ class SvLineNodeMK4(SverchCustomTreeNode, bpy.types.Node):
         self.inputs.new('SvVerticesSocket', "Direction").prop_name = 'v3_dir'
         self.outputs.new('SvVerticesSocket', "Verts")
         self.outputs.new('SvStringsSocket', "Edges")
+        self.init_mesh_output()
 
         self.inputs['Steps'].hide_safe = True
         self.inputs["Origin"].hide_safe = True
@@ -302,6 +312,7 @@ class SvLineNodeMK4(SverchCustomTreeNode, bpy.types.Node):
         row.prop(self, "center", text="Center to origin")
 
     def draw_buttons_ext(self, context, layout):
+        layout.prop(self, 'mesh_output_mode')
         col = layout.column()
         row = col.row(align=True)
         row.prop(self, "direction", expand=True)
@@ -316,6 +327,7 @@ class SvLineNodeMK4(SverchCustomTreeNode, bpy.types.Node):
         layout.prop(self, 'as_numpy')
 
     def rclick_menu(self, context, layout):
+        layout.prop_menu_enum(self, 'mesh_output_mode', text='Geometry Output')
         layout.prop_menu_enum(self, "list_match_global")
         layout.prop_menu_enum(self, "list_match_local")
 
@@ -341,9 +353,14 @@ class SvLineNodeMK4(SverchCustomTreeNode, bpy.types.Node):
         if self.split:
             temp = [split_lines_to_objects(*data) for data in out]
             out = [v for res in temp for v in zip(*res)]
+        if self.mesh_output_linked():
+            self.outputs['Mesh'].sv_set([SvMesh(v, e) for v, e in out])
+            if not any(self.outputs[name].is_linked for name in self.mesh_component_outputs):
+                return
         if not self.as_numpy:
             out = [(ar.tolist(), edges) for ar, edges in out]
-        [sock.sv_set(data) for sock, data in zip(self.outputs, zip(*out))]
+        for name, data in zip(self.mesh_component_outputs, zip(*out)):
+            self.outputs[name].sv_set(data)
 
 
 def register():

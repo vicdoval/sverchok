@@ -122,3 +122,11 @@ See also
 Example of a manual meridian profile:
 
 * Number-> :doc:`Curve Mapper </nodes/number/curve_mapper>`
+
+Mesh Socket (experimental)
+--------------------------
+
+The experimental **Geometry Output** mode (N-panel or context menu)
+offers Components (default), Mesh and Both. Connected sockets remain visible.
+Mesh output contains complete immutable mesh values. Separate mode preserves the groups
+of parallel polygons.

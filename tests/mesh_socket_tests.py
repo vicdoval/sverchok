@@ -235,3 +235,115 @@ class MeshSocketTests(EmptyTreeTestCase):
                 self._check_persistence(restored)
             finally:
                 bpy.data.node_groups.remove(restored)
+
+    def test_generators_mesh_matches_components(self):
+        import numpy as np
+        self.tree.sv_process = False
+        for kind, names in (
+                ('SvPlaneNodeMk3', ('Vertices', 'Edges', 'Polygons')),
+                ('SphereNode', ('Vertices', 'Edges', 'Polygons')),
+                ('SvCylinderNodeMK2', ('Vertices', 'Edges', 'Polygons')),
+                ('SvLineNodeMK4', ('Verts', 'Edges'))):
+            with self.subTest(node=kind):
+                node = self.create(kind)
+                self.assertEqual(node.mesh_output_mode, 'COMPONENTS')
+                self.assertTrue(node.outputs['Mesh'].hide)
+                node.mesh_output_mode = 'BOTH'
+                viewer = self.create('SvMeshViewer')
+                viewer.is_active = False
+                viewer.mesh_input_mode = 'MESH'
+                self.tree.links.new(node.outputs['Mesh'], viewer.inputs['Mesh'])
+                decompose = self.create('SvMeshComposeNode')
+                for name, target in zip(names, ('Vertices', 'Edges', 'Faces')):
+                    self.tree.links.new(node.outputs[name], decompose.inputs[target])
+                node.process()
+                meshes = node.outputs['Mesh'].sv_get(deepcopy=False)
+                self.assertTrue(meshes)
+                for name, comp in zip(names, ('VERTICES', 'EDGES', 'FACES')):
+                    self.assert_sverchok_data_equal(
+                        mesh_component(meshes, comp),
+                        node.outputs[name].sv_get(deepcopy=False))
+                node.mesh_output_mode = 'MESH'
+                for name in names:
+                    self.assertFalse(node.outputs[name].hide)
+                for link in list(self.tree.links):
+                    if link.from_node == node and link.from_socket.name != 'Mesh':
+                        self.tree.links.remove(link)
+                node.sv_update()
+                for name in names:
+                    self.assertTrue(node.outputs[name].hide)
+                node.process()
+                self.assertTrue(node.outputs['Mesh'].sv_get())
+                if kind == 'SvLineNodeMK4':
+                    self.assertTrue(all(not len(m.faces) for m in node.outputs['Mesh'].sv_get()))
+
+    def test_plane_mesh_group_modes(self):
+        self.tree.sv_process = False
+        plane = self.create('SvPlaneNodeMk3')
+        plane.mesh_output_mode = 'MESH'
+        viewer = self.create('SvMeshViewer')
+        viewer.is_active = False
+        viewer.mesh_input_mode = 'MESH'
+        self.tree.links.new(plane.outputs['Mesh'], viewer.inputs['Mesh'])
+        for mode in ('FLAT', 'NONE', 'JOIN'):
+            plane.correct_output = mode
+            plane.process()
+            meshes = plane.outputs['Mesh'].sv_get()
+            mesh = meshes[0][0] if mode == 'NONE' else meshes[0]
+            self.assertEqual((len(mesh.vertices), len(mesh.edges), len(mesh.faces)), (4, 4, 1))
+
+    def test_sphere_separate_mesh_is_combined(self):
+        self.tree.sv_process = False
+        node = self.create('SphereNode')
+        node.U_, node.V_, node.Separate = 8, 5, True
+        node.mesh_output_mode = 'BOTH'
+        viewer = self.create('SvMeshViewer')
+        viewer.is_active = False
+        viewer.mesh_input_mode = 'MESH'
+        self.tree.links.new(node.outputs['Mesh'], viewer.inputs['Mesh'])
+        self.tree.links.new(node.outputs['Vertices'], viewer.inputs['vertices'])
+        node.process()
+        self.assertEqual(len(node.outputs['Vertices'].sv_get()[0]), 5)
+        mesh = node.outputs['Mesh'].sv_get()[0]
+        self.assertEqual(len(mesh.vertices), 26)
+        self.assertEqual(len(mesh.faces), 32)
+
+    def test_cylinder_separate_mesh_groups(self):
+        self.tree.sv_process = False
+        node = self.create('SvCylinderNodeMK2')
+        node.parallels, node.meridians, node.separate = 3, 8, True
+        node.mesh_output_mode = 'MESH'
+        viewer = self.create('SvMeshViewer')
+        viewer.is_active = False
+        viewer.mesh_input_mode = 'MESH'
+        self.tree.links.new(node.outputs['Mesh'], viewer.inputs['Mesh'])
+        node.process()
+        meshes = node.outputs['Mesh'].sv_get()
+        self.assertEqual(len(meshes[0]), 3)
+        for mesh in meshes[0]:
+            self.assertEqual((len(mesh.vertices), len(mesh.edges), len(mesh.faces)), (8, 8, 1))
+
+    def test_viewer_draw_mesh_baker_and_cpu_geometry(self):
+        from sverchok.nodes.viz.viewer_draw_mk5 import build_geom
+        self.tree.sv_process = False
+        box = self.box()
+        viewer = self.create('SvViewerDrawMk5')
+        viewer.mesh_input_mode = 'MESH'
+        self.tree.links.new(box.outputs['Mesh'], viewer.inputs['Mesh'])
+        box.process()
+        self.transfer(box.outputs['Mesh'], viewer.inputs['Mesh'])
+        mesh = box.outputs['Mesh'].sv_get()[0]
+        self.assertTrue(viewer.inputs['Vertices'].hide)
+        self.assertFalse(viewer.inputs['Matrix'].hide)
+        self.assertEqual(viewer.mesh_input_pydata(), tuple([d] for d in mesh.to_pydata()))
+        coords, edges, faces, verts, matrices = viewer.get_data()
+        self.assertEqual(len(coords[0]), 8)
+        self.assertEqual(len(edges[0]), 12)
+        self.assertEqual(len(faces[0]), 6)
+        cfg = viewer.create_config()
+        self.assertTrue(cfg.draw_polys)
+        color = [[(1., 1., 1., 1.)]]
+        geometry = build_geom(cfg, verts, edges, faces, [], color, color, color, 1)
+        self.assertIsNotNone(geometry)
+        self.assertIsNotNone(geometry.faces)
+        self.assertEqual(len(geometry.faces.idx), 12)

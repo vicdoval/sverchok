@@ -22,6 +22,8 @@ from mathutils import Matrix
 import numpy as np
 
 from sverchok.node_tree import SverchCustomTreeNode
+from sverchok.utils.nodes_mixins.mesh_socket import SvMeshSocketMixin, mesh_output_mode_property
+from sverchok.utils.mesh.sv_mesh_core.mesh import SvMesh
 from sverchok.data_structure import updateNode, list_match_func, list_match_modes
 from sverchok.utils.modules.matrix_utils import matrix_apply_np
 
@@ -222,7 +224,7 @@ plane_func_dict = {
 }
 
 
-class SvPlaneNodeMk3(SverchCustomTreeNode, bpy.types.Node):
+class SvPlaneNodeMk3(SvMeshSocketMixin, SverchCustomTreeNode, bpy.types.Node):
     """
     Triggers: Grid,
     Tooltip: Generate a Plane. [def]\n\nOrient: [XY] / YZ / ZX (Ortho)\nSize: [Size],Num,Steps,Si+St\nSize X/Y: [10.], Num X/Y: [2]\nNum X/Y: [2], Step X/Y: [1.]\nStep X/Y <-List\nSize X/Y: [10.], Step X/Y
@@ -352,6 +354,13 @@ class SvPlaneNodeMk3(SverchCustomTreeNode, bpy.types.Node):
         default=(False, False, False),
         size=3, update=updateNode)
 
+    mesh_component_outputs = ('Vertices', 'Edges', 'Polygons')
+    mesh_output_mode: mesh_output_mode_property()
+
+    def sv_update(self):
+        self.sync_mesh_outputs()
+        super().sv_update()
+
     def sv_init(self, context):
         self.inputs.new('SvStringsSocket', "Size X").prop_name = 'sizex'
         self.inputs.new('SvStringsSocket', "Size Y").prop_name = 'sizey'
@@ -370,6 +379,7 @@ class SvPlaneNodeMk3(SverchCustomTreeNode, bpy.types.Node):
         self.outputs.new('SvVerticesSocket', "Vertices")
         self.outputs.new('SvStringsSocket', "Edges")
         self.outputs.new('SvStringsSocket', "Polygons")
+        self.init_mesh_output()
 
     def draw_prop_socket(self, socket, context, layout):
         if socket.is_linked:
@@ -400,6 +410,7 @@ class SvPlaneNodeMk3(SverchCustomTreeNode, bpy.types.Node):
         col.prop(self, "center", toggle=False)
 
     def draw_buttons_ext(self, context, layout):
+        layout.prop(self, 'mesh_output_mode')
         '''draw buttons on the N-panel'''
         layout.prop(self, "center")
         layout.label(text="Simplify Output:")
@@ -416,6 +427,7 @@ class SvPlaneNodeMk3(SverchCustomTreeNode, bpy.types.Node):
             r.prop(self, "out_np", index=i, text=socket_names[i], toggle=True)
 
     def rclick_menu(self, context, layout):
+        layout.prop_menu_enum(self, 'mesh_output_mode', text='Geometry Output')
         '''right click sv_menu items'''
         layout.prop_menu_enum(self, "center", text="Origin")
         layout.prop_menu_enum(self, "correct_output", text="Simplify Output")
@@ -462,7 +474,10 @@ class SvPlaneNodeMk3(SverchCustomTreeNode, bpy.types.Node):
         data_in = self.get_data()
 
         verts_out, edges_out, pols_out = [], [], []
-        flags = [s.is_linked for s in outputs]
+        mesh_linked = self.mesh_output_linked()
+        legacy_linked = any(outputs[name].is_linked for name in self.mesh_component_outputs)
+        flags = [mesh_linked or outputs[name].is_linked for name in self.mesh_component_outputs]
+        meshes_out = []
         output_numpy = [b for b in self.out_np]
         ops = [self.center, self.list_match_local, self.direction]
 
@@ -471,7 +486,16 @@ class SvPlaneNodeMk3(SverchCustomTreeNode, bpy.types.Node):
         for params in zip(*data_in):
             v_obj, e_obj, p_obj = plane_func(params, ops, flags)
 
+            if mesh_linked and self.correct_output != 'JOIN':
+                group = [SvMesh(v, e, f) for v, e, f in zip(v_obj, e_obj, p_obj)]
+                if self.correct_output == 'FLAT':
+                    meshes_out.extend(group)
+                else:
+                    meshes_out.append(group)
+
             if self.correct_output == 'FLAT':
+                if mesh_linked and not legacy_linked:
+                    continue
                 extend_lists(
                     numpy_check([v_obj, e_obj, p_obj], output_numpy),
                     [verts_out, edges_out, pols_out])
@@ -479,6 +503,10 @@ class SvPlaneNodeMk3(SverchCustomTreeNode, bpy.types.Node):
             else:
                 if self.correct_output == 'JOIN':
                     v_obj, e_obj, p_obj = mesh_join_np(v_obj, e_obj, p_obj)
+                    if mesh_linked:
+                        meshes_out.append(SvMesh(v_obj, e_obj, p_obj))
+                if mesh_linked and not legacy_linked:
+                    continue
                 append_lists(
                     numpy_check([v_obj, e_obj, p_obj], output_numpy),
                     [verts_out, edges_out, pols_out])
@@ -487,6 +515,8 @@ class SvPlaneNodeMk3(SverchCustomTreeNode, bpy.types.Node):
         outputs['Vertices'].sv_set(verts_out)
         outputs['Edges'].sv_set(edges_out)
         outputs['Polygons'].sv_set(pols_out)
+        if mesh_linked:
+            outputs['Mesh'].sv_set(meshes_out)
 
 
 def register():
