@@ -27,7 +27,7 @@ class SvBisectNpNode(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
         name='Outer', description='Remove the positive side of the cutting plane',
         default=False, update=updateNode)
     fill: BoolProperty(
-        name='Fill', description='Cap simple closed section loops when one side is removed',
+        name='Fill', description='Cap closed section loops, preserving holes, when one side is removed',
         default=False, update=updateNode)
     slice_mode: BoolProperty(
         name='Per Object', default=False, update=updateNode,
@@ -128,7 +128,10 @@ class SvBisectNpNode(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
         else:
             for vertices, edge_pol, cut_mats in zip(verts_s, edge_pol_s, cut_mats_s):
                 vs, es, ps = [], [], []
-                # Reuse only within this evaluation: no stale socket cache.
+                # Preserve support for iterable matrix groups while preparing
+                # only once within this evaluation: no stale socket cache.
+                if not hasattr(cut_mats, '__len__'):
+                    cut_mats = list(cut_mats)
                 prepared = (PreparedBisectMesh(vertices, edge_pol)
                             if len(cut_mats) > 1 else None)
                 for mat in cut_mats:

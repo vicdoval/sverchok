@@ -357,57 +357,6 @@ def _cached_polygon_groups(polys, cache):
     return cache['groups']
 
 
-def _axis_extreme_vertices(xyz, polys, dense, axis, cache):
-    """Return original vertex IDs at the two extremes of every face."""
-    if dense is not None:
-        groups = [(dense.shape[1], slice(None), dense)]
-    else:
-        groups = _cached_polygon_groups(polys, cache)
-    low = np.empty(len(polys), dtype=np.intp)
-    high = np.empty_like(low)
-    for width, indices, array in groups:
-        # Keep temporary arrays bounded even for high-degree n-gons.
-        chunk_size = max(1, 262144 // width)
-        for start in range(0, len(array), chunk_size):
-            stop = min(start + chunk_size, len(array))
-            rings = array[start:stop]
-            values = xyz[rings, axis]
-            rows = np.arange(len(rings))
-            dest = slice(start, stop) if dense is not None else indices[start:stop]
-            low[dest] = rings[rows, values.argmin(axis=1)]
-            high[dest] = rings[rows, values.argmax(axis=1)]
-    return low, high
-
-
-def _parallel_face_flags(xyz, sides, signed, polys, dense, normal, cache):
-    """Reuse axis-aligned extrema, but classify using the original distances.
-
-    For a finite, exactly axis-aligned normal the signed distances are
-    monotone along that axis. Reading the already-computed side flags at
-    the extrema therefore gives the same answer even at the tolerance
-    boundary. Do not approximate oblique normals or nonfinite distances.
-    Cache only the most recent axis, and build extrema on its second use.
-    """
-    if cache is None or len(polys) < 128:
-        return None
-    axis = int(np.argmax(np.abs(normal)))
-    if abs(normal[axis]) != 1.0 or np.count_nonzero(normal) != 1:
-        return None
-    if not np.isfinite(signed).all():
-        return None
-    if cache.get('parallel_axis') != axis:
-        cache['parallel_axis'] = axis
-        cache.pop('parallel_extrema', None)
-        return None
-    if 'parallel_extrema' not in cache:
-        cache['parallel_extrema'] = _axis_extreme_vertices(
-            xyz, polys, dense, axis, cache)
-    low, high = cache['parallel_extrema']
-    if normal[axis] < 0:
-        low, high = high, low
-    return sides[high] > 0, sides[low] < 0
-
-
 def _dense_face_flags(sides, array):
     """Classify a dense block of equal-degree polygons."""
     flags = sides[array]
@@ -415,8 +364,7 @@ def _dense_face_flags(sides, array):
 
 
 def _batch_face_flags_and_concavity(xyz, sides, polys, tolerance, *,
-                                    cache=None, check_concavity=True,
-                                    face_flags=None):
+                                    cache=None):
     """Classify uniform-size groups within mixed face meshes without Python per-face probes.
 
     Return positive/negative and a quad concavity mask. Non-quad n-gons keep
@@ -424,16 +372,12 @@ def _batch_face_flags_and_concavity(xyz, sides, polys, tolerance, *,
     """
     count = len(polys)
     groups = _cached_polygon_groups(polys, cache)
-    if face_flags is None:
-        positive = np.empty(count, dtype=np.bool_)
-        negative = np.empty(count, dtype=np.bool_)
-    else:
-        positive, negative = face_flags
+    positive = np.empty(count, dtype=np.bool_)
+    negative = np.empty(count, dtype=np.bool_)
     quad_concave = np.zeros(count, dtype=np.bool_)
     for size, indices, array in groups:
-        if face_flags is None:
-            positive[indices], negative[indices] = _dense_face_flags(sides, array)
-        if size == 4 and check_concavity:
+        positive[indices], negative[indices] = _dense_face_flags(sides, array)
+        if size == 4:
             # Only faces crossing the plane need concavity checks. The rest
             # are copied or dropped without clipping.
             crosses = positive[indices] & negative[indices]
@@ -660,8 +604,8 @@ class PreparedBisectMesh:
 
     Input coordinates and topology are copied once. Each result owns its
     vertices, edges and polygon lists. Cache unchanged edge topology,
-    polygon-degree groups, axis-aligned face extrema and plane-independent
-    quad concavity (at the last tolerance), never clipped results.
+    polygon-degree groups and plane-independent quad concavity (at the last
+    tolerance), never clipped results.
     """
 
     def __init__(self, vertices, edge_pol):
@@ -753,14 +697,8 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
     # Classify all equally sized faces in one NumPy operation. Delayed until
     # after the unchanged-mesh fast path to avoid unnecessary allocations.
     quad_concave_flags = None
-    parallel_flags = (_parallel_face_flags(
-        xyz, sides, signed, polys, geometries_array, normal,
-        classification_cache) if is_faces and classification_cache is not None else None)
     if is_faces and geometries_array is not None and len(polys) >= 32:
-        if parallel_flags is None:
-            positive_flags, negative_flags = _dense_face_flags(sides, geometries_array)
-        else:
-            positive_flags, negative_flags = parallel_flags
+        positive_flags, negative_flags = _dense_face_flags(sides, geometries_array)
         if geometries_array.shape[1] == 4 and len(polys) >= 64:
             crossing = positive_flags & negative_flags
             quad_concave_flags = np.zeros(len(polys), dtype=np.bool_)
@@ -775,8 +713,7 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
         else:
             positive_flags, negative_flags, quad_concave_flags = \
                 _batch_face_flags_and_concavity(
-                    xyz, sides, polys, threshold, cache=classification_cache,
-                    face_flags=parallel_flags)
+                    xyz, sides, polys, threshold, cache=classification_cache)
     else:
         positive_flags = negative_flags = None
 

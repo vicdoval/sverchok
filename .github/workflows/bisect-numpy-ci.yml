@@ -45,8 +45,8 @@ jobs:
           python tests/benchmark_mesh_bisect_revision.py "$RUNNER_TEMP/bisect_baseline.py" bisect-results/revision.csv
       - name: Benchmark multiple planes against independent cuts
         run: |
-          git fetch --no-tags --depth=1 origin 144d883f900707a882bd5281818dbc444bd94b4d
-          git show 144d883f900707a882bd5281818dbc444bd94b4d:utils/mesh/mesh_bisect_numpy.py > "$RUNNER_TEMP/prepared_baseline.py"
+          git fetch --no-tags --depth=1 origin 235aa9a98465dd407c2614d4cb9884e246f9d7c1
+          git show 235aa9a98465dd407c2614d4cb9884e246f9d7c1:utils/mesh/mesh_bisect_numpy.py > "$RUNNER_TEMP/prepared_baseline.py"
           python tests/benchmark_mesh_bisect_prepared.py bisect-results/prepared.csv "$RUNNER_TEMP/prepared_baseline.py"
       - name: Compare nested-cap optimization against previous revision
         run: |

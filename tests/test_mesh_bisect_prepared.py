@@ -86,20 +86,17 @@ class TestPreparedBisect(unittest.TestCase):
                 equal_result(self,core.bisect_mesh(v,f,*args,**kw),
                              prepared.bisect(*args,**kw))
 
-    def test_parallel_extrema_reused_and_axis_changes(self):
+    def test_parallel_planes_and_axis_changes(self):
         for v,f in (cube_grid(10), prisms(32,(4,8))):
             prepared = core.PreparedBisectMesh(v,f)
-            # Reverse normals reuse extrema. A new axis is built lazily.
+            # Reverse normals and changing axes must produce independent cuts.
             cases = [((0,0,.1),(0,0,1)), ((0,0,.2),(0,0,1)),
                      ((0,0,-.2),(0,0,-1)), ((0,0,.1),(.1,.2,1)),
                      ((0,.1,0),(0,1,0)), ((0,.2,0),(0,1,0)),
                      ((0,-.2,0),(0,-1,0))]
             expected = [core.bisect_mesh(v,f,p,n) for p,n in cases]
-            with patch.object(core,'_axis_extreme_vertices',
-                              wraps=core._axis_extreme_vertices) as extrema:
-                for (p,n), result in zip(cases,expected):
-                    equal_result(self,result,prepared.bisect(p,n))
-                self.assertEqual(extrema.call_count,2)
+            for (p,n), result in zip(cases,expected):
+                equal_result(self,result,prepared.bisect(p,n))
 
     def test_parallel_tolerance_and_section(self):
         for v,f in (cube_grid(8), prisms(32,(4,8))):
@@ -116,7 +113,7 @@ class TestPreparedBisect(unittest.TestCase):
                             equal_result(self,core.bisect_mesh(v,f,*args,**kw),
                                          prepared.bisect(*args,**kw))
 
-    def test_parallel_flags_match_direct_classification(self):
+    def test_grouped_flags_match_direct_classification(self):
         rng = np.random.default_rng(42)
         xyz = rng.normal(size=(500,3))
         polys = [rng.choice(len(xyz), int(k), replace=False).tolist()
@@ -129,12 +126,11 @@ class TestPreparedBisect(unittest.TestCase):
                 point = np.eye(3)[axis] * offset
                 signed = (xyz-point) @ normal
                 sides = np.where(signed>threshold,1,np.where(signed<-threshold,-1,0))
-                flags = core._parallel_face_flags(
-                    xyz,sides,signed,polys,None,normal,cache)
-                if flags is not None:
-                    for side, actual in zip((1,-1),flags):
-                        expected = [any(sides[i]==side for i in face) for face in polys]
-                        np.testing.assert_array_equal(actual,expected)
+                positive,negative,_ = core._batch_face_flags_and_concavity(
+                    xyz,sides,polys,threshold,cache=cache)
+                for side,actual in zip((1,-1),(positive,negative)):
+                    expected = [any(sides[i]==side for i in face) for face in polys]
+                    np.testing.assert_array_equal(actual,expected)
 
     def test_wire_and_empty(self):
         for v, f in (([[-1,0,0],[1,0,0],[0,1,0]], [[0,1],[1,2]]), ([], [])):

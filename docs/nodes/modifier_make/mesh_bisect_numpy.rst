@@ -15,7 +15,7 @@ triangulating convex polygons. New intersection vertices are shared between
 adjacent faces. Concave polygons are triangulated locally when the plane
 actually crosses them.
 
-The default **Inner** and **Outer** settings retain both sides of the mesh.
+With **Inner** and **Outer** both disabled (the default), the node retains both sides of the mesh.
 **Inner** removes the negative side of the plane; **Outer** removes the positive
 side. Both enabled produce the section edges without surface faces.
 
@@ -64,8 +64,41 @@ Limitations
   differs from some legacy Bisect + Fill configurations.
 * Very near-degenerate geometry and non-manifold input can produce different
   topology from BMesh. Face/edge ordering is not expected to match BMesh.
-* This initial implementation is not yet a replacement for the existing node.
+* This separate node does not replace the existing Bisect node.
   Compare both visual output and performance before deciding on migration.
+
+Examples
+--------
+
+**Split a box:** connect a Box node's vertices and polygons to the first
+two inputs. Connect a Matrix In node to **cut_matrix**, with translation
+Z = 0 and identity rotation. Leave Inner, Outer and Fill disabled to split
+the box while retaining both halves in the same mesh.
+
+**Closed half-box:** enable Inner and Fill. With a box spanning -1 to 1
+along Z, the identity cutting matrix produces a closed upper half.
+Enable Outer instead to retain the lower half.
+
+**Section curves:** enable both Inner and Outer. Connect vertices and
+edges to a viewer. The output contains only on-plane vertices and section
+edges, with no polygons. Use a list of translated matrices to obtain
+sections at several heights.
+
+**Hollow section:** connect a closed torus whose symmetry axis is Z.
+Enable Inner and Fill, and use an identity cutting matrix. The resulting
+annular cap is triangulated and the central hole stays open.
+
+**Multiple planes:** supply several matrices for one input mesh, leave
+Per Object disabled, and choose Flat Output to get one mesh per plane.
+None retains the extra matrix nesting; Join combines the results for each
+input mesh into one mesh without welding them. Enable Clean Output to
+skip cuts that remove the entire mesh. The planes act independently on the
+original mesh, not successively on the previous result. Input preparation
+is reused automatically within the evaluation.
+
+**NumPy output:** enable the corresponding output toggle for vertices or
+edges when downstream nodes can consume NumPy arrays. Polygons remain
+Python lists. No Numba installation is required.
 
 Benchmark
 ---------

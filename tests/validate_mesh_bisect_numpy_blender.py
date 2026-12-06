@@ -12,6 +12,7 @@ from pathlib import Path
 import sys
 
 import bpy
+import numpy as np
 from mathutils import Matrix
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -63,7 +64,39 @@ try:
         candidate.out_np = (True, True)
         many = candidate.process_data([[V], [F], [mats]])
         assert all(hasattr(v, 'shape') for v in many[0] + many[1])
-        print('BLENDER BISECT NODE SMOKE: OK (registration, sockets, capped cube, multiple planes)')
+        # All output modes preserve list matching and index offsets.
+        candidate.out_np = (False, False)
+        candidate.remove_empty = True
+        flat = candidate.process_data([[V], [F], [mats]])
+        assert [len(x) for x in flat] == [2,2,2]
+        candidate.correct_output = 'NONE'
+        nested = candidate.process_data([[V], [F], [mats]])
+        assert nested == tuple([x] for x in flat)
+        candidate.correct_output = 'JOIN'
+        for flags in ((False,False),(True,False),(False,True),(True,True)):
+            candidate.out_np = flags
+            jv,je,jf = candidate.process_data([[V], [F], [mats]])
+            assert len(jv) == len(je) == len(jf) == 1
+            assert isinstance(jv[0], np.ndarray) == flags[0]
+            assert isinstance(je[0], np.ndarray) == flags[1]
+            assert len(jv[0]) == sum(map(len,flat[0]))
+            assert len(je[0]) == sum(map(len,flat[1]))
+            assert len(jf[0]) == sum(map(len,flat[2]))
+            assert all(0 <= i < len(jv[0]) for face in jf[0] for i in face)
+        candidate.out_np = (False,False)
+        candidate.correct_output = 'FLAT'
+        candidate.slice_mode = True
+        per_object = candidate.process_data([[V,V], [F,F], mats[:2]])
+        assert per_object == flat
+        candidate.slice_mode = False
+        from_iterator = candidate.process_data([[V], [F], [iter(mats)]])
+        assert from_iterator == flat
+        candidate.inner = candidate.outer = True
+        candidate.fill = False
+        section = candidate.process_data([[V], [F], [[Matrix.Identity(4)]]])
+        assert len(section[0][0]) == len(section[1][0]) == 4
+        assert section[2] == [[]]
+        print('BLENDER BISECT NODE SMOKE: OK (registration, sockets, hollow cube, multiple planes, output modes, section)')
     finally:
         bpy.data.node_groups.remove(tree)
 finally:
