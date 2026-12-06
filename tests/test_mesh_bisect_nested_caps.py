@@ -127,6 +127,29 @@ class TestNestedCaps(unittest.TestCase):
                 self.assertAlmostEqual(volume((r.vertices-shift)/scale,r.faces),
                                        4*(1-.4**3),places=6)
 
+    def test_vectorized_inside_matches_scalar(self):
+        rng=np.random.default_rng(42)
+        for n in (4,17,128):
+            a=np.arange(n)*2*np.pi/n
+            poly=np.column_stack((np.cos(a),np.sin(a)))
+            p=np.vstack((rng.uniform(-1.5,1.5,size=(1000,2)),poly))
+            ring=list(range(n))
+            expected=[core._point_inside_2d(q,poly) for q in p]
+            np.testing.assert_array_equal(caps.inside_many(p,ring,poly),expected)
+
+    def test_offset_hollow_cube_analytic_volume(self):
+        v=np.vstack((V,V*.4))
+        f=F+[[i+8 for i in reversed(r)] for r in F]
+        for z in (-.137,.137):
+            for positive in (False,True):
+                sign=1 if positive else -1
+                r=core.bisect_mesh(v,f,(0,0,z),(0,0,1),
+                                  clear_inner=positive,clear_outer=not positive,fill=True)
+                expected=4*(1-sign*z)-.64*(.4-sign*z)
+                self.assertAlmostEqual(volume(r.vertices,r.faces),expected,places=9)
+                directed=Counter((a,b) for face in r.faces for a,b in caps.edge_pairs(face))
+                self.assertTrue(all(n==1 and directed[b,a]==1 for (a,b),n in directed.items()))
+
     def test_nonfinite_plane_rejected(self):
         v,f=cube_grid(2)
         prepared=core.PreparedBisectMesh(v,f)

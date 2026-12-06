@@ -48,6 +48,11 @@ jobs:
           git fetch --no-tags --depth=1 origin 144d883f900707a882bd5281818dbc444bd94b4d
           git show 144d883f900707a882bd5281818dbc444bd94b4d:utils/mesh/mesh_bisect_numpy.py > "$RUNNER_TEMP/prepared_baseline.py"
           python tests/benchmark_mesh_bisect_prepared.py bisect-results/prepared.csv "$RUNNER_TEMP/prepared_baseline.py"
+      - name: Compare nested-cap optimization against previous revision
+        run: |
+          git fetch --no-tags --depth=1 origin 257f0d6e68bf962e493f2ed4b2b48a3d994d1720
+          git show 257f0d6e68bf962e493f2ed4b2b48a3d994d1720:utils/mesh/mesh_bisect_caps.py > "$RUNNER_TEMP/caps_baseline.py"
+          python tests/benchmark_mesh_bisect_caps_revision.py "$RUNNER_TEMP/caps_baseline.py" bisect-results/caps-revision.csv
       - uses: actions/upload-artifact@v4
         if: always()
         with:

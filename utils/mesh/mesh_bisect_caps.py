@@ -53,47 +53,91 @@ def edge_pairs(ring):
     return zip(ring, ring[1:]+ring[:1])
 
 
+def _edge_bounds(edges, xy):
+    pairs = np.asarray(edges, dtype=np.intp).reshape(-1, 2)
+    a, b = xy[pairs[:, 0]], xy[pairs[:, 1]]
+    return np.minimum(a, b), np.maximum(a, b)
+
+
+def _overlapping_edges(a, b, low, high):
+    # The same EPS-expanded AABB predicate used by intersects().  Do not
+    # run the more expensive orientation predicates on disjoint boxes.
+    qlow, qhigh = np.minimum(a, b), np.maximum(a, b)
+    return np.flatnonzero(
+        (low[:, 0] <= qhigh[0] + EPS) & (high[:, 0] >= qlow[0] - EPS) &
+        (low[:, 1] <= qhigh[1] + EPS) & (high[:, 1] >= qlow[1] - EPS))
+
+
 def validate_contours(rings, xy):
-    edges=[]
+    edges = []
     for ring in rings:
-        if len(ring)<3 or len(set(ring))!=len(ring) or abs(area2(xy[ring]))<=EPS:
+        if len(ring) < 3 or len(set(ring)) != len(ring) or abs(area2(xy[ring])) <= EPS:
             raise ValueError('Invalid or degenerate cap contour')
-        for a,b in edge_pairs(ring):
-            if np.linalg.norm(xy[a]-xy[b])<=EPS:
-                raise ValueError('Coincident cap contour vertices')
-            for c,d in edges:
-                shared={a,b}&{c,d}
-                if shared:
-                    # Adjacent edges may touch only at their common endpoint.
-                    if len(shared)!=1:
-                        raise ValueError('Repeated cap contour edge')
-                    s=next(iter(shared))
-                    p=b if a==s else a
-                    q=d if c==s else c
-                    if on_segment(xy[s],xy[p],xy[q]) or on_segment(xy[s],xy[q],xy[p]):
-                        raise ValueError('Overlapping cap contour edges')
-                elif intersects(xy[a],xy[b],xy[c],xy[d]):
-                    raise ValueError('Intersecting or touching cap contours')
-            edges.append((a,b))
+        edges.extend(edge_pairs(ring))
+    low, high = _edge_bounds(edges, xy)
+    for i, (a, b) in enumerate(edges):
+        if np.linalg.norm(xy[a] - xy[b]) <= EPS:
+            raise ValueError('Coincident cap contour vertices')
+        for j in _overlapping_edges(xy[a], xy[b], low[:i], high[:i]).tolist():
+            c, d = edges[j]
+            shared = {a, b} & {c, d}
+            if shared:
+                # Adjacent edges may touch only at their common endpoint.
+                if len(shared) != 1:
+                    raise ValueError('Repeated cap contour edge')
+                s = next(iter(shared))
+                p = b if a == s else a
+                q = d if c == s else c
+                if on_segment(xy[s], xy[p], xy[q]) or on_segment(xy[s], xy[q], xy[p]):
+                    raise ValueError('Overlapping cap contour edges')
+            elif intersects(xy[a], xy[b], xy[c], xy[d]):
+                raise ValueError('Intersecting or touching cap contours')
     return edges
 
 
+def inside_many(points, ring, xy):
+    """Bounded vectorized even/odd ray test, matching the scalar predicate."""
+    points = np.asarray(points, dtype=np.float64).reshape(-1, 2)
+    poly = xy[ring]
+    a, b = poly, np.roll(poly, -1, axis=0)
+    # Horizontal edges never cross a horizontal ray.
+    active = a[:, 1] != b[:, 1]
+    a, b = a[active], b[active]
+    result = np.zeros(len(points), dtype=bool)
+    if not len(a):
+        return result
+    delta = b - a
+    chunk = max(1, 65536 // len(a))
+    for start in range(0, len(points), chunk):
+        p = points[start:start + chunk]
+        y = p[:, 1, None]
+        crosses = (a[:, 1] > y) != (b[:, 1] > y)
+        at_x = a[:, 0] + (y - a[:, 1]) * delta[:, 0] / delta[:, 1]
+        result[start:start + len(p)] = np.count_nonzero(
+            crosses & (p[:, 0, None] < at_x), axis=1) % 2 == 1
+    return result
+
+
 def inside(p, ring, xy):
-    return core._point_inside_2d(p,xy[ring])
+    return bool(inside_many([p], ring, xy)[0])
 
 
-def visible(a,b,edges,xy):
-    for c,d in edges:
-        shared={a,b}&{c,d}
+def visible(a, b, edges, xy, bounds=None):
+    if bounds is None:
+        bounds = _edge_bounds(edges, xy)
+    low, high = bounds
+    for j in _overlapping_edges(xy[a], xy[b], low, high).tolist():
+        c, d = edges[j]
+        shared = {a, b} & {c, d}
         if shared:
-            if len(shared)!=1:
+            if len(shared) != 1:
                 return False
-            s=next(iter(shared))
-            p=b if a==s else a
-            q=d if c==s else c
-            if on_segment(xy[s],xy[p],xy[q]) or on_segment(xy[s],xy[q],xy[p]):
+            s = next(iter(shared))
+            p = b if a == s else a
+            q = d if c == s else c
+            if on_segment(xy[s], xy[p], xy[q]) or on_segment(xy[s], xy[q], xy[p]):
                 return False
-        elif intersects(xy[a],xy[b],xy[c],xy[d]):
+        elif intersects(xy[a], xy[b], xy[c], xy[d]):
             return False
     return True
 
@@ -107,15 +151,18 @@ def bridge_holes(outer,holes,xy):
     for hole in holes:
         bridge=None
         counts=Counter(ring)
+        bounds = _edge_bounds(edges, xy)
+        ring_xy = xy[ring]
         for hpos in sorted(range(len(hole)),key=lambda i:(-xy[hole[i],0],xy[hole[i],1])):
             h=hole[hpos]
+            distances = np.sum((ring_xy - xy[h])**2, axis=1)
             candidates=sorted(range(len(ring)),key=lambda i:(
-                counts[ring[i]]!=1,float(np.sum((xy[ring[i]]-xy[h])**2)),i))
+                counts[ring[i]]!=1,float(distances[i]),i))
             for opos in candidates:
                 o=ring[opos]
                 # Avoid attaching another bridge to an ambiguous duplicate
                 # occurrence of an earlier bridge endpoint.
-                if counts[o]!=1 or not visible(o,h,edges,xy):
+                if counts[o]!=1 or not visible(o,h,edges,xy,bounds):
                     continue
                 mid=(xy[o]+xy[h])*.5
                 if not inside(mid,outer,xy) or any(inside(mid,k,xy) for k in holes):
@@ -177,13 +224,17 @@ def triangulate_region(outer,holes,xy):
             any(n not in (1,2) for n in incidence.values())):
         raise ValueError('Cap triangulation failed boundary incidence check')
     expected_area=area2(xy[outer])+sum(area2(xy[h]) for h in holes)
-    actual_area=sum(area2(xy[t]) for t in triangles)
-    if expected_area<=EPS or not np.isclose(actual_area,expected_area,rtol=1e-9,atol=EPS):
+    points = xy[np.asarray(triangles, dtype=np.intp)]
+    d, e = points[:, 1] - points[:, 0], points[:, 2] - points[:, 0]
+    areas = d[:, 0]*e[:, 1] - d[:, 1]*e[:, 0]
+    actual_area = float(areas.sum())
+    if (np.any(areas <= EPS) or expected_area <= EPS or
+            not np.isclose(actual_area, expected_area, rtol=1e-9, atol=EPS)):
         raise ValueError('Cap triangulation failed area check')
-    for t in triangles:
-        p=xy[t].mean(axis=0)
-        if not inside(p,outer,xy) or any(inside(p,h,xy) for h in holes):
-            raise ValueError('Cap triangle outside filled region')
+    centers = points.mean(axis=1)
+    if (not inside_many(centers, outer, xy).all() or
+            any(inside_many(centers, h, xy).any() for h in holes)):
+        raise ValueError('Cap triangle outside filled region')
     return triangles
 
 
