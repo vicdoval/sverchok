@@ -150,6 +150,52 @@ class TestNestedCaps(unittest.TestCase):
                 directed=Counter((a,b) for face in r.faces for a,b in caps.edge_pairs(face))
                 self.assertTrue(all(n==1 and directed[b,a]==1 for (a,b),n in directed.items()))
 
+    def test_cached_ear_order_matches_uncached_reference(self):
+        def reference(ring,xy):
+            remaining=list(ring)
+            triangles=[]
+            while len(remaining)>3:
+                for i,b in enumerate(remaining):
+                    a,c=remaining[i-1],remaining[(i+1)%len(remaining)]
+                    if len({a,b,c})<3 or caps.cross(xy[a],xy[b],xy[c])<=caps.EPS:
+                        continue
+                    p=xy[np.asarray([v for v in remaining if v not in (a,b,c)],dtype=np.intp)]
+                    def left(u,v):
+                        d=xy[v]-xy[u];q=p-xy[u]
+                        return d[0]*q[:,1]-d[1]*q[:,0]
+                    if np.any((left(a,b)>=-caps.EPS)&(left(b,c)>=-caps.EPS)&
+                              (left(c,a)>=-caps.EPS)):
+                        continue
+                    triangles.append([a,b,c])
+                    remaining.pop(i)
+                    break
+                else:
+                    raise ValueError('No valid ear')
+            return triangles+[remaining]
+
+        rng=np.random.default_rng(42)
+        cases=[]
+        for n in (4,8,17,64,128):
+            a=np.arange(n)*2*np.pi/n
+            circle=np.column_stack((np.cos(a),np.sin(a)))
+            # Convex outer and hole, including rotated/unequal sampling.
+            hole=circle*.35
+            cases.append([circle,hole[::-1]])
+            b=a+.17
+            star=np.column_stack((np.cos(b),np.sin(b)))*(
+                1.+.2*(np.arange(n)%2))[:,None]
+            cases.append([star,hole[::-1]])
+        cases.append([square(0,0,5),square(-2,0,1.5)[::-1],
+                      square(2,0,1)[::-1]])
+        for polys in cases:
+            xy=np.concatenate(polys,axis=0)
+            rings=rings_from(polys)
+            # Exercise different head positions and repeated bridge IDs.
+            for _ in range(3):
+                rings=[list(np.roll(r,int(rng.integers(len(r))))) for r in rings]
+                weak=caps.bridge_holes(rings[0],rings[1:],xy)
+                self.assertEqual(reference(weak,xy),caps.earclip_weak_ring(weak,xy))
+
     def test_nonfinite_plane_rejected(self):
         v,f=cube_grid(2)
         prepared=core.PreparedBisectMesh(v,f)

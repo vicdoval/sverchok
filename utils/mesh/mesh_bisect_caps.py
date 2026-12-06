@@ -20,9 +20,12 @@ EPS = 1e-12
 
 
 def cross(a, b, c):
-    x, y = b - a
-    u, v = c - a
-    return float(x*v - y*u)
+    # Scalar 2D predicates avoid allocating several two-element arrays per
+    # orientation test. Preserve the subtraction/multiplication order.
+    ax, ay = a
+    bx, by = b
+    cx, cy = c
+    return float((bx-ax)*(cy-ay) - (by-ay)*(cx-ax))
 
 
 def area2(poly):
@@ -32,14 +35,15 @@ def area2(poly):
 
 def on_segment(a,b,p):
     return (abs(cross(a,b,p)) <= EPS and
-            np.all(p >= np.minimum(a,b)-EPS) and
-            np.all(p <= np.maximum(a,b)+EPS))
+            min(a[0],b[0])-EPS <= p[0] <= max(a[0],b[0])+EPS and
+            min(a[1],b[1])-EPS <= p[1] <= max(a[1],b[1])+EPS)
 
 
 def intersects(a,b,c,d):
-    if (np.any(np.maximum(a,b) < np.minimum(c,d)-EPS) or
-            np.any(np.maximum(c,d) < np.minimum(a,b)-EPS)):
-        return False
+    for axis in (0, 1):
+        if (max(a[axis],b[axis]) < min(c[axis],d[axis])-EPS or
+                max(c[axis],d[axis]) < min(a[axis],b[axis])-EPS):
+            return False
     ab_c,ab_d=cross(a,b,c),cross(a,b,d)
     cd_a,cd_b=cross(c,d,a),cross(c,d,b)
     if ((ab_c > EPS and ab_d < -EPS) or (ab_c < -EPS and ab_d > EPS)) and (
@@ -180,33 +184,76 @@ def bridge_holes(outer,holes,xy):
     return ring
 
 
-def earclip_weak_ring(ring,xy):
-    remaining=list(ring)
-    triangles=[]
-    while len(remaining)>3:
-        found=False
-        for i,b in enumerate(remaining):
-            a,c=remaining[i-1],remaining[(i+1)%len(remaining)]
-            if len({a,b,c})<3 or cross(xy[a],xy[b],xy[c])<=EPS:
+def earclip_weak_ring(ring, xy):
+    """Clip the first valid ear in the original ring order.
+
+    Cache rejected ears by their reason: a nonconvex corner only needs
+    rechecking if a neighbor changes, and a blocked ear only needs
+    rechecking if its blocking point disappears or a neighbor changes.
+    Positions, not vertex IDs, identify ring entries because bridges
+    deliberately duplicate their endpoint IDs.
+    """
+    ids = list(ring)
+    n = len(ids)
+    if n < 3:
+        raise ValueError('Degenerate cap ring')
+    points = xy[ids]
+    x, y = points[:, 0], points[:, 1]
+    vertex_ids = np.asarray(ids, dtype=np.intp)
+    prev = [(i-1) % n for i in range(n)]
+    nxt = [(i+1) % n for i in range(n)]
+    active = np.ones(n, dtype=bool)
+    # None = unknown; -1 = degenerate/nonconvex; nonnegative = position
+    # of a point that was inside or on the candidate triangle.
+    blocked = [None] * n
+    head = 0
+    size = n
+    triangles = []
+
+    def blocker(a, b, c):
+        ia, ib, ic = ids[a], ids[b], ids[c]
+        if len({ia, ib, ic}) < 3 or cross(points[a], points[b], points[c]) <= EPS:
+            return -1
+        # The original algorithm excludes every occurrence of each of the
+        # three corner IDs (including the repeated bridge endpoints).
+        mask = active & (vertex_ids != ia) & (vertex_ids != ib) & (vertex_ids != ic)
+        # Intersect the three half-plane predicates in exactly the same
+        # arithmetic order as the original point-in-triangle test.
+        for u, v in ((a,b), (b,c), (c,a)):
+            dx, dy = x[v]-x[u], y[v]-y[u]
+            mask &= dx*(y-y[u])-dy*(x-x[u]) >= -EPS
+            if not np.any(mask):
+                return None
+        return int(np.argmax(mask))
+
+    while size > 3:
+        found = False
+        b = head
+        for _ in range(size):
+            reason = blocked[b]
+            if reason == -1 or (reason is not None and active[reason]):
+                b = nxt[b]
                 continue
-            # Repeated bridge endpoints are the same geometric vertex.
-            # All other boundary vertices, including collinear ones, must
-            # remain outside the ear to preserve boundary segmentation.
-            ids=np.asarray([v for v in remaining if v not in (a,b,c)],dtype=np.intp)
-            p=xy[ids]
-            def left(u,v):
-                delta=xy[v]-xy[u]
-                q=p-xy[u]
-                return delta[0]*q[:,1]-delta[1]*q[:,0]
-            if np.any((left(a,b)>=-EPS)&(left(b,c)>=-EPS)&(left(c,a)>=-EPS)):
+            a, c = prev[b], nxt[b]
+            reason = blocker(a, b, c)
+            blocked[b] = reason
+            if reason is not None:
+                b = nxt[b]
                 continue
-            triangles.append([a,b,c])
-            remaining.pop(i)
-            found=True
+            triangles.append([ids[a], ids[b], ids[c]])
+            active[b] = False
+            nxt[a], prev[c] = c, a
+            blocked[a] = blocked[c] = None
+            if b == head:
+                head = c
+            size -= 1
+            found = True
             break
         if not found:
             raise ValueError('Cannot triangulate cap with holes; degenerate bridge or contour')
-    if len(set(remaining))!=3 or cross(*xy[remaining])<=EPS:
+
+    remaining = [ids[head], ids[nxt[head]], ids[nxt[nxt[head]]]]
+    if len(set(remaining)) != 3 or cross(*xy[remaining]) <= EPS:
         raise ValueError('Degenerate final cap triangle')
     triangles.append(remaining)
     return triangles
