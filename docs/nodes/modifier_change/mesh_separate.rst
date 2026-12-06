@@ -71,3 +71,5 @@ edge and polygon rows. Isolated vertices are retained as individual parts
 in both modes; empty topology no longer causes an error. Parts are emitted
 in order of their lowest original vertex index. Nested Mesh groups are
 flattened into the node's traditional flat output list of parts.
+
+New nodes start in Mesh mode on this experimental branch.

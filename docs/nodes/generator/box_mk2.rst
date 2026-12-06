@@ -111,3 +111,4 @@ Different data shapes output depending on "Simplify Output" advanced property
 * List->List Struct-> :doc:`List Split </nodes/list_struct/split>`
 * Text-> :doc:`Data Shape </nodes/text/shape>`
 * Text-> :doc:`Note </nodes/text/note>`
+New nodes start in Mesh mode on this experimental branch.

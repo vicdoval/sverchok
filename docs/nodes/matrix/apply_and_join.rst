@@ -122,3 +122,5 @@ Mesh output the resulting component trees must describe matching geometry.
 Use Mesh Compose for explicit coherent meshes. No Mesh value is constructed
 on the Components-only path. Empty groups follow the existing vectorization
 rules when matrices are connected.
+
+New nodes start in Mesh mode on this experimental branch.

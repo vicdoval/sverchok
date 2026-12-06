@@ -117,5 +117,6 @@ Mesh Socket (experimental)
 --------------------------
 
 The experimental **Geometry Output** mode (N-panel or context menu)
-offers Components (default), Mesh and Both. Connected sockets remain visible.
+offers Components, Mesh and Both. New nodes start in Mesh mode on this
+experimental branch. Connected sockets remain visible.
 Mesh output contains complete immutable mesh values. Lines are meshes with explicit edges and no faces.

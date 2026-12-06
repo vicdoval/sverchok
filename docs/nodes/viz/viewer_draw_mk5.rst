@@ -153,3 +153,5 @@ accepts a single Mesh socket, with the same matrix and color inputs.
 The legacy component inputs remain available and connected inputs are preserved.
 The baker also accepts mesh data. Groups are flattened in object order.
 GPU drawing itself is unchanged.
+
+New nodes start in Mesh mode on this experimental branch.

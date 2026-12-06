@@ -39,7 +39,8 @@ Parameters & Features
 ---------------------
 
 **Geometry Input** (experimental, in the N-panel or right-click menu):
-Components is the default and preserves existing trees. Mesh shows one
+Components preserves existing trees. New nodes start in Mesh mode on this
+experimental branch. Mesh shows one
 geometry input instead of the three component sockets. Connected sockets
 remain visible; when both representations are connected, the selected mode
 takes precedence. If the preferred geometry is disconnected, the other
