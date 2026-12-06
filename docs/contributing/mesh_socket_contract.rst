@@ -40,3 +40,14 @@ Components -> Mesh, Mesh -> Components, Mesh -> Mesh and both output
 representations. Test branches, empty and wire geometry, nested groups,
 topological indices and ordering, and unchanged inputs. Preserve the
 legacy route's performance; measure before claiming a speedup.
+
+
+Implicit conversions
+--------------------
+
+Mesh to SvVerticesSocket always extracts vertex coordinates by socket type,
+including sockets named Origin, Direction or Normals. No normal or direction
+calculation is implied. Generic SvStringsSocket conversion uses recognized
+semantic names for edges and faces. Explicit Mesh Component settings take
+precedence, including None to prohibit conversion. Conversion preserves
+nesting and supplies independent Python lists.

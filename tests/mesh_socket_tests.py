@@ -94,11 +94,37 @@ class MeshSocketTests(EmptyTreeTestCase):
                 ('SvStringsSocket', 'EdgeMask', 'NONE'),
                 ('SvStringsSocket', 'FaceData', 'NONE'),
                 ('SvStringsSocket', 'Distance', 'NONE'),
-                ('SvVerticesSocket', 'Direction', 'NONE')):
+                ('SvVerticesSocket', 'Direction', 'VERTICES'),
+                ('SvVerticesSocket', 'Normals', 'VERTICES'),
+                ('SvVerticesSocket', 'Origin', 'VERTICES'),
+                ('SvVerticesSocket', 'A', 'VERTICES'),
+                ('SvStringsSocket', 'Direction', 'NONE')):
             with self.subTest(name=name):
                 sock = SimpleNamespace(bl_idname=kind, name=name, mesh_component='AUTO',
                                        node=SimpleNamespace(bl_idname='TestNode'))
                 self.assertEqual(component_for_socket(sock), expected)
+
+    def test_vector_socket_conversion_by_type(self):
+        self.tree.sv_process = False
+        box = self.box()
+        line = self.create('SvLineNodeMK4')
+        line.direction = 'OD'
+        source = SvMesh([[1, 2, 3], [4, 5, 6]], [[0, 1]])
+        box.outputs['Mesh'].sv_set([[source], [source]])
+        expected = [[[ [1.0, 2.0, 3.0], [4.0, 5.0, 6.0] ]],
+                    [[ [1.0, 2.0, 3.0], [4.0, 5.0, 6.0] ]]]
+        for name in ('Origin', 'Direction'):
+            target = line.inputs[name]
+            self.assertEqual(target.bl_idname, 'SvVerticesSocket')
+            self.assertEqual(self.transfer(box.outputs['Mesh'], target), expected)
+        origin = line.inputs['Origin'].sv_get(deepcopy=False)
+        origin[0][0][0][0] = 999
+        self.assertEqual(line.inputs['Direction'].sv_get(deepcopy=False), expected)
+        self.assertEqual(source.vertices.tolist(), expected[0][0])
+        target = line.inputs['Direction']
+        target.mesh_component = 'NONE'
+        with self.assertRaises(ImplicitConversionProhibited):
+            self.transfer(box.outputs['Mesh'], target)
 
     def test_list_join(self):
         a, b = self.box(), self.box()

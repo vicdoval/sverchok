@@ -7,10 +7,9 @@ from sverchok.utils.mesh.sv_mesh_core.mesh import map_meshes, mesh_component
 
 MESH_SOCKET = 'SvMeshSocket'
 
-# Exact aliases and controlled suffixes only. Never match EdgeMask, FaceData,
-# Vert Init Index, normals, or numeric inputs by a substring.
+# Vector sockets always receive coordinates by type. Only generic data
+# sockets need semantic names; never infer EdgeMask, FaceData or numeric inputs.
 _COMPONENT_NAMES = {
-    'vertices': 'VERTICES', 'verts': 'VERTICES', 'vers': 'VERTICES',
     'edges': 'EDGES', 'edgs': 'EDGES',
     'faces': 'FACES', 'polygons': 'FACES', 'polys': 'FACES', 'pols': 'FACES',
 }
@@ -22,6 +21,8 @@ def component_for_socket(socket):
     if explicit != 'AUTO':
         return explicit
     kind = socket.bl_idname
+    if kind == 'SvVerticesSocket':
+        return 'VERTICES'
     node = socket.node.bl_idname
     name = socket.name.strip().casefold()
     if kind == 'SvStringsSocket':
@@ -37,9 +38,7 @@ def component_for_socket(socket):
     for alias, component in _COMPONENT_NAMES.items():
         if name == alias or any(name in (alias + suffix, alias + ' ' + suffix)
                                 for suffix in _SUFFIXES) or re.fullmatch(alias + r'\d+', name):
-            if component == 'VERTICES' and kind == 'SvVerticesSocket':
-                return component
-            if component != 'VERTICES' and kind == 'SvStringsSocket':
+            if kind == 'SvStringsSocket':
                 return component
     return 'NONE'
 
