@@ -446,6 +446,13 @@ def _face_edges(faces, vertex_count, *, array=None, keep_self=False):
     return edges, corners
 
 
+def _remap_face_indices(faces, corners, mapping):
+    """Remap output rings with a monotonic old-to-new vertex lookup."""
+    # Native Python list lookup avoids per-corner NumPy scalar wrappers.
+    lookup = mapping.tolist()
+    return [[lookup[i] for i in face] for face in faces]
+
+
 def _intersection_coordinates(xyz, signed, point, normal, pairs):
     """Evaluate intersections in first-encounter order, after clipping.
 
@@ -926,10 +933,8 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
         if len(ids) == len(coords):
             return BisectResult(coordinates, mesh_edges, faces)
         mapping = (np.cumsum(retained, dtype=np.int64) - 1)
-        # Native Python list lookup is cheaper than wrapping every NumPy scalar.
-        lookup = mapping.tolist()
         return BisectResult(coordinates[ids], mapping[mesh_edges],
-                            [[lookup[i] for i in face] for face in faces])
+                            _remap_face_indices(faces, corners, mapping))
 
     if clear_inner and clear_outer:
         # Retain section edges and on-plane vertices, including isolated ones.
