@@ -1,0 +1,80 @@
+name: Bisect NumPy CI
+
+on:
+  push:
+    branches: ['feat/bisect_numpy']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  OPENBLAS_NUM_THREADS: '1'
+  OMP_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+
+jobs:
+  standalone:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install numpy==2.3.4
+      - name: Run all Bisect regression suites
+        run: |
+          set -o pipefail
+          for test in tests/test_mesh_bisect*.py; do
+            echo "::group::$test"
+            python -B "$test"
+            echo "::endgroup::"
+          done
+
+  blender:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blender 4.5 LTS
+        run: |
+          curl --fail --location --retry 3 https://download.blender.org/release/Blender4.5/blender-4.5.0-linux-x64.tar.xz -o /tmp/blender.tar.xz
+          tar -xf /tmp/blender.tar.xz -C /tmp
+          echo /tmp/blender-4.5.0-linux-x64 >> "$GITHUB_PATH"
+          sudo apt-get update
+          sudo apt-get install -y libgl1 libx11-6 libxi6 libxrender1 libxkbcommon0 libsm6 libxxf86vm1
+      - name: Node registration and processing
+        run: blender -b --factory-startup --python-exit-code 1 --python tests/validate_mesh_bisect_numpy_blender.py
+      - name: Benchmark matrix
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p bisect-results
+          blender -b --factory-startup --python-exit-code 1 --python tests/benchmark_mesh_bisect_matrix.py -- --sizes 4,20,40 --runs 7 --csv bisect-results/benchmark.csv
+      - name: Report benchmark results
+        if: ${{ !cancelled() }}
+        run: |
+          python3 - <<'PY'
+          import csv, statistics, os
+          from collections import Counter
+          with open('bisect-results/benchmark.csv', newline='') as f:
+              rows = list(csv.DictReader(f))
+          statuses = Counter(r['geometry_check'] for r in rows)
+          ratios = [float(r['numpy_over_bmesh']) for r in rows
+                    if r['geometry_check'] == 'BASIC_OK' and r['numpy_over_bmesh']]
+          summary = [f'Cases: {len(rows)} / 48', f'Geometry checks: {dict(statuses)}']
+          if ratios:
+              summary += [f'Median NumPy/BMesh: {statistics.median(ratios):.3f}',
+                          f'NumPy faster: {sum(r < 1 for r in ratios)}/{len(ratios)}']
+          print('\n'.join(summary))
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
+              f.write('\n'.join(summary) + '\n')
+          if len(rows) != 48 or statuses['ERROR']:
+              raise SystemExit('Incomplete benchmark or execution errors')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bisect-benchmark
+          path: bisect-results/
+          if-no-files-found: warn
