@@ -89,3 +89,179 @@ def center_group(vertices, faces, rates, distances, normals, index_offset=0, fan
         fan)
     polygons[:, 2:] += index_offset
     return points, polygons
+
+
+@njit(cache=True)
+def packed_center_geometry(vertices, indices, offsets, order, rates, distances,
+                           normals, make_inners, regular_count):
+    """Single pass over sorted face IDs, with flat input and output buffers."""
+    n = len(order)
+    v_offsets = np.zeros(n + 1, dtype=np.int64)
+    side_offsets = np.zeros(n + 1, dtype=np.int64)
+    inner_offsets = np.zeros(n + 1, dtype=np.int64)
+    for i in range(n):
+        face = order[i]
+        sides = offsets[face+1] - offsets[face]
+        fan = i >= regular_count
+        v_offsets[i+1] = v_offsets[i] + (1 if fan else sides)
+        side_offsets[i+1] = side_offsets[i] + sides
+        inner_offsets[i+1] = inner_offsets[i] + (sides if not fan and make_inners[face] else 0)
+    regular_sides = side_offsets[regular_count]
+    points = np.empty((v_offsets[-1], 3), dtype=np.float64)
+    quads = np.empty((regular_sides, 4), dtype=np.int64)
+    triangles = np.empty((side_offsets[-1]-regular_sides, 3), dtype=np.int64)
+    inner = np.empty(inner_offsets[-1], dtype=np.int64)
+    for i in range(n):
+        face = order[i]
+        begin, end = offsets[face], offsets[face+1]
+        sides = end-begin
+        fan = i >= regular_count
+        cx = cy = cz = 0.0
+        for j in range(begin, end):
+            v = vertices[indices[j]]
+            cx += v[0]
+            cy += v[1]
+            cz += v[2]
+        cx /= sides
+        cy /= sides
+        cz /= sides
+        dx = dy = dz = 0.0
+        distance = distances[face]
+        if distance != 0.0:
+            if len(normals):
+                dx, dy, dz = normals[face, 0], normals[face, 1], normals[face, 2]
+            else:
+                origin = vertices[indices[begin]]
+                for j in range(begin+1, end-1):
+                    a, b = vertices[indices[j]], vertices[indices[j+1]]
+                    ax, ay, az = a[0]-origin[0], a[1]-origin[1], a[2]-origin[2]
+                    bx, by, bz = b[0]-origin[0], b[1]-origin[1], b[2]-origin[2]
+                    dx += ay*bz-az*by
+                    dy += az*bx-ax*bz
+                    dz += ax*by-ay*bx
+                length = np.sqrt(dx*dx+dy*dy+dz*dz)
+                if length > 0.0:
+                    dx /= length
+                    dy /= length
+                    dz /= length
+            dx *= distance
+            dy *= distance
+            dz *= distance
+        start = v_offsets[i]
+        base = len(vertices)+start
+        if fan:
+            points[start, 0] = cx+dx
+            points[start, 1] = cy+dy
+            points[start, 2] = cz+dz
+        for j in range(sides):
+            k = (j+1) % sides
+            row = side_offsets[i]+j
+            if fan:
+                row -= regular_sides
+                triangles[row, 0] = indices[begin+j]
+                triangles[row, 1] = indices[begin+k]
+                triangles[row, 2] = base
+            else:
+                v = vertices[indices[begin+j]]
+                rate = rates[face]
+                points[start+j, 0] = cx+(v[0]-cx)*rate+dx
+                points[start+j, 1] = cy+(v[1]-cy)*rate+dy
+                points[start+j, 2] = cz+(v[2]-cz)*rate+dz
+                quads[row, 0] = indices[begin+j]
+                quads[row, 1] = indices[begin+k]
+                quads[row, 2] = base+k
+                quads[row, 3] = base+j
+                if make_inners[face]:
+                    inner[inner_offsets[i]+j] = base+j
+    return points, quads, triangles, inner, v_offsets, side_offsets, inner_offsets
+
+
+def pack_faces(faces):
+    """CSR connectivity; avoid object arrays and repeated polygon gathers."""
+    from itertools import chain
+    if isinstance(faces, np.ndarray) and faces.ndim == 2:
+        n, sides = faces.shape
+        offsets = np.arange(n+1, dtype=np.int64)*sides
+        return np.ascontiguousarray(faces, dtype=np.int64).ravel(), offsets
+    lengths = np.fromiter(map(len, faces), dtype=np.int64, count=len(faces))
+    offsets = np.empty(len(faces)+1, dtype=np.int64)
+    offsets[0] = 0
+    np.cumsum(lengths, out=offsets[1:])
+    indices = np.fromiter(chain.from_iterable(faces), dtype=np.int64,
+                          count=int(offsets[-1]))
+    return indices, offsets
+
+
+def inset_center_packed(vertices, faces, rates, distances, ignores, make_inners,
+                        normals, zero_mode, old_face, old_vertex, groups, new_mask):
+    """Produce the legacy eight outputs without materializing polygon groups.
+
+    Inputs per face have already been repeat-matched. Ordering is stable by
+    arity within regular faces and fans, then ignored faces in input order.
+    """
+    vertices = np.ascontiguousarray(vertices, dtype=np.float64)
+    indices, offsets = pack_faces(faces)
+    lengths = np.diff(offsets)
+    if np.any(lengths < 3):
+        raise ValueError("Inset requires faces with at least three corners")
+    if len(indices) and (indices.min() < -len(vertices) or indices.max() >= len(vertices)):
+        raise IndexError("Inset face vertex index out of bounds")
+    regular = np.flatnonzero(~ignores & (rates != 0))
+    fan = np.flatnonzero(~ignores & (rates == 0)) if zero_mode == "FAN" else np.empty(0, dtype=np.int64)
+    ignored = np.flatnonzero(ignores if zero_mode == "FAN" else ignores | (rates == 0))
+    regular = regular[np.argsort(lengths[regular], kind="stable")]
+    fan = fan[np.argsort(lengths[fan], kind="stable")]
+    order = np.concatenate((regular, fan))
+    n_regular = len(regular)
+    points, quads, triangles, inner, vo, so, io = packed_center_geometry(
+        vertices, indices, offsets, order, rates, distances, normals, make_inners, n_regular)
+    new_vertices = vertices.tolist()
+    new_vertices.extend(points.tolist())
+    new_faces, new_insets, vertex_ids, face_ids, pol_groups = [], [], [], [], []
+    if old_vertex:
+        vertex_ids = list(range(len(vertices)))
+    # Convert fixed-width output slices to lists in bulk. No regrouping
+    # or copying the input polygons; only boundaries for legacy face order.
+    arities = lengths[order]
+    breaks = np.flatnonzero(arities[1:] != arities[:-1])+1
+    boundaries = np.unique(np.concatenate(([0, n_regular, len(order)], breaks)))
+    for a, b in zip(boundaries[:-1], boundaries[1:]):
+        if a == b:
+            continue
+        sides = int(arities[a])
+        ids = order[a:b]
+        if a < n_regular:
+            side_faces = quads[so[a]:so[b]].tolist()
+            inset_faces = inner[io[a]:io[b]].reshape(-1, sides).tolist()
+            new_faces.extend(side_faces)
+            new_faces.extend(inset_faces)
+            new_insets.extend(inset_faces)
+            if old_vertex:
+                # The origin map is necessarily ragged; gather by face ID.
+                vertex_ids.extend(j for i in ids for j in faces[i])
+            if old_face:
+                face_ids.extend(np.repeat(ids, sides).tolist())
+                face_ids.extend(ids[make_inners[ids]].tolist())
+            if groups:
+                pol_groups.extend([1]*len(side_faces))
+                pol_groups.extend([2]*len(inset_faces))
+        else:
+            start = so[n_regular]
+            fan_faces = triangles[so[a]-start:so[b]-start].tolist()
+            new_faces.extend(fan_faces)
+            if old_vertex:
+                vertex_ids.extend(indices[offsets[ids]].tolist())
+            if old_face:
+                # Historical Fan metadata is nested, unlike regular faces.
+                face_ids.extend(np.repeat(ids[:, None], sides, axis=1).tolist())
+            if groups:
+                pol_groups.extend([1]*len(fan_faces))
+    new_ignores = [list(faces[i]) for i in ignored]
+    new_faces.extend(new_ignores)
+    if old_face:
+        face_ids.extend(ignored.tolist())
+    # Preserve the legacy ignored-face group markers even when not requested.
+    pol_groups.extend([0]*len(ignored))
+    mask = [0]*len(vertices)+[1]*len(points) if new_mask else []
+    return (new_vertices, new_faces, new_ignores, new_insets, vertex_ids,
+            face_ids, pol_groups, mask)
