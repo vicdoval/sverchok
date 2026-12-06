@@ -281,19 +281,8 @@ class SvMeshViewer(SvMeshSocketMixin, Show3DProperties, SvViewerNode, SverchCust
             return
 
         use_mesh = self.uses_mesh_input()
-        if use_mesh:
-            # Reuse the established viewer pipeline. Give it independent
-            # topology lists: merge and matrix routines can mutate pydata.
-            verts, edges, faces = [], [], []
-            for mesh in self.iter_input_meshes():
-                v, e, f = mesh.to_pydata()
-                verts.append(v)
-                edges.append(e)
-                faces.append(f)
-        else:
-            verts = self.inputs['vertices'].sv_get(deepcopy=False, default=[])
-            edges = self.inputs['edges'].sv_get(deepcopy=False, default=[[]])
-            faces = self.inputs['faces'].sv_get(deepcopy=False, default=[[]])
+        verts, edges, faces = self.read_geometry_components(
+            defaults=([], [[]], [[]]), flatten=True)
         mat_indexes = self.inputs['material_idx'].sv_get(deepcopy=False, default=[[]])
         matrices = self.inputs['matrix'].sv_get(deepcopy=False, default=[])
 

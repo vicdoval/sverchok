@@ -347,3 +347,77 @@ class MeshSocketTests(EmptyTreeTestCase):
         self.assertIsNotNone(geometry)
         self.assertIsNotNone(geometry.faces)
         self.assertEqual(len(geometry.faces.idx), 12)
+
+    def test_branch_isolation_with_legacy_conversion(self):
+        self.tree.sv_process = False
+        box = self.box()
+        a, b = self.create('SvMeshViewer'), self.create('SvMeshViewer')
+        legacy = self.create('SvMeshViewer')
+        for node in (a, b):
+            node.is_active = False
+            node.mesh_input_mode = 'MESH'
+            self.tree.links.new(box.outputs['Mesh'], node.inputs['Mesh'])
+        legacy.is_active = False
+        for name in ('vertices', 'edges', 'faces'):
+            self.tree.links.new(box.outputs['Mesh'], legacy.inputs[name])
+        box.process()
+        source = box.outputs['Mesh'].sv_get()[0]
+        expected = source.to_pydata()
+        for node in (a, b):
+            self.transfer(box.outputs['Mesh'], node.inputs['Mesh'])
+        for name in ('vertices', 'edges', 'faces'):
+            data = self.transfer(box.outputs['Mesh'], legacy.inputs[name])
+            data[0][0][0] = 999
+        a_mesh = a.inputs['Mesh'].sv_get(deepcopy=False)[0]
+        b_mesh = b.inputs['Mesh'].sv_get(deepcopy=False)[0]
+        self.assertIs(a_mesh, b_mesh)
+        view = a_mesh.vertices
+        view.shape = (view.size, 1)
+        v, e, f = a.read_geometry_components(flatten=True)
+        v[0][0][0] = 100
+        e[0][0][0] = 100
+        f[0][0][0] = 100
+        self.assertEqual(b.read_geometry_components(flatten=True), tuple([x] for x in expected))
+        self.assertEqual(source.to_pydata(), expected)
+
+    def test_shared_matrix_kernel_equivalence(self):
+        from sverchok.nodes.matrix.apply_and_join import apply_matrix, apply_matrices
+        from sverchok.utils.mesh.sv_mesh_core.adapters import mesh_components, pack_components
+        import numpy as np
+        source = SvMesh([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]],
+                        [[0, 1], [1, 2]], [[0, 1, 2], [0, 1, 2, 3]])
+        expected = source.to_pydata()
+        matrices = [Matrix.Translation((2, 3, 4)), Matrix.Scale(2, 4)]
+        for implementation in ('Python', 'NumPy'):
+            for kernel, params in ((apply_matrix, {'matrix': matrices[0]}),
+                                   (apply_matrices, {'matrices': matrices})):
+                with self.subTest(implementation=implementation, kernel=kernel.__name__):
+                    old = kernel(vertices=expected[0], edges=expected[1], polygons=expected[2],
+                                 implementation=implementation, **params)
+                    v, e, f = mesh_components(source)
+                    new = kernel(vertices=v, edges=e, polygons=f,
+                                 implementation=implementation, **params)
+                    np.testing.assert_allclose(old[0], new[0])
+                    self.assertEqual(old[1:], new[1:])
+                    packed = pack_components([new[0]], [new[1]], [new[2]])[0]
+                    np.testing.assert_allclose(packed.vertices, old[0])
+                    self.assertEqual(packed.edges.tolist(), [list(x) for x in old[1]])
+                    self.assertEqual(packed.faces.to_list(), [list(x) for x in old[2]])
+                    self.assertEqual(source.to_pydata(), expected)
+
+    def test_bmesh_boundary_is_independent(self):
+        import bmesh
+        from sverchok.utils.mesh.sv_mesh_core.adapters import mesh_components
+        source = SvMesh([[0, 0, 0], [1, 0, 0], [0, 1, 0]], faces=[[0, 1, 2]])
+        expected = source.to_pydata()
+        v, e, f = mesh_components(source)
+        bm = bmesh.new()
+        try:
+            verts = [bm.verts.new(co) for co in v]
+            for face in f:
+                bm.faces.new([verts[i] for i in face])
+            verts[0].co.x = 8
+            bm.verts.new((1, 1, 1))
+            self.assertEqual(source.to_pydata(), expected)
+        finally:
+            bm.free()

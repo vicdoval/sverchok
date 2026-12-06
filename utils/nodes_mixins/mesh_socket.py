@@ -7,7 +7,7 @@ properties are visible to Blender and Sverchok's JSON serializer.
 from bpy.props import EnumProperty
 
 from sverchok.data_structure import updateNode
-from sverchok.utils.mesh.sv_mesh_core.mesh import SvMesh
+from sverchok.utils.mesh.sv_mesh_core.adapters import iter_meshes, mesh_components, pack_components
 
 
 def _update_output(node, context):
@@ -86,23 +86,31 @@ class SvMeshSocketMixin:
                            for name in self.mesh_component_inputs if name in self.inputs))
 
     def iter_input_meshes(self):
-        """Flatten mesh groups at viewer boundaries, not in the socket."""
-        def visit(data):
-            if isinstance(data, SvMesh):
-                yield data
-            elif isinstance(data, (tuple, list)):
-                for value in data:
-                    yield from visit(value)
-            else:
-                raise TypeError('Expected Mesh socket values')
-        yield from visit(self.inputs['Mesh'].sv_get(deepcopy=False, default=[]))
+        yield from iter_meshes(self.inputs['Mesh'].sv_get(deepcopy=False, default=[]))
 
     def mesh_input_pydata(self):
-        """Independent component lists for existing viewer pipelines."""
-        verts, edges, faces = [], [], []
-        for mesh in self.iter_input_meshes():
-            v, e, f = mesh.to_pydata()
-            verts.append(v)
-            edges.append(e)
-            faces.append(f)
-        return verts, edges, faces
+        return mesh_components(self.inputs['Mesh'].sv_get(deepcopy=False, default=[]),
+                               flatten=True)
+
+    def read_geometry_components(self, *, defaults=None, deepcopy=False,
+                                 representation='PYDATA', flatten=False):
+        """Read Mesh or legacy V/E/F in the format expected by a kernel.
+
+        Legacy inputs retain their original types, nesting and copy policy.
+        The representation and flatten options apply only to Mesh inputs.
+        """
+        if self.uses_mesh_input():
+            return mesh_components(self.inputs['Mesh'].sv_get(deepcopy=False, default=[]),
+                                   representation=representation, flatten=flatten)
+        if defaults is None:
+            defaults = ([], [], [])
+        return tuple(self.inputs[name].sv_get(default=default, deepcopy=deepcopy)
+                     for name, default in zip(self.mesh_component_inputs, defaults))
+
+    def write_geometry_components(self, vertices, edges, faces, *, omitted_empty=False):
+        """Publish the same kernel result in both interfaces if requested."""
+        if self.mesh_output_linked():
+            self.outputs['Mesh'].sv_set(pack_components(vertices, edges, faces,
+                                                       omitted_empty=omitted_empty))
+        for name, data in zip(self.mesh_component_outputs, (vertices, edges, faces)):
+            self.outputs[name].sv_set(data)

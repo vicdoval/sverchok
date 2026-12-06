@@ -6,10 +6,21 @@ import numpy as np
 from .buffers import RaggedArray
 
 
-def _frozen_array(array):
-    # A read-only view over immutable bytes: even setflags(write=True) fails.
-    a = np.ascontiguousarray(array)
-    return np.frombuffer(a.tobytes(), dtype=a.dtype).reshape(a.shape)
+@dataclass(frozen=True, slots=True, eq=False)
+class _FrozenBuffer:
+    """Immutable bytes and metadata, without retaining any ndarray."""
+    payload: bytes
+    shape: tuple
+    dtype: str
+
+    @classmethod
+    def from_array(cls, array):
+        a = np.ascontiguousarray(array)
+        return cls(a.tobytes(), a.shape, a.dtype.str)
+
+    def view(self):
+        # Both the view and its base ndarray are local to each accessor.
+        return np.frombuffer(self.payload, dtype=self.dtype).reshape(self.shape)
 
 
 def _matrix(value, width, dtype, name, integer=False):
@@ -27,7 +38,7 @@ def _matrix(value, width, dtype, name, integer=False):
 
 def _faces(rows):
     if isinstance(rows, RaggedArray):
-        ragged = rows
+        ragged = RaggedArray(rows.indices, rows.offsets)
     else:
         if isinstance(rows, np.ndarray) and rows.ndim == 2:
             if rows.size and rows.dtype.kind not in 'iu':
@@ -40,7 +51,7 @@ def _faces(rows):
         ragged = RaggedArray.from_rows(rows)
     if np.any(np.diff(ragged.offsets) < 3):
         raise ValueError('Each face must contain at least three indices')
-    return RaggedArray(_frozen_array(ragged.indices), _frozen_array(ragged.offsets))
+    return ragged
 
 
 def _check_indices(indices, count, name):
@@ -48,16 +59,41 @@ def _check_indices(indices, count, name):
         raise ValueError(f'{name} contain indices outside the vertex range')
 
 
-@dataclass(frozen=True, eq=False, init=False)
+@dataclass(frozen=True, eq=False, init=False, slots=True)
 class SvMesh:
     """One mesh, not a batch. Edges are explicit; none are inferred from faces.
 
     Buffers are owned by the value and immutable. No Blender imports. Equality
     is by identity; compare components explicitly for geometric equality.
     """
-    vertices: np.ndarray
-    edges: np.ndarray
-    faces: RaggedArray
+    _vertices: _FrozenBuffer
+    _edges: _FrozenBuffer
+    _face_indices: _FrozenBuffer
+    _face_offsets: _FrozenBuffer
+
+    @property
+    def vertices(self):
+        return self._vertices.view()
+
+    @property
+    def edges(self):
+        return self._edges.view()
+
+    @property
+    def faces(self):
+        # The storage was validated on construction. Create a fresh wrapper
+        # without revalidating all offsets on every access. Do not change
+        # RaggedArray's behavior for other geometry algorithms.
+        result = object.__new__(RaggedArray)
+        object.__setattr__(result, 'indices', self._face_indices.view())
+        object.__setattr__(result, 'offsets', self._face_offsets.view())
+        return result
+
+    def shares_topology(self, other):
+        """Whether the same immutable topology buffers are shared."""
+        return (isinstance(other, SvMesh) and self._edges is other._edges
+                and self._face_indices is other._face_indices
+                and self._face_offsets is other._face_offsets)
 
     def __init__(self, vertices, edges=(), faces=()):
         v = _matrix(vertices, 3, np.float64, 'Vertices')
@@ -65,26 +101,28 @@ class SvMesh:
         f = _faces(faces)
         _check_indices(e, len(v), 'Edges')
         _check_indices(f.indices, len(v), 'Faces')
-        object.__setattr__(self, 'vertices', _frozen_array(v))
-        object.__setattr__(self, 'edges', _frozen_array(e))
-        object.__setattr__(self, 'faces', f)
+        object.__setattr__(self, '_vertices', _FrozenBuffer.from_array(v))
+        object.__setattr__(self, '_edges', _FrozenBuffer.from_array(e))
+        object.__setattr__(self, '_face_indices', _FrozenBuffer.from_array(f.indices))
+        object.__setattr__(self, '_face_offsets', _FrozenBuffer.from_array(f.offsets))
 
     def with_vertices(self, vertices):
         v = _matrix(vertices, 3, np.float64, 'Vertices')
-        if len(v) != len(self.vertices):
+        if len(v) != self._vertices.shape[0]:
             raise ValueError('with_vertices requires the same vertex count')
         result = object.__new__(type(self))
-        object.__setattr__(result, 'vertices', _frozen_array(v))
-        object.__setattr__(result, 'edges', self.edges)
-        object.__setattr__(result, 'faces', self.faces)
+        object.__setattr__(result, '_vertices', _FrozenBuffer.from_array(v))
+        object.__setattr__(result, '_edges', self._edges)
+        object.__setattr__(result, '_face_indices', self._face_indices)
+        object.__setattr__(result, '_face_offsets', self._face_offsets)
         return result
 
     def to_pydata(self):
         return self.vertices.tolist(), self.edges.tolist(), self.faces.to_list()
 
     def __repr__(self):
-        return (f'<SvMesh: {len(self.vertices)} vertices, {len(self.edges)} edges, '
-                f'{len(self.faces)} faces>')
+        return (f'<SvMesh: {self._vertices.shape[0]} vertices, '
+                f'{self._edges.shape[0]} edges, {self._face_offsets.shape[0]-1} faces>')
 
 
 def map_meshes(data, func):

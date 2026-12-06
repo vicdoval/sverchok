@@ -7,6 +7,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'utils' / 'mesh'))
 from sv_mesh_core.mesh import SvMesh, compose_meshes, mesh_component
+from sv_mesh_core.adapters import mesh_components, pack_components
 
 
 class MeshCoreTests(unittest.TestCase):
@@ -34,12 +35,65 @@ class MeshCoreTests(unittest.TestCase):
 
     def test_copy_on_transform(self):
         other = self.mesh.with_vertices(self.mesh.vertices + 2)
-        self.assertIs(other.edges, self.mesh.edges)
-        self.assertIs(other.faces, self.mesh.faces)
+        self.assertTrue(other.shares_topology(self.mesh))
+        self.assertIsNot(other.edges, self.mesh.edges)
+        self.assertIsNot(other.faces, self.mesh.faces)
+        self.assertTrue(np.shares_memory(other.edges, self.mesh.edges))
+        self.assertTrue(np.shares_memory(other.faces.indices, self.mesh.faces.indices))
+        self.assertTrue(np.shares_memory(other.faces.offsets, self.mesh.faces.offsets))
         self.assertEqual(other.vertices[0, 0], 2)
         self.assertEqual(self.mesh.vertices[0, 0], 0)
         with self.assertRaises(ValueError):
             self.mesh.with_vertices([])
+
+    def test_metadata_isolation(self):
+        expected = self.mesh.to_pydata()
+        other = self.mesh.with_vertices(self.mesh.vertices + 2)
+        for getter in (lambda m: m.vertices, lambda m: m.edges,
+                       lambda m: m.faces.indices, lambda m: m.faces.offsets):
+            first = getter(self.mesh)
+            original_shape = first.shape
+            first.shape = (first.size, 1)
+            first.dtype = np.uint8
+            fresh = getter(self.mesh)
+            self.assertEqual(fresh.shape, original_shape)
+            if isinstance(first.base, np.ndarray):
+                first.base.shape = (first.base.size, 1)
+                self.assertEqual(fresh.shape, original_shape)
+            with self.assertRaises(ValueError):
+                fresh.setflags(write=True)
+        self.assertEqual(self.mesh.to_pydata(), expected)
+        self.assertEqual(other.to_pydata()[1:], expected[1:])
+        self.assertTrue(other.shares_topology(self.mesh))
+
+    def test_adapter_copy_policy_and_groups(self):
+        data = [[self.mesh], [], [self.mesh]]
+        expected = self.mesh.to_pydata()
+        v, e, f = mesh_components(data)
+        self.assertEqual(v[1], [])
+        v[0][0][0][0] = 90
+        e[0][0][0][0] = 3
+        f[0][0][0][0] = 3
+        self.assertEqual(self.mesh.to_pydata(), expected)
+        self.assertEqual(v[2][0], expected[0])
+        v, e, f = mesh_components(data, representation='NUMPY_COPY', flatten=True)
+        v[0][0, 0] = 10
+        e[0][0, 0] = 3
+        f[0].indices[0] = 3
+        self.assertEqual(self.mesh.to_pydata(), expected)
+        self.assertEqual(v[1].tolist(), expected[0])
+        v, e, f = mesh_components(data, representation='NUMPY_READONLY', flatten=True)
+        self.assertTrue(np.shares_memory(v[0], self.mesh.vertices))
+        self.assertTrue(np.shares_memory(f[0].indices, self.mesh.faces.indices))
+        self.assertFalse(e[0].flags.writeable)
+        with self.assertRaises(ValueError):
+            f[0].indices[0] = 3
+        self.assertEqual(pack_components([expected[0]], [], [], omitted_empty=True)[0].to_pydata(),
+                         (expected[0], [], []))
+        with self.assertRaises(ValueError):
+            pack_components([expected[0]], [], [])
+        with self.assertRaises(ValueError):
+            mesh_components(data, representation='UNKNOWN')
 
     def test_empty_and_wire(self):
         self.assertEqual(SvMesh([]).to_pydata(), ([], [], []))
