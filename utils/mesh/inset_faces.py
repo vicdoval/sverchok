@@ -139,7 +139,6 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
         new_verts_mask.extend([0]*len(new_verts))
 
     variable_pols = inset_pols.dtype == 'object'
-    np_len = np_vectorize(len)
     index_offset = 0
 
     if len(inset_pols) > 0:
@@ -191,7 +190,7 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
 
     if zero_mode == 'FAN' and len(fan_faces) > 0:
         if variable_pols:
-            lens = np_len(fan_faces)
+            lens = np.array([len(p) for p in fan_faces])
             pol_types = np.unique(lens)
         else:
             pol_types = [inset_pols.shape[1]]
