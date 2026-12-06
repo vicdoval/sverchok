@@ -106,6 +106,27 @@ class TestNestedCaps(unittest.TestCase):
             result.faces[-1][0]=-1
             self.assertEqual(prepared.bisect(*args,**kw).faces,expected.faces)
 
+    def test_nested_caps_reversed_order_and_winding(self):
+        polys=[square(0,0,5),square(-2,0,1.5),square(2,0,1),
+               square(-2,0,.4)]
+        self.assert_region([p[::-1].copy() for p in polys[::-1]],87.64)
+
+    def test_translated_and_scaled_hollow_cube(self):
+        for scale, shift in ((1.,np.array([100000.,-200000.,300000.])),
+                             (.01,np.array([2.,-3.,5.])),
+                             (100.,np.array([-1000.,2000.,3000.]))):
+            v=np.vstack((V,V*.4))*scale+shift
+            f=F+[[i+8 for i in reversed(r)] for r in F]
+            for positive in (False,True):
+                r=core.bisect_mesh(v,f,shift,(0,0,1),clear_inner=positive,
+                                  clear_outer=not positive,fill=True,
+                                  threshold=1e-7*scale)
+                counts=Counter(core._edge(a,b) for face in r.faces
+                               for a,b in caps.edge_pairs(face))
+                self.assertEqual(set(counts.values()),{2})
+                self.assertAlmostEqual(volume((r.vertices-shift)/scale,r.faces),
+                                       4*(1-.4**3),places=6)
+
     def test_nonfinite_plane_rejected(self):
         v,f=cube_grid(2)
         prepared=core.PreparedBisectMesh(v,f)

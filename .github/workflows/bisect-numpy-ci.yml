@@ -30,11 +30,13 @@ jobs:
       - name: Run all Bisect regression suites
         run: |
           set -o pipefail
+          failed=0
           for test in tests/test_mesh_bisect*.py; do
             echo "::group::$test"
-            python -B "$test"
+            python -B "$test" || failed=1
             echo "::endgroup::"
           done
+          exit "$failed"
       - name: Compare with Fill Fast on the same runner
         run: |
           git fetch --no-tags --depth=1 origin 787aaf03b315431f0dc1f4a488983d1626b0054a
@@ -112,6 +114,9 @@ jobs:
       - name: Multiple planes vs BMesh
         if: ${{ !cancelled() && steps.blender-install.outcome == 'success' }}
         run: blender -b --factory-startup --python-exit-code 1 --python tests/benchmark_mesh_bisect_multiplane_blender.py -- bisect-results/multiplane.csv
+      - name: Nested caps vs BMesh
+        if: ${{ !cancelled() && steps.blender-install.outcome == 'success' }}
+        run: blender -b --factory-startup --python-exit-code 1 --python tests/benchmark_mesh_bisect_nested_caps.py -- bisect-results/nested-caps.csv
       - uses: actions/upload-artifact@v4
         if: always()
         with:

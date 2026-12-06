@@ -79,14 +79,22 @@ class ManyCaps(unittest.TestCase):
         self.assertTrue(all(k == 2 for k in edge_incidence(r.faces).values()))
         self.assertTrue(np.all(np.isfinite(r.vertices)))
 
-    def test_nested_loops_still_raise(self):
+    def test_nested_loops_preserve_hole(self):
         v, f = cubes(1)
         inner = v * .4
         vertices = np.vstack((v, inner))
         faces = f + [[i + 8 for i in reversed(face)] for face in f]
-        with self.assertRaisesRegex(ValueError, 'nested cut loops'):
-            bisect_mesh(vertices, faces, (0, 0, 0), (0, 0, 1),
-                        clear_inner=True, fill=True)
+        for positive in (False, True):
+            r = bisect_mesh(vertices, faces, (0, 0, 0), (0, 0, 1),
+                            clear_inner=positive, clear_outer=not positive, fill=True)
+            self.assertEqual(set(edge_incidence(r.faces).values()), {2})
+            cap = [r.vertices[face] for face in r.faces
+                   if np.all(np.abs(r.vertices[face, 2]) < 1e-10)]
+            self.assertEqual(len(cap), 8)
+            self.assertTrue(all(len(p) == 3 for p in cap))
+            area = sum(np.linalg.norm(np.cross(p[1]-p[0], p[2]-p[0]))*.5
+                       for p in cap)
+            self.assertAlmostEqual(area, 4*(1-.4**2))
 
     def test_open_seam_is_not_capped(self):
         # A clipped open quad has one cut edge, not a closed cap boundary.
