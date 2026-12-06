@@ -53,6 +53,20 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
     if not any(np_faces_mask):
         return
 
+    if use_numba:
+        from sverchok.utils.mesh.inset_faces_numba import inset_center_packed
+        count = len(faces)
+        normals = (numpy_full_list(custom_normals, count) if has_element(custom_normals)
+                   else np.empty((0, 3), dtype=float))
+        return inset_center_packed(
+            np_verts, faces,
+            numpy_full_list(inset_rates, count).astype(float),
+            numpy_full_list(distances, count).astype(float),
+            invert_face_mask, numpy_full_list(make_inners, count).astype(bool),
+            np.ascontiguousarray(normals, dtype=float), zero_mode,
+            output_old_face_id, output_old_v_id, output_pols_groups,
+            output_new_verts_mask)
+
     np_faces = np_array(faces, dtype=object)
     np_faces_id = np.arange(len(faces)) if output_old_face_id else []
     np_inset_rate = numpy_full_list(inset_rates, len(faces))
