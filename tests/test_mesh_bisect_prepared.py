@@ -56,6 +56,36 @@ class TestPreparedBisect(unittest.TestCase):
                     equal_result(self, expected[i], prepared.bisect(*args, **kw))
             self.assertEqual(called.call_count, 2)
 
+    def test_reuse_polygon_groups_and_concavity(self):
+        for v, f in (prisms(32, (4, 8)), prisms(32, (4,))):
+            prepared = core.PreparedBisectMesh(v, f)
+            dense = len(set(map(len, f))) == 1
+            cases = [((0,0,z), (0,0,1), eps)
+                     for z,eps in ((.1,1e-5),(.2,1e-5),(-.1,1e-5),
+                                   (.3,1e-3),(-.3,1e-3),(.4,1e-5))]
+            expected = [core.bisect_mesh(v,f,p,n,threshold=eps)
+                        for p,n,eps in cases]
+            with patch.object(core, '_polygon_groups', wraps=core._polygon_groups) as groups, \
+                 patch.object(core, '_quad_concavity', wraps=core._quad_concavity) as concavity:
+                # A nonintersecting plane must not allocate classification caches.
+                prepared.bisect((0,0,10),(0,0,1))
+                self.assertEqual(groups.call_count,0)
+                self.assertEqual(concavity.call_count,0)
+                for (p,n,eps), result in zip(cases,expected):
+                    equal_result(self,result,prepared.bisect(p,n,threshold=eps))
+                self.assertEqual(groups.call_count,0 if dense else 1)
+                self.assertEqual(concavity.call_count,3)
+
+    def test_concavity_cache_handles_different_crossing_sets(self):
+        v,f = cube_grid(10)
+        prepared = core.PreparedBisectMesh(v,f)
+        for z in (-.81,-.41,.03,.43,.83,-.81):
+            for threshold in (1e-5,.01):
+                args = ((0,0,z),(.03,.07,1))
+                kw = dict(clear_inner=True,threshold=threshold)
+                equal_result(self,core.bisect_mesh(v,f,*args,**kw),
+                             prepared.bisect(*args,**kw))
+
     def test_wire_and_empty(self):
         for v, f in (([[-1,0,0],[1,0,0],[0,1,0]], [[0,1],[1,2]]), ([], [])):
             prepared = core.PreparedBisectMesh(v, iter(f))

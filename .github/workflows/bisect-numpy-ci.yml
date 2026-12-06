@@ -43,7 +43,9 @@ jobs:
           python tests/benchmark_mesh_bisect_revision.py "$RUNNER_TEMP/bisect_baseline.py" bisect-results/revision.csv
       - name: Benchmark multiple planes against independent cuts
         run: |
-          python tests/benchmark_mesh_bisect_prepared.py bisect-results/prepared.csv
+          git fetch --no-tags --depth=1 origin 31caac78ba4bc4909fd3f49a27d59c2c2f6a72d9
+          git show 31caac78ba4bc4909fd3f49a27d59c2c2f6a72d9:utils/mesh/mesh_bisect_numpy.py > "$RUNNER_TEMP/prepared_baseline.py"
+          python tests/benchmark_mesh_bisect_prepared.py bisect-results/prepared.csv "$RUNNER_TEMP/prepared_baseline.py"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -107,6 +109,9 @@ jobs:
           if len(rows) != 48 or statuses['ERROR']:
               raise SystemExit('Incomplete benchmark or execution errors')
           PY
+      - name: Multiple planes vs BMesh
+        if: ${{ !cancelled() && steps.blender-install.outcome == 'success' }}
+        run: blender -b --factory-startup --python-exit-code 1 --python tests/benchmark_mesh_bisect_multiplane_blender.py -- bisect-results/multiplane.csv
       - uses: actions/upload-artifact@v4
         if: always()
         with:

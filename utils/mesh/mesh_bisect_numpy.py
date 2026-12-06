@@ -292,32 +292,66 @@ def _quad_concavity(xyz, quads, tolerance):
     return decisions
 
 
-def _batch_face_flags_and_concavity(xyz, sides, polys, tolerance):
+def _polygon_groups(polys):
+    """Build dense index blocks once per polygon degree."""
+    lengths = np.fromiter((len(f) for f in polys), dtype=np.int64,
+                          count=len(polys))
+    groups = []
+    for size in np.unique(lengths):
+        indices = np.flatnonzero(lengths == size)
+        array = np.asarray([polys[int(j)] for j in indices], dtype=np.intp)
+        groups.append((size, indices, array))
+    return groups
+
+
+def _cached_quad_concavity(xyz, quads, indices, count, tolerance, cache):
+    """Reuse plane-independent concavity; invalidate when tolerance changes."""
+    if cache is None:
+        return _quad_concavity(xyz, quads, tolerance)
+    if cache.get('tolerance') != tolerance:
+        cache['tolerance'] = tolerance
+        cache['known'] = np.zeros(count, dtype=np.bool_)
+        cache['concave'] = np.zeros(count, dtype=np.bool_)
+    known = cache['known']
+    values = cache['concave']
+    missing = ~known[indices]
+    if np.any(missing):
+        new_indices = indices[missing]
+        values[new_indices] = _quad_concavity(xyz, quads[missing], tolerance)
+        known[new_indices] = True
+    return values[indices]
+
+
+def _batch_face_flags_and_concavity(xyz, sides, polys, tolerance, *,
+                                    cache=None, check_concavity=True):
     """Classify uniform-size groups within mixed face meshes without Python per-face probes.
 
     Return positive/negative and a quad concavity mask. Non-quad n-gons keep
     the original concavity predicate. This is only profitable for sizable meshes.
     """
     count = len(polys)
-    lengths = np.fromiter((len(f) for f in polys), dtype=np.int64, count=count)
+    if cache is None:
+        groups = _polygon_groups(polys)
+    else:
+        if 'groups' not in cache:
+            cache['groups'] = _polygon_groups(polys)
+        groups = cache['groups']
     positive = np.empty(count, dtype=np.bool_)
     negative = np.empty(count, dtype=np.bool_)
     quad_concave = np.zeros(count, dtype=np.bool_)
-    for size in np.unique(lengths):
-        indices = np.flatnonzero(lengths == size)
-        array = np.asarray([polys[int(j)] for j in indices], dtype=np.intp)
+    for size, indices, array in groups:
         flags = sides[array]
         positive[indices] = np.any(flags > 0, axis=1)
         negative[indices] = np.any(flags < 0, axis=1)
-        if size == 4:
+        if size == 4 and check_concavity:
             # Only faces crossing the plane need concavity checks. The rest
             # are copied or dropped without clipping.
             crosses = positive[indices] & negative[indices]
             if not np.any(crosses):
                 continue
             crossing_indices = indices[crosses]
-            quad_concave[crossing_indices] = _quad_concavity(
-                xyz, array[crosses], tolerance)
+            quad_concave[crossing_indices] = _cached_quad_concavity(
+                xyz, array[crosses], crossing_indices, count, tolerance, cache)
     return positive, negative, quad_concave
 
 
@@ -526,13 +560,15 @@ class PreparedBisectMesh:
     """Snapshot of one mesh for independent cuts with multiple planes.
 
     Input coordinates and topology are copied once. Each result owns its
-    vertices, edges and polygon lists. Cache only unchanged edge topology,
-    never plane-dependent clipping or results.
+    vertices, edges and polygon lists. Cache unchanged edge topology,
+    polygon-degree groups and plane-independent quad concavity (at the last
+    tolerance), never plane-dependent clipping or results.
     """
 
     def __init__(self, vertices, edge_pol):
         self._xyz = _validated_vertices(vertices).copy()
         self._edge_cache = {}
+        self._classification_cache = {}
         if self._xyz.size:
             dense, polys, wires, is_faces = _prepare_topology(self._xyz, edge_pol)
             self._topology = (None if dense is None else dense.copy(),
@@ -548,7 +584,8 @@ class PreparedBisectMesh:
             plane_point, plane_normal, threshold)
         result = _bisect_prepared(
             self._xyz, *self._topology, point, normal, threshold,
-            clear_inner, clear_outer, fill, unchanged_cache=self._edge_cache)
+            clear_inner, clear_outer, fill, unchanged_cache=self._edge_cache,
+            classification_cache=self._classification_cache)
         # Some unchanged source polygons are borrowed internally; do not
         # expose them through mutable Sverchok socket output.
         result.faces = [face.copy() for face in result.faces]
@@ -578,7 +615,7 @@ def bisect_mesh(vertices, edge_pol, plane_point, plane_normal, *,
 
 def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
                      point, normal, threshold, clear_inner, clear_outer, fill,
-                     *, unchanged_cache=None):
+                     *, unchanged_cache=None, classification_cache=None):
     signed = (xyz - point) @ normal
     sides = np.where(signed > threshold, 1, np.where(signed < -threshold, -1, 0))
     # A bisect that leaves all mesh geometry unchanged is by far the common
@@ -626,11 +663,18 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
             crossing = positive_flags & negative_flags
             quad_concave_flags = np.zeros(len(polys), dtype=np.bool_)
             if np.any(crossing):
-                quad_concave_flags[crossing] = _quad_concavity(
-                    xyz, geometries_array[crossing], threshold)
+                quad_concave_flags[crossing] = _cached_quad_concavity(
+                    xyz, geometries_array[crossing], np.flatnonzero(crossing),
+                    len(polys), threshold, classification_cache)
     elif is_faces and len(polys) >= 64:
-        positive_flags, negative_flags, quad_concave_flags = \
-            _batch_face_flags_and_concavity(xyz, sides, polys, threshold)
+        if classification_cache is None:
+            positive_flags, negative_flags, quad_concave_flags = \
+                _batch_face_flags_and_concavity(xyz, sides, polys, threshold)
+        else:
+            positive_flags, negative_flags, quad_concave_flags = \
+                _batch_face_flags_and_concavity(
+                    xyz, sides, polys, threshold, cache=classification_cache,
+                    check_concavity=not (clear_inner and clear_outer))
     else:
         positive_flags = negative_flags = None
 
