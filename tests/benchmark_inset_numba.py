@@ -3,6 +3,8 @@
 import csv
 import argparse
 import faulthandler
+import os
+import traceback
 import statistics
 import sys
 import time
@@ -48,6 +50,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("csv", nargs="?", default="inset-results.csv")
     parser.add_argument("--full", action="store_true")
+    parser.add_argument("--bpy-worker", action="store_true",
+                        help="Exit the isolated CI worker without bpy interpreter teardown")
     opts = parser.parse_args(argv)
     path = Path(opts.csv)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -90,4 +94,19 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if "--bpy-worker" in sys.argv:
+        # bpy 4.5 as a Python wheel hangs during native interpreter teardown
+        # after all tests and CSV writes have completed. This is a disposable
+        # benchmark process, not the addon runtime. Preserve failure status.
+        try:
+            main()
+        except BaseException:
+            traceback.print_exc()
+            sys.stdout.flush()
+            sys.stderr.flush()
+            os._exit(1)
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(0)
+    else:
+        main()
