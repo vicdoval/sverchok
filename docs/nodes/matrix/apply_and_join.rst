@@ -104,3 +104,21 @@ Examples
 * Matrix-> :doc:`Matrix In </nodes/matrix/matrix_in_mk4>`
 * Viz-> :doc:`Mesh Viewer </nodes/viz/mesh_viewer>`
 * Text-> :doc:`Stethoscope </nodes/text/stethoscope_v28>`
+
+Mesh Socket (experimental)
+--------------------------
+
+Choose Geometry Input (Components or Mesh) and Geometry Output (Components,
+Mesh or Both) in the N-panel or context menu. Existing sockets and connections
+remain intact. Both representations use the existing matrix and mesh join
+kernels. Native Mesh matching treats each mesh as a single value; missing
+edges or faces cannot be repeated from a different mesh. Flat matrices with
+Join disabled reuse immutable topology when possible. Joined or duplicated
+geometry has new topology buffers. Python and NumPy implementations remain
+available.
+
+When using legacy components, existing list matching is unchanged; to emit a
+Mesh output the resulting component trees must describe matching geometry.
+Use Mesh Compose for explicit coherent meshes. No Mesh value is constructed
+on the Components-only path. Empty groups follow the existing vectorization
+rules when matrices are connected.

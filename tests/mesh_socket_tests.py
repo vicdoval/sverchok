@@ -421,3 +421,114 @@ class MeshSocketTests(EmptyTreeTestCase):
             self.assertEqual(source.to_pydata(), expected)
         finally:
             bm.free()
+
+    def test_matrix_apply_dual_socket_equivalence(self):
+        import numpy as np
+        self.tree.sv_process = False
+        box = self.box()
+        box.mesh_output_mode = 'BOTH'
+        matrix_node = self.create('SvMatrixInNodeMK4')
+        legacy = self.create('SvMatrixApplyJoinNode')
+        hybrid = self.create('SvMatrixApplyJoinNode')
+        hybrid.mesh_input_mode = 'MESH'
+        for node in (legacy, hybrid):
+            node.mesh_output_mode = 'BOTH'
+            viewer = self.create('SvMeshViewer')
+            viewer.is_active = False
+            viewer.mesh_input_mode = 'MESH'
+            self.tree.links.new(node.outputs['Mesh'], viewer.inputs['Mesh'])
+            for src, dst in (('Vertices', 'vertices'), ('Edges', 'edges'), ('Faces', 'faces')):
+                self.tree.links.new(node.outputs[src], viewer.inputs[dst])
+            self.tree.links.new(matrix_node.outputs[0], node.inputs['Matrices'])
+        for src, dst in (('Vers', 'Vertices'), ('Edgs', 'Edges'), ('Pols', 'Faces')):
+            self.tree.links.new(box.outputs[src], legacy.inputs[dst])
+        self.tree.links.new(box.outputs['Mesh'], hybrid.inputs['Mesh'])
+        box.process()
+        source = box.outputs['Mesh'].sv_get()[0]
+        before = source.to_pydata()
+        for src, dst in (('Vers', 'Vertices'), ('Edgs', 'Edges'), ('Pols', 'Faces')):
+            self.transfer(box.outputs[src], legacy.inputs[dst])
+        self.transfer(box.outputs['Mesh'], hybrid.inputs['Mesh'])
+        m1, m2 = Matrix.Translation((2, 3, 4)), Matrix.Scale(2, 4)
+        for implementation in ('Python', 'NumPy'):
+            for join in (False, True):
+                for matrices in ([], [m1], [m1, m2], [[m1, m2]]):
+                    with self.subTest(implementation=implementation, join=join, matrices=matrices):
+                        matrix_node.outputs[0].sv_set(matrices)
+                        for node in (legacy, hybrid):
+                            node.implementation = implementation
+                            node.do_join = join
+                            self.transfer(matrix_node.outputs[0], node.inputs['Matrices'])
+                            node.process()
+                        a = legacy.outputs['Mesh'].sv_get()
+                        b = hybrid.outputs['Mesh'].sv_get()
+                        self.assertEqual(len(a), len(b))
+                        for old, new in zip(a, b):
+                            np.testing.assert_allclose(old.vertices, new.vertices, rtol=1e-6, atol=1e-6)
+                            self.assertEqual(old.edges.tolist(), new.edges.tolist())
+                            self.assertEqual(old.faces.to_list(), new.faces.to_list())
+                            self.assertEqual(new.shares_topology(source), not join and matrices != [[m1, m2]])
+                        for name in ('Vertices', 'Edges', 'Faces'):
+                            self.assert_sverchok_data_equal(legacy.outputs[name].sv_get(),
+                                                            hybrid.outputs[name].sv_get(), precision=6)
+                        self.assertEqual(source.to_pydata(), before)
+        # Native-only output, then Components-only with the native input.
+        hybrid.do_join = False
+        hybrid.mesh_output_mode = 'MESH'
+        for link in list(self.tree.links):
+            if link.from_node == hybrid and link.from_socket.name != 'Mesh':
+                self.tree.links.remove(link)
+        hybrid.process()
+        self.assertTrue(hybrid.outputs['Mesh'].sv_get())
+        hybrid.mesh_output_mode = 'COMPONENTS'
+        for link in list(self.tree.links):
+            if link.from_node == hybrid and link.from_socket.name == 'Mesh':
+                self.tree.links.remove(link)
+        viewer = self.create('SvMeshViewer')
+        viewer.is_active = False
+        self.tree.links.new(hybrid.outputs['Vertices'], viewer.inputs['vertices'])
+        hybrid.process()
+        self.assertTrue(hybrid.outputs['Vertices'].sv_get())
+
+    def test_matrix_apply_mixed_topology_join_offsets(self):
+        import numpy as np
+        from sverchok.nodes.matrix.apply_and_join import _transform_mesh_input, join_meshes
+        point = SvMesh([[10, 0, 0]])
+        wire = SvMesh([[0, 0, 0], [1, 0, 0]], [[0, 1]])
+        face = SvMesh([[0, 0, 0], [1, 0, 0], [0, 1, 0]], faces=[[0, 1, 2]])
+        original = [point, wire, face]
+        matrix = Matrix.Translation((0, 0, 2))
+        for implementation in ('Python', 'NumPy'):
+            result = _transform_mesh_input(original, [matrix], implementation, False)
+            self.assertEqual(len(result), 3)
+            for item, mesh in zip(result, original):
+                transformed = item.mesh()
+                self.assertTrue(transformed.shares_topology(mesh))
+                np.testing.assert_allclose(transformed.vertices, mesh.vertices + [0, 0, 2])
+            joined = _transform_mesh_input(original, [matrix], implementation, True)[0].mesh()
+            self.assertEqual(joined.edges.tolist(), [[1, 2]])
+            self.assertEqual(joined.faces.to_list(), [[3, 4, 5]])
+            self.assertEqual(len(joined.vertices), 6)
+        # Same shared join kernel, including explicit empty NumPy topology.
+        v, e, f = join_meshes(vertices=[m.vertices for m in original],
+                              edges=[m.edges for m in original],
+                              polygons=[m.faces.to_list() for m in original])
+        self.assertEqual(e, [[1, 2]])
+        self.assertEqual(f, [[3, 4, 5]])
+
+    def test_matrix_apply_two_branches_and_metadata(self):
+        import numpy as np
+        from sverchok.nodes.matrix.apply_and_join import _transform_mesh_input
+        mesh = SvMesh([[0, 0, 0], [1, 0, 0], [0, 1, 0]], [[0, 1]], [[0, 1, 2]])
+        before = mesh.to_pydata()
+        a = _transform_mesh_input([mesh], [Matrix.Translation((2, 0, 0))], 'NumPy', False)[0].mesh()
+        b = _transform_mesh_input([mesh], [Matrix.Translation((0, 3, 0))], 'NumPy', False)[0].mesh()
+        self.assertTrue(a.shares_topology(b))
+        self.assertTrue(np.shares_memory(a.edges, b.edges))
+        self.assertFalse(np.shares_memory(a.vertices, b.vertices))
+        a.edges.shape = (2, 1)
+        a.faces.indices.dtype = np.uint8
+        self.assertEqual(b.to_pydata()[1:], before[1:])
+        self.assertEqual(mesh.to_pydata(), before)
+        np.testing.assert_allclose(a.vertices, mesh.vertices + [2, 0, 0])
+        np.testing.assert_allclose(b.vertices, mesh.vertices + [0, 3, 0])
