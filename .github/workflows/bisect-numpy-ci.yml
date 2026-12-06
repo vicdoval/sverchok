@@ -50,8 +50,8 @@ jobs:
           python tests/benchmark_mesh_bisect_prepared.py bisect-results/prepared.csv "$RUNNER_TEMP/prepared_baseline.py"
       - name: Compare nested-cap optimization against previous revision
         run: |
-          git fetch --no-tags --depth=1 origin f90c3111a7e7889f9c82f36af5cba5eb7616845f
-          git show f90c3111a7e7889f9c82f36af5cba5eb7616845f:utils/mesh/mesh_bisect_caps.py > "$RUNNER_TEMP/caps_baseline.py"
+          git fetch --no-tags --depth=1 origin d6b826c52e9f6b9785eea539905451a1cfecc3e2
+          git show d6b826c52e9f6b9785eea539905451a1cfecc3e2:utils/mesh/mesh_bisect_caps.py > "$RUNNER_TEMP/caps_baseline.py"
           python tests/benchmark_mesh_bisect_caps_revision.py "$RUNNER_TEMP/caps_baseline.py" bisect-results/caps-revision.csv
       - uses: actions/upload-artifact@v4
         if: always()
@@ -113,8 +113,8 @@ jobs:
           print('\n'.join(summary))
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
               f.write('\n'.join(summary) + '\n')
-          if len(rows) != 48 or statuses['ERROR']:
-              raise SystemExit('Incomplete benchmark or execution errors')
+          if len(rows) != 48 or statuses['BASIC_OK'] != 48:
+              raise SystemExit('Incomplete or mismatched benchmark')
           PY
       - name: Multiple planes vs BMesh
         if: ${{ !cancelled() && steps.blender-install.outcome == 'success' }}
@@ -126,66 +126,5 @@ jobs:
         if: always()
         with:
           name: bisect-benchmark
-          path: bisect-results/
-          if-no-files-found: warn
-
-  numba-experiment:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - name: Install experimental dependencies
-        run: python -m pip install numpy==2.2.6 numba==0.61.2
-      - name: Cold and warm end-to-end Numba benchmark
-        run: python tests/benchmark_mesh_bisect_numba.py bisect-results/numba.csv
-      - name: Exact differential tests
-        run: python tests/test_mesh_bisect_numba.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: bisect-numba-clipping
-          path: bisect-results/
-          if-no-files-found: warn
-
-  numba-topology-remap:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - run: python -m pip install numpy==2.2.6 numba==0.61.2
-      - name: Compare topology and remap separately and combined
-        run: python tests/benchmark_mesh_bisect_numba_topology.py bisect-results/topology-remap.csv
-      - name: Exact differential tests
-        run: python tests/test_mesh_bisect_numba_topology.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: bisect-numba-topology-remap
-          path: bisect-results/
-          if-no-files-found: warn
-
-  numba-classification-fill:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - run: python -m pip install numpy==2.2.6 numba==0.61.2
-      - name: Compare classification, contours and combined JIT
-        run: python tests/benchmark_mesh_bisect_numba_fill.py bisect-results/classification-fill.csv
-      - name: Exact differential tests
-        run: python tests/test_mesh_bisect_numba_fill.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: bisect-numba-classification-fill
           path: bisect-results/
           if-no-files-found: warn

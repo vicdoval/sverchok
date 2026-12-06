@@ -196,6 +196,31 @@ class TestNestedCaps(unittest.TestCase):
                 weak=caps.bridge_holes(rings[0],rings[1:],xy)
                 self.assertEqual(reference(weak,xy),caps.earclip_weak_ring(weak,xy))
 
+    def test_blocked_aabb_pairs_match_scalar(self):
+        rng=np.random.default_rng(2026)
+        for count in (8,64,600):
+            xy=rng.uniform(-1,1,size=(count,2,2))
+            low=xy.min(axis=1)
+            high=xy.max(axis=1)
+            expected={(i,j) for i in range(count) for j in range(i)
+                      if not (np.any(high[i]<low[j]-caps.EPS) or
+                              np.any(high[j]<low[i]-caps.EPS))}
+            actual={(int(i),int(j)) for a,b in caps._candidate_pairs(low,high)
+                    for i,j in zip(a,b)}
+            self.assertEqual(expected,actual)
+
+    def test_invalid_contours_rejected(self):
+        # Bow tie with nonzero signed area, repeated backtracking edge,
+        # and a hole touching the outer ring at a single point.
+        bad=[np.array([[0,0],[4,4],[0,3],[3,0]],float),
+             np.array([[0,0],[4,0],[2,0],[4,4],[0,4]],float)]
+        for p in bad:
+            with self.assertRaises(ValueError):
+                caps.validate_contours([list(range(len(p)))],p)
+        polys=[square(0,0,3),np.array([[3,0],[1,1],[1,-1]],float)]
+        with self.assertRaises(ValueError):
+            caps.triangulate_nested_loops(rings_from(polys),polys,False)
+
     def test_nonfinite_plane_rejected(self):
         v,f=cube_grid(2)
         prepared=core.PreparedBisectMesh(v,f)

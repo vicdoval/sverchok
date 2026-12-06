@@ -147,8 +147,10 @@ def main():
     if valid:
         ratios=[r['ratio'] for r in valid]
         print(f'Nested caps median NumPy/BMesh {statistics.median(ratios):.3f}; faster {sum(x<1 for x in ratios)}/{len(ratios)}')
-    # A mismatch is reported rather than silently assumed equivalent.
-    # BMesh can fill nested contours differently from the even/odd policy.
+    # These fixtures are disjoint simple contours with known parity.
+    # Raw BMesh winding is reported separately from oriented geometry.
+    if len(rows) != 20 or len(valid) != 20:
+        raise AssertionError('Nested-cap benchmark geometry mismatch')
 
 
 if __name__=='__main__':

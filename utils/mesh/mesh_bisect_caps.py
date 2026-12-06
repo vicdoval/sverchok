@@ -72,29 +72,53 @@ def _overlapping_edges(a, b, low, high):
         (low[:, 1] <= qhigh[1] + EPS) & (high[:, 1] >= qlow[1] - EPS))
 
 
+def _candidate_pairs(low, high):
+    """Yield overlapping edge boxes in bounded blocks, once per pair."""
+    count = len(low)
+    chunk = max(1, 65536 // max(1, count))
+    all_ids = np.arange(count)
+    # Match the scalar AABB rejection test: low minus EPS is used
+    # consistently, rather than relying on reassociation at the boundary.
+    lower = low - EPS
+    for start in range(0, count, chunk):
+        stop = min(start + chunk, count)
+        ids = all_ids[start:stop]
+        hits = ((all_ids[None, :] < ids[:, None]) &
+                (high[start:stop, 0, None] >= lower[None, :, 0]) &
+                (high[None, :, 0] >= lower[start:stop, 0, None]) &
+                (high[start:stop, 1, None] >= lower[None, :, 1]) &
+                (high[None, :, 1] >= lower[start:stop, 1, None]))
+        i, j = np.nonzero(hits)
+        yield i + start, j
+
+
 def validate_contours(rings, xy):
     edges = []
     for ring in rings:
         if len(ring) < 3 or len(set(ring)) != len(ring) or abs(area2(xy[ring])) <= EPS:
             raise ValueError('Invalid or degenerate cap contour')
         edges.extend(edge_pairs(ring))
-    low, high = _edge_bounds(edges, xy)
-    for i, (a, b) in enumerate(edges):
-        if np.linalg.norm(xy[a] - xy[b]) <= EPS:
-            raise ValueError('Coincident cap contour vertices')
-        for j in _overlapping_edges(xy[a], xy[b], low[:i], high[:i]).tolist():
-            c, d = edges[j]
-            shared = {a, b} & {c, d}
+    if not edges:
+        return edges
+    pairs = np.asarray(edges, dtype=np.intp)
+    a, b = xy[pairs[:, 0]], xy[pairs[:, 1]]
+    if np.any(np.linalg.norm(a-b, axis=1) <= EPS):
+        raise ValueError('Coincident cap contour vertices')
+    low, high = np.minimum(a,b), np.maximum(a,b)
+    for i, j in _candidate_pairs(low, high):
+        for p, q in zip(i.tolist(), j.tolist()):
+            a,b = edges[p]
+            c,d = edges[q]
+            shared = {a,b} & {c,d}
             if shared:
-                # Adjacent edges may touch only at their common endpoint.
                 if len(shared) != 1:
                     raise ValueError('Repeated cap contour edge')
                 s = next(iter(shared))
-                p = b if a == s else a
-                q = d if c == s else c
-                if on_segment(xy[s], xy[p], xy[q]) or on_segment(xy[s], xy[q], xy[p]):
+                u = b if a == s else a
+                v = d if c == s else c
+                if on_segment(xy[s],xy[u],xy[v]) or on_segment(xy[s],xy[v],xy[u]):
                     raise ValueError('Overlapping cap contour edges')
-            elif intersects(xy[a], xy[b], xy[c], xy[d]):
+            elif intersects(xy[a],xy[b],xy[c],xy[d]):
                 raise ValueError('Intersecting or touching cap contours')
     return edges
 

@@ -81,6 +81,10 @@ def main():
         else:
             print(f'Multiplane {group}: no BASIC_OK groups')
     print(f'Multiplane benchmark errors: {sum(bool(r["error"]) for r in rows)}/{len(rows)}')
+    if len(rows) != 27 or any(r['error'] or
+                              r['geometry_checks'].split(';') != ['BASIC_OK']*8
+                              for r in rows):
+        raise AssertionError('Incomplete or mismatched multiplane benchmark')
 
 
 if __name__ == '__main__':
