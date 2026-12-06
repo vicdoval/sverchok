@@ -533,7 +533,7 @@ class MeshSocketTests(EmptyTreeTestCase):
         np.testing.assert_allclose(a.vertices, mesh.vertices + [2, 0, 0])
         np.testing.assert_allclose(b.vertices, mesh.vertices + [0, 3, 0])
 
-    def test_mesh_join_hybrid_groups(self):
+    def test_mesh_join_implicit_conversion_without_socket_changes(self):
         import numpy as np
         self.tree.sv_process = False
         box = self.box()
@@ -541,69 +541,93 @@ class MeshSocketTests(EmptyTreeTestCase):
         line = self.create('SvLineNodeMK4')
         line.mesh_output_mode = 'BOTH'
         legacy = self.create('SvMeshJoinNodeMK3')
-        hybrid = self.create('SvMeshJoinNodeMK3')
-        for node in (legacy, hybrid):
-            node.mesh_output_mode = 'BOTH'
+        converted = self.create('SvMeshJoinNodeMK3')
+        matrix_node = self.create('SvMatrixInNodeMK4')
+        matrix = Matrix.Translation((3, 4, 5))
+        expected_outputs = ['vertices', 'edges', 'polygons', 'matrices',
+                            'original_ids', 'ids']
+
+        # Do not change the existing dynamic input layout, identifiers or
+        # output collection. Mesh values cross the standard socket bridge.
+        for node in (legacy, converted):
+            self.assertEqual([s.name for s in node.outputs], expected_outputs)
+            self.assertEqual([s.name for s in node.inputs],
+                             ['join_groups', 'vertices0', 'edges0', 'polygons0'])
             node.do_last_group_empty = True
             node.sv_update()
+
+        links = {
+            legacy.name: [(box, 'Vers', 'vertices0'),
+                     (box, 'Edgs', 'edges0'), (box, 'Pols', 'polygons0'),
+                     (line, 'Verts', 'vertices1'), (line, 'Edges', 'edges1')],
+            converted.name: [(box, 'Mesh', 'vertices0'),
+                        (box, 'Mesh', 'edges0'), (box, 'Mesh', 'polygons0'),
+                        (line, 'Mesh', 'vertices1'), (line, 'Mesh', 'edges1'),
+                        (line, 'Mesh', 'polygons1')]
+        }
+        compose_nodes = {}
+        for node in (legacy, converted):
+            for source, output, target in links[node.name]:
+                self.tree.links.new(source.outputs[output], node.inputs[target])
+                node.sv_update()
+            self.assertIn('vertices2', node.inputs)
+            self.assertFalse(any(s.bl_idname == 'SvMeshSocket' for s in node.inputs))
+            self.assertEqual([s.name for s in node.outputs], expected_outputs)
+            self.tree.links.new(matrix_node.outputs[0], node.inputs['matrices1'])
+
+            compose = self.create('SvMeshComposeNode')
             viewer = self.create('SvMeshViewer')
             viewer.is_active = False
             viewer.mesh_input_mode = 'MESH'
-            self.tree.links.new(node.outputs['Mesh'], viewer.inputs['Mesh'])
-        # Switch an existing component group in place.
-        self.tree.links.new(box.outputs['Vers'], hybrid.inputs['vertices0'])
-        identifier = hybrid.inputs['vertices0'].identifier
-        hybrid.mesh_input_mode = 'MESH'
-        self.assertEqual(hybrid.inputs['vertices0'].identifier, identifier)
-        self.assertTrue(hybrid.inputs['vertices0'].is_linked)
-        self.assertFalse(hybrid.inputs['vertices0'].hide)
-        self.tree.links.new(box.outputs['Mesh'], hybrid.inputs['mesh0'])
-        hybrid.sv_update()
-        self.tree.links.new(line.outputs['Mesh'], hybrid.inputs['mesh1'])
-        hybrid.sv_update()
-        self.assertIn('mesh2', hybrid.inputs)
-        self.tree.links.new(box.outputs['Vers'], legacy.inputs['vertices0'])
-        legacy.sv_update()
-        for source, target in (('Edgs', 'edges0'), ('Pols', 'polygons0')):
-            self.tree.links.new(box.outputs[source], legacy.inputs[target])
-        self.tree.links.new(line.outputs['Verts'], legacy.inputs['vertices1'])
-        legacy.sv_update()
-        self.tree.links.new(line.outputs['Edges'], legacy.inputs['edges1'])
+            for output, target in (('vertices', 'Vertices'), ('edges', 'Edges'),
+                                   ('polygons', 'Faces')):
+                self.tree.links.new(node.outputs[output], compose.inputs[target])
+            self.tree.links.new(compose.outputs['Mesh'], viewer.inputs['Mesh'])
+            compose_nodes[node.name] = compose
+
+        self.assertEqual([s.name for s in legacy.inputs],
+                         [s.name for s in converted.inputs])
         box.process()
         line.process()
-        for source, target in (('Vers', 'vertices0'), ('Edgs', 'edges0'), ('Pols', 'polygons0')):
-            self.transfer(box.outputs[source], legacy.inputs[target])
-        for source, target in (('Verts', 'vertices1'), ('Edges', 'edges1')):
-            self.transfer(line.outputs[source], legacy.inputs[target])
-        self.transfer(box.outputs['Mesh'], hybrid.inputs['mesh0'])
-        self.transfer(line.outputs['Mesh'], hybrid.inputs['mesh1'])
-        matrix_node = self.create('SvMatrixInNodeMK4')
-        matrix = Matrix.Translation((3, 4, 5))
-        for node in (legacy, hybrid):
-            self.tree.links.new(matrix_node.outputs[0], node.inputs['matrices1'])
-            matrix_node.outputs[0].sv_set([matrix])
+        matrix_node.outputs[0].sv_set([matrix])
+        for node in (legacy, converted):
+            for source, output, target in links[node.name]:
+                self.transfer(source.outputs[output], node.inputs[target])
             self.transfer(matrix_node.outputs[0], node.inputs['matrices1'])
+
+        original_box = box.outputs['Mesh'].sv_get()[0].to_pydata()
+        original_line = line.outputs['Mesh'].sv_get()[0].to_pydata()
         for join in (False, True):
             for apply in (False, True):
                 with self.subTest(join=join, apply=apply):
-                    for node in (legacy, hybrid):
+                    for node in (legacy, converted):
                         node.mesh_join = join
                         node.matrixes_apply = apply
                         node.process()
-                    old, new = (node.outputs['Mesh'].sv_get() for node in (legacy, hybrid))
-                    self.assertEqual(len(old), len(new))
-                    for a, b in zip(old, new):
-                        np.testing.assert_allclose(a.vertices, b.vertices)
-                        self.assertEqual(a.edges.tolist(), b.edges.tolist())
-                        self.assertEqual(a.faces.to_list(), b.faces.to_list())
+                        compose = compose_nodes[node.name]
+                        for output, target in (('vertices', 'Vertices'),
+                                               ('edges', 'Edges'),
+                                               ('polygons', 'Faces')):
+                            self.transfer(node.outputs[output], compose.inputs[target])
+                        compose.process()
+
+                    a, b = (compose_nodes[node.name].outputs['Mesh'].sv_get()
+                            for node in (legacy, converted))
+                    self.assertTrue(a)
+                    self.assertEqual(len(a), len(b))
+                    for old, new in zip(a, b):
+                        np.testing.assert_allclose(old.vertices, new.vertices)
+                        self.assertEqual(old.edges.tolist(), new.edges.tolist())
+                        self.assertEqual(old.faces.to_list(), new.faces.to_list())
                     for name in ('original_ids', 'ids'):
-                        self.assertEqual(legacy.outputs[name].sv_get(), hybrid.outputs[name].sv_get())
-                    for a, b in zip(legacy.outputs['matrices'].sv_get(), hybrid.outputs['matrices'].sv_get()):
-                        np.testing.assert_allclose(a, b)
-        hybrid.mesh_input_mode = 'COMPONENTS'
-        self.assertTrue(hybrid.inputs['mesh0'].is_linked)
-        self.assertFalse(hybrid.inputs['mesh0'].hide)
-        self.assertEqual(hybrid.inputs['vertices0'].identifier, identifier)
+                        self.assertEqual(legacy.outputs[name].sv_get(),
+                                         converted.outputs[name].sv_get())
+                    for old, new in zip(legacy.outputs['matrices'].sv_get(),
+                                        converted.outputs['matrices'].sv_get()):
+                        np.testing.assert_allclose(old, new)
+
+        self.assertEqual(box.outputs['Mesh'].sv_get()[0].to_pydata(), original_box)
+        self.assertEqual(line.outputs['Mesh'].sv_get()[0].to_pydata(), original_line)
 
     def test_separate_loose_parts_mixed_topology(self):
         self.tree.sv_process = False

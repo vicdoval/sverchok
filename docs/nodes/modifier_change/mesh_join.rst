@@ -138,15 +138,13 @@ Notes
 -----
 
 
-Mesh Socket (experimental)
---------------------------
+Mesh Socket interoperability (experimental)
+-------------------------------------------
 
-Geometry Input switches the dynamic groups between Components and Mesh.
-Each group has its own Mesh and Matrices sockets. Existing linked sockets
-remain visible. If both representations are linked in a group, the selected
-mode takes precedence; a group can still use the other representation when
-its preferred input is disconnected. Nested mesh groups are flattened in
-object order within each socket group. Join Groups, matrices, Original Ids
-and Ids retain their existing meaning. Geometry Output supports Components,
-Mesh and Both. The shared join and matrix algorithms are unchanged except
-for accepting empty NumPy topology arrays safely.
+The dynamic groups and output sockets remain unchanged. Connect a Mesh
+output separately to the existing Vertices, Edges and Polygons sockets;
+the standard implicit socket conversion extracts the corresponding
+component. The node uses its original processing and group matching.
+To obtain a Mesh output, connect its three geometry outputs to Mesh Compose.
+Matrices remain a separate channel, as before. No native Mesh input groups
+or output mode are added to Mesh Join.
