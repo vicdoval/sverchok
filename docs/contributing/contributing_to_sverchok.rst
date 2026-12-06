@@ -11,3 +11,4 @@ Contributing to sverchok
    node_api
    api_documentation
    testing
+   mesh_socket_contract

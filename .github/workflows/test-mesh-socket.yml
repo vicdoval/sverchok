@@ -97,6 +97,16 @@ jobs:
           ./installation/blender/blender-softwaregl
         PULGA_REQUIRE_NUMBA: '1'
 
+    - name: Print failed test summaries
+      if: failure()
+      run: |
+        for log in tests/mesh_socket_tests.log tests/sverchok_tests.log; do
+          if [ -f "$log" ]; then
+            echo "--- $log ---"
+            tail -n 150 "$log"
+          fi
+        done
+
     - name: Save logs
       uses: actions/upload-artifact@v4
       if: failure()
