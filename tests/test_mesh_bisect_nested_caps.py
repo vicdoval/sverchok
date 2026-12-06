@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Standalone prototype: nested caps and geometric audit regressions."""
+from collections import Counter
+import unittest
+from unittest.mock import patch
+import numpy as np
+from test_mesh_bisect_batch_fastpath import cube_grid
+from test_mesh_bisect_numpy import V,F,volume
+import mesh_bisect_numpy as core
+import mesh_bisect_caps as caps
+
+
+def square(cx,cy,r):
+    return np.array([[cx-r,cy-r],[cx+r,cy-r],[cx+r,cy+r],[cx-r,cy+r]],float)
+
+
+def rings_from(polys):
+    rings=[];start=0
+    for p in polys:
+        rings.append(list(range(start,start+len(p))))
+        start+=len(p)
+    return rings
+
+
+def torus(n=32,m=16):
+    verts=[]
+    for i in range(n):
+        u=2*np.pi*i/n
+        for j in range(m):
+            v=2*np.pi*(j+.5)/m
+            verts.append(((3+np.cos(v))*np.cos(u),(3+np.cos(v))*np.sin(u),np.sin(v)))
+    faces=[[i*m+j,((i+1)%n)*m+j,((i+1)%n)*m+(j+1)%m,i*m+(j+1)%m]
+           for i in range(n) for j in range(m)]
+    return np.asarray(verts),faces
+
+
+class TestNestedCaps(unittest.TestCase):
+    def assert_region(self,polys,expected):
+        rings=rings_from(polys)
+        xy=np.concatenate(polys,axis=0)
+        boundary={core._edge(a,b) for r in rings for a,b in caps.edge_pairs(r)}
+        for positive in (False,True):
+            faces=caps.triangulate_nested_loops(rings,polys,positive)
+            counts=Counter(core._edge(a,b) for f in faces for a,b in caps.edge_pairs(f))
+            self.assertEqual({e for e,n in counts.items() if n==1},boundary)
+            self.assertTrue(all(n in (1,2) for n in counts.values()))
+            areas=[caps.area2(xy[f])/2 for f in faces]
+            self.assertTrue(all(a<0 if positive else a>0 for a in areas))
+            self.assertAlmostEqual(abs(sum(areas)),expected,places=8)
+
+    def test_annulus(self):
+        self.assert_region([square(0,0,3),square(0,0,1)],32.)
+
+    def test_multiple_holes_and_island(self):
+        self.assert_region([square(0,0,5),square(-2,0,1.5),
+                            square(2,0,1),square(-2,0,.4)],87.64)
+
+    def test_concave_outer_and_collinear_hole(self):
+        outer=np.array([[-5,-4],[0,-4],[5,-4],[5,4],[1,4],[1,1],
+                        [-1,1],[-1,4],[-5,4]],float)
+        hole=np.array([[-4,-2],[-2,-2],[-2,-1],[-2,0],[-4,0]],float)
+        self.assert_region([outer,hole],70.)
+
+    def test_reject_touching_crossing(self):
+        for p in (square(2,0,1),square(3,0,1)):
+            polys=[square(0,0,3),p]
+            with self.assertRaises(ValueError):
+                caps.triangulate_nested_loops(rings_from(polys),polys,False)
+
+    def test_hollow_cube_full_cut(self):
+        v=np.vstack((V,V*.4))
+        f=F+[[i+8 for i in reversed(r)] for r in F]
+        for positive in (False,True):
+            with patch.object(core,'_cap_loops',caps.cap_loops_with_holes):
+                result=core.bisect_mesh(v,f,(0,0,0),(0,0,1),clear_inner=positive,
+                                        clear_outer=not positive,fill=True)
+            counts=Counter(core._edge(a,b) for r in result.faces for a,b in caps.edge_pairs(r))
+            self.assertEqual(set(counts.values()),{2})
+            self.assertAlmostEqual(volume(result.vertices,result.faces),4*(1-.4**3))
+
+    def test_torus_full_cut(self):
+        v,f=torus()
+        for positive in (False,True):
+            kw=dict(clear_inner=positive,clear_outer=not positive)
+            raw=core.bisect_mesh(v,f,(0,0,0),(0,0,1),**kw)
+            with patch.object(core,'_cap_loops',caps.cap_loops_with_holes):
+                result=core.bisect_mesh(v,f,(0,0,0),(0,0,1),fill=True,**kw)
+            np.testing.assert_array_equal(raw.vertices,result.vertices)
+            self.assertEqual(raw.faces,result.faces[:len(raw.faces)])
+            counts=Counter(core._edge(a,b) for r in result.faces for a,b in caps.edge_pairs(r))
+            self.assertEqual(set(counts.values()),{2})
+            for t in result.faces[len(raw.faces):]:
+                self.assertEqual(len(t),3)
+                p=result.vertices[t]
+                self.assertTrue(np.allclose(p[:,2],0))
+                self.assertGreater(np.cross(p[1]-p[0],p[2]-p[0])[2] * (-1 if positive else 1),0)
+
+    def test_nonfinite_plane_rejected(self):
+        v,f=cube_grid(2)
+        prepared=core.PreparedBisectMesh(v,f)
+        for value in (float('nan'),float('inf'),float('-inf')):
+            with self.assertRaisesRegex(ValueError,'point must be finite'):
+                core.bisect_mesh(v,f,(value,0,0),(0,0,1))
+            with self.assertRaisesRegex(ValueError,'point must be finite'):
+                prepared.bisect((value,0,0),(0,0,1))
+
+
+if __name__=='__main__':
+    unittest.main()

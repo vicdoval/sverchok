@@ -577,6 +577,8 @@ def _batch_clip_faces(polys, dense, sides, positive, negative, concave,
 
 def _plane_parameters(plane_point, plane_normal, threshold):
     point = np.asarray(plane_point, dtype=np.float64).reshape(3)
+    if not np.isfinite(point).all():
+        raise ValueError('Bisect plane point must be finite')
     normal = np.asarray(plane_normal, dtype=np.float64).reshape(3).copy()
     magnitude = float(np.linalg.norm(normal))
     if magnitude <= 1e-15 or not np.isfinite(magnitude):
