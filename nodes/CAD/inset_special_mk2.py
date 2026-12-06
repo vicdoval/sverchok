@@ -44,7 +44,8 @@ class SvInsetSpecialMk2(
 
     implentation_items = [
         ('mathutils', 'Mathutils (Legacy)', 'Slower (Legacy. Face order may differ with new implementation)', 0),
-        ('numpy', 'Numpy', 'Faster (Face order may differ of Mathutils mode implementation)', 1)]
+        ('numpy', 'Numpy', 'Faster (Face order may differ of Mathutils mode implementation)', 1),
+        ('numba', 'Numba (Experimental)', 'Compiled Center and Fan; NumPy fallback for other modes or missing Numba', 2)]
     implementation: bpy.props.EnumProperty(
         name='Implementation',
         items=implentation_items,
@@ -195,7 +196,7 @@ class SvInsetSpecialMk2(
                     'output_pols_groups':output_pols_groups,
                     'output_new_verts_mask':output_new_verts_mask
                 }
-                res = inset_special_np(**func_args)
+                res = inset_special_np(use_numba=self.implementation == 'numba', **func_args)
             if not res:
                 res = verts, pols, [], [], [], [], [], []
 
