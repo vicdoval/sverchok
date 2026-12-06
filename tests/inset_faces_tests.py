@@ -43,3 +43,39 @@ class InsetFacesTests(SverchokTestCase):
         self.assert_sverchok_data_equal(result[0], vertices + [[1, 1, 0]])
         self.assertEqual(result[1], [[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]])
         self.assertEqual(result[2:], ([], [], [], [], [], []))
+
+
+    def test_numba_center_fan_parity(self):
+        from sverchok.dependencies import numba
+        if numba is None:
+            self.skipTest("Numba unavailable")
+        vertices = np.array([[0, 0, 0], [2, 0, 0], [2, 2, 1],
+                             [0, 2, 0], [-1, 1, 0]], dtype=float)
+        faces = [[0, 1, 2, 3], [0, 3, 4], [0, 1, 2, 3, 4],
+                 [2, 1, 0], [3, 2, 1, 0]]
+        for mode in ('SKIP', 'FAN'):
+            for metadata in (False, True):
+                args = (vertices, faces, [.5, 0, 1.2, -.3, 0],
+                        [1, -2, 0, .4, 0], [False, False, False, True, False],
+                        [True, False, False, True, True], [], [])
+                kwargs = dict(zero_mode=mode, output_old_face_id=metadata,
+                              output_old_v_id=metadata, output_pols_groups=metadata,
+                              output_new_verts_mask=metadata)
+                expected = inset_special_np(*args, **kwargs)
+                actual = inset_special_np(*args, use_numba=True, **kwargs)
+                np.testing.assert_allclose(actual[0], expected[0], atol=1e-12)
+                self.assertEqual(actual[1:], expected[1:])
+
+    def test_numba_custom_normals_with_mask(self):
+        from sverchok.dependencies import numba
+        if numba is None:
+            self.skipTest("Numba unavailable")
+        vertices = [[0., 0., 0.], [2., 0., 0.], [0., 2., 0.]]
+        faces = [[0, 1, 2], [0, 1, 2], [0, 1, 2]]
+        result = inset_special_np(
+            vertices, faces, [1, 1, 0], [1], [True, False, False],
+            [True], [[0, 0, 9], [0, 0, 2], [0, 0, 3]], [],
+            zero_mode='FAN', use_numba=True)
+        np.testing.assert_allclose(result[0][3:6],
+                                   [[0, 0, 2], [2, 0, 2], [0, 2, 2]])
+        np.testing.assert_allclose(result[0][6], [2/3, 2/3, 3])
