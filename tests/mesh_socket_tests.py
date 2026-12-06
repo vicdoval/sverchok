@@ -552,7 +552,7 @@ class MeshSocketTests(EmptyTreeTestCase):
         for node in (legacy, converted):
             self.assertEqual([s.name for s in node.outputs], expected_outputs)
             self.assertEqual([s.name for s in node.inputs],
-                             ['join_groups', 'vertices0', 'edges0', 'polygons0'])
+                             ['join_groups', 'vertices0', 'edges0', 'polygons0', 'matrices0'])
             node.do_last_group_empty = True
             node.sv_update()
 
