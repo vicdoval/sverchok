@@ -136,3 +136,17 @@ Old Examples
 
 Notes
 -----
+
+
+Mesh Socket (experimental)
+--------------------------
+
+Geometry Input switches the dynamic groups between Components and Mesh.
+Each group has its own Mesh and Matrices sockets. Existing linked sockets
+remain visible. If both representations are linked in a group, the selected
+mode takes precedence; a group can still use the other representation when
+its preferred input is disconnected. Nested mesh groups are flattened in
+object order within each socket group. Join Groups, matrices, Original Ids
+and Ids retain their existing meaning. Geometry Output supports Components,
+Mesh and Both. The shared join and matrix algorithms are unchanged except
+for accepting empty NumPy topology arrays safely.

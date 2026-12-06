@@ -532,3 +532,121 @@ class MeshSocketTests(EmptyTreeTestCase):
         self.assertEqual(mesh.to_pydata(), before)
         np.testing.assert_allclose(a.vertices, mesh.vertices + [2, 0, 0])
         np.testing.assert_allclose(b.vertices, mesh.vertices + [0, 3, 0])
+
+    def test_mesh_join_hybrid_groups(self):
+        import numpy as np
+        self.tree.sv_process = False
+        box = self.box()
+        box.mesh_output_mode = 'BOTH'
+        line = self.create('SvLineNodeMK4')
+        line.mesh_output_mode = 'BOTH'
+        legacy = self.create('SvMeshJoinNodeMK3')
+        hybrid = self.create('SvMeshJoinNodeMK3')
+        for node in (legacy, hybrid):
+            node.mesh_output_mode = 'BOTH'
+            node.do_last_group_empty = True
+            node.sv_update()
+            viewer = self.create('SvMeshViewer')
+            viewer.is_active = False
+            viewer.mesh_input_mode = 'MESH'
+            self.tree.links.new(node.outputs['Mesh'], viewer.inputs['Mesh'])
+        # Switch an existing component group in place.
+        self.tree.links.new(box.outputs['Vers'], hybrid.inputs['vertices0'])
+        identifier = hybrid.inputs['vertices0'].identifier
+        hybrid.mesh_input_mode = 'MESH'
+        self.assertEqual(hybrid.inputs['vertices0'].identifier, identifier)
+        self.assertTrue(hybrid.inputs['vertices0'].is_linked)
+        self.assertFalse(hybrid.inputs['vertices0'].hide)
+        self.tree.links.new(box.outputs['Mesh'], hybrid.inputs['mesh0'])
+        hybrid.sv_update()
+        self.tree.links.new(line.outputs['Mesh'], hybrid.inputs['mesh1'])
+        hybrid.sv_update()
+        self.assertIn('mesh2', hybrid.inputs)
+        self.tree.links.new(box.outputs['Vers'], legacy.inputs['vertices0'])
+        legacy.sv_update()
+        for source, target in (('Edgs', 'edges0'), ('Pols', 'polygons0')):
+            self.tree.links.new(box.outputs[source], legacy.inputs[target])
+        self.tree.links.new(line.outputs['Verts'], legacy.inputs['vertices1'])
+        legacy.sv_update()
+        self.tree.links.new(line.outputs['Edges'], legacy.inputs['edges1'])
+        box.process()
+        line.process()
+        for source, target in (('Vers', 'vertices0'), ('Edgs', 'edges0'), ('Pols', 'polygons0')):
+            self.transfer(box.outputs[source], legacy.inputs[target])
+        for source, target in (('Verts', 'vertices1'), ('Edges', 'edges1')):
+            self.transfer(line.outputs[source], legacy.inputs[target])
+        self.transfer(box.outputs['Mesh'], hybrid.inputs['mesh0'])
+        self.transfer(line.outputs['Mesh'], hybrid.inputs['mesh1'])
+        matrix_node = self.create('SvMatrixInNodeMK4')
+        matrix = Matrix.Translation((3, 4, 5))
+        for node in (legacy, hybrid):
+            self.tree.links.new(matrix_node.outputs[0], node.inputs['matrices1'])
+            matrix_node.outputs[0].sv_set([matrix])
+            self.transfer(matrix_node.outputs[0], node.inputs['matrices1'])
+        for join in (False, True):
+            for apply in (False, True):
+                with self.subTest(join=join, apply=apply):
+                    for node in (legacy, hybrid):
+                        node.mesh_join = join
+                        node.matrixes_apply = apply
+                        node.process()
+                    old, new = (node.outputs['Mesh'].sv_get() for node in (legacy, hybrid))
+                    self.assertEqual(len(old), len(new))
+                    for a, b in zip(old, new):
+                        np.testing.assert_allclose(a.vertices, b.vertices)
+                        self.assertEqual(a.edges.tolist(), b.edges.tolist())
+                        self.assertEqual(a.faces.to_list(), b.faces.to_list())
+                    for name in ('original_ids', 'ids'):
+                        self.assertEqual(legacy.outputs[name].sv_get(), hybrid.outputs[name].sv_get())
+                    for a, b in zip(legacy.outputs['matrices'].sv_get(), hybrid.outputs['matrices'].sv_get()):
+                        np.testing.assert_allclose(a, b)
+        hybrid.mesh_input_mode = 'COMPONENTS'
+        self.assertTrue(hybrid.inputs['mesh0'].is_linked)
+        self.assertFalse(hybrid.inputs['mesh0'].hide)
+        self.assertEqual(hybrid.inputs['vertices0'].identifier, identifier)
+
+    def test_separate_loose_parts_mixed_topology(self):
+        self.tree.sv_process = False
+        box = self.box()
+        box.mesh_output_mode = 'BOTH'
+        old, new = self.create('SvSeparateMeshNode'), self.create('SvSeparateMeshNode')
+        new.mesh_input_mode = 'MESH'
+        for node in (old, new):
+            node.mesh_output_mode = 'BOTH'
+            viewer = self.create('SvMeshViewer')
+            viewer.is_active = False
+            viewer.mesh_input_mode = 'MESH'
+            self.tree.links.new(node.outputs['Mesh'], viewer.inputs['Mesh'])
+        # Explicit wire attached to a triangle, separate wire and isolated point.
+        v = [[i, i % 2, 0] for i in range(7)]
+        e = [[2, 3], [4, 5]]
+        f = [[0, 1, 2]]
+        source = SvMesh(v, e, f)
+        self.tree.links.new(box.outputs['Vers'], old.inputs['Vertices'])
+        self.tree.links.new(box.outputs['Pols'], old.inputs['Poly Egde'])
+        self.tree.links.new(box.outputs['Mesh'], new.inputs['Mesh'])
+        box.outputs['Vers'].sv_set([v])
+        box.outputs['Pols'].sv_set([e + f])
+        box.outputs['Mesh'].sv_set([source])
+        self.transfer(box.outputs['Vers'], old.inputs['Vertices'])
+        self.transfer(box.outputs['Pols'], old.inputs['Poly Egde'])
+        self.transfer(box.outputs['Mesh'], new.inputs['Mesh'])
+        old.process()
+        new.process()
+        a, b = (node.outputs['Mesh'].sv_get() for node in (old, new))
+        self.assertEqual([len(m.vertices) for m in b], [4, 2, 1])
+        self.assertEqual([m.to_pydata() for m in a], [m.to_pydata() for m in b])
+        self.assertEqual(b[0].edges.tolist(), [[2, 3]])
+        self.assertEqual(b[0].faces.to_list(), [[0, 1, 2]])
+        self.assertEqual(b[1].edges.tolist(), [[0, 1]])
+        self.assertEqual(b[2].to_pydata(), ([v[6]], [], []))
+        self.assertEqual(source.to_pydata(), (v, e, f))
+
+    def test_separate_loose_parts_empty_and_points(self):
+        from sverchok.utils.mesh.separate_loose_mesh import separate_loose_mesh
+        self.assertEqual(separate_loose_mesh([], [], include_isolated=True), ([], [], []))
+        points = [[0, 0, 0], [1, 0, 0]]
+        v, e, old = separate_loose_mesh(points, [], include_isolated=True)
+        self.assertEqual(v, [[points[0]], [points[1]]])
+        self.assertEqual(e, [[], []])
+        self.assertEqual(old, [[], []])

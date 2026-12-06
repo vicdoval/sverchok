@@ -58,3 +58,16 @@ Notes
 
 Note that it doesn't take double vertices into account.
 There is no guarantee about the order of the outputs
+
+
+Mesh Socket (experimental)
+--------------------------
+
+Geometry Input supports Components or Mesh; Geometry Output supports
+Components, Mesh or Both. Both paths use the same connectivity kernel.
+The Mesh route considers explicit edges and polygons together, including
+loose edges connected to faces. The legacy Poly Egde output can carry mixed
+edge and polygon rows. Isolated vertices are retained as individual parts
+in both modes; empty topology no longer causes an error. Parts are emitted
+in order of their lowest original vertex index. Nested Mesh groups are
+flattened into the node's traditional flat output list of parts.
