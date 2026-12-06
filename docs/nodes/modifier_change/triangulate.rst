@@ -88,3 +88,12 @@ Triangulate only two faces of extruded polygon:
 * List-> :doc:`Index To Mask </nodes/list_masks/index_to_mask>`
 * List->List Main-> :doc:`List Length </nodes/list_main/length>`
 * Viz-> :doc:`Viewer Draw </nodes/viz/viewer_draw_mk4>`
+
+Mesh Socket (experimental)
+--------------------------
+
+Geometry Input supports Components or Mesh; Geometry Output supports
+Components, Mesh or Both. Both paths use the same geometry algorithm.
+The development branch starts new nodes in Mesh mode. Other inputs and
+outputs remain independent.
+FaceData, Mask, NewEdges and NewPolys remain available.

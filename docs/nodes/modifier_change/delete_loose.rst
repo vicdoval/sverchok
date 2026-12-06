@@ -35,3 +35,13 @@ Simple:
 * Scene-> :doc:`Get Objects Data </nodes/scene/get_objects_data>`
 * Viz-> :doc:`Viewer Draw </nodes/viz/viewer_draw_mk4>`
 * Text-> :doc:`Stethoscope </nodes/text/stethoscope_v28>`
+
+Mesh Socket (experimental)
+--------------------------
+
+Geometry Input supports Components or Mesh; Geometry Output supports
+Components, Mesh or Both. Both paths use the same geometry algorithm.
+The development branch starts new nodes in Mesh mode. Other inputs and
+outputs remain independent.
+Mesh input uses explicit edges and polygons together; the vertex mask is
+still available.

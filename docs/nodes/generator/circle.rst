@@ -87,3 +87,10 @@ In this first example we see that circle generator can be a circle but also any 
   :alt: CircleDemo4.PNG
 
 The second example shows the use of **mode** option and how it generates sector or segment of a circle based on the **degrees** value.
+
+
+Mesh Socket (experimental)
+--------------------------
+
+Geometry Output supports Components, Mesh and Both. The development branch
+starts new nodes in Mesh mode. Existing component algorithms are unchanged.

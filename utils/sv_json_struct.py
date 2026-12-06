@@ -731,7 +731,17 @@ class NodeStruct(Struct):
                                       f'Tree: {node.id_data.name}, Node: {node.name}, attr: {attr_name}'):
                 factories.prop(attr_name, self.logger, attr_value).build(node, factories, imported_data)
 
-        for prop_name, prop_value in self._struct.get("properties", dict()).items():
+        properties = self._struct.get("properties", dict())
+        # Newly constructed hybrid nodes start in Mesh mode on the
+        # development branch. Old JSON files did not store these properties.
+        # Restore the historical default before rebuilding saved sockets.
+        for mode_name in ('mesh_input_mode', 'mesh_output_mode'):
+            if hasattr(node, mode_name) and mode_name not in properties:
+                with self.logger.add_fail("Restore legacy geometry mode",
+                                          f'Tree: {node.id_data.name}, Node: {node.name}, prop: {mode_name}'):
+                    setattr(node, mode_name, 'COMPONENTS')
+
+        for prop_name, prop_value in properties.items():
             with self.logger.add_fail("Setting node property",
                                       f'Tree: {node.id_data.name}, Node: {node.name}, prop: {prop_name}'):
                 factories.prop(prop_name, self.logger, prop_value).build(node, factories, imported_data)

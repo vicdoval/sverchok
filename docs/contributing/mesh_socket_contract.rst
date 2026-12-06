@@ -51,3 +51,12 @@ calculation is implied. Generic SvStringsSocket conversion uses recognized
 semantic names for edges and faces. Explicit Mesh Component settings take
 precedence, including None to prohibit conversion. Conversion preserves
 nesting and supplies independent Python lists.
+
+
+Development branch defaults
+---------------------------
+
+New hybrid nodes start in Mesh mode on this branch. RNA defaults remain
+Components for compatibility with previously saved .blend files. JSON
+import restores Components when an older file does not specify a geometry
+mode. Existing links remain visible when modes change.

@@ -22,11 +22,13 @@ import bpy
 from bpy.props import BoolProperty, IntProperty, FloatProperty
 
 from sverchok.node_tree import SverchCustomTreeNode
+from sverchok.utils.nodes_mixins.mesh_socket import (
+    SvMeshSocketMixin, mesh_output_mode_property)
 from sverchok.data_structure import (fullList, match_long_repeat, updateNode)
 import numpy as np
 
 
-class SvCircleNode(SverchCustomTreeNode, bpy.types.Node):
+class SvCircleNode(SvMeshSocketMixin, SverchCustomTreeNode, bpy.types.Node):
     ''' Circle. [default]
         Radius (float): [1.0]
         Num verts (int), min 3: [24]
@@ -42,6 +44,13 @@ class SvCircleNode(SverchCustomTreeNode, bpy.types.Node):
     mode_: BoolProperty(name='mode_', description='Mode. False - Segment, True - Sector', default=0,  update=updateNode)
     degr_: FloatProperty(name='Degrees', description='Degrees. Range: 0.0-360.0', default=360.0, min=0, max=360.0,  update=updateNode)
 
+    mesh_component_outputs = ('Vertices', 'Edges', 'Polygons')
+    mesh_output_mode: mesh_output_mode_property()
+
+    def sv_update(self):
+        self.sync_mesh_outputs()
+        super().sv_update()
+
     def sv_init(self, context):
         self.inputs.new('SvStringsSocket', "Radius").prop_name = 'rad_'
         self.inputs.new('SvStringsSocket', "num Verts").prop_name = 'vert_'
@@ -50,6 +59,7 @@ class SvCircleNode(SverchCustomTreeNode, bpy.types.Node):
         self.outputs.new('SvVerticesSocket', "Vertices")
         self.outputs.new('SvStringsSocket', "Edges")
         self.outputs.new('SvStringsSocket', "Polygons")
+        self.init_mesh_output()
 
     def draw_buttons(self, context, layout):
         layout.prop(self, "mode_", text="Mode")
@@ -104,6 +114,12 @@ class SvCircleNode(SverchCustomTreeNode, bpy.types.Node):
 
         return [_list_indexes]
 
+    def draw_buttons_ext(self, context, layout):
+        layout.prop(self, 'mesh_output_mode')
+
+    def rclick_menu(self, context, layout):
+        layout.prop_menu_enum(self, 'mesh_output_mode', text='Geometry Output')
+
     def process(self):
         
         # inputs
@@ -129,17 +145,20 @@ class SvCircleNode(SverchCustomTreeNode, bpy.types.Node):
         output_socket_names = ['Vertices', 'Edges', 'Polygons']
         verts_output, edges_output, faces_output = [self.outputs[n] for n in output_socket_names]
 
-        if verts_output.is_linked:
+        mesh_linked = self.mesh_output_linked()
+        if mesh_linked or verts_output.is_linked:
             points = [self.make_verts(a, v, r) for a, v, r in zip(*parameters)]
             verts_output.sv_set(points)
 
-        if edges_output.is_linked:
+        if mesh_linked or edges_output.is_linked:
             edg = [self.make_edges(a, v) for a, v, r in zip(*parameters)]
             edges_output.sv_set(edg)
 
-        if faces_output.is_linked:
+        if mesh_linked or faces_output.is_linked:
             plg = [self.make_faces(a, v) for a, v, r in zip(*parameters)]
             faces_output.sv_set(plg)
+        if mesh_linked:
+            self.write_geometry_components(points, edg, plg)
 
 
 def register():

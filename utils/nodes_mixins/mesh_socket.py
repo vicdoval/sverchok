@@ -10,6 +10,11 @@ from sverchok.data_structure import updateNode
 from sverchok.utils.mesh.sv_mesh_core.adapters import iter_meshes, mesh_components, pack_components
 
 
+# Branch development default. RNA defaults remain COMPONENTS so old .blend
+# nodes with unset properties retain their original layout.
+NEW_NODE_GEOMETRY_MODE = 'MESH'
+
+
 def _update_output(node, context):
     node.sync_mesh_outputs()
     updateNode(node, context)
@@ -60,9 +65,13 @@ class SvMeshSocketMixin:
 
     def init_mesh_input(self):
         self.inputs.new('SvMeshSocket', 'Mesh').hide = True
+        self.mesh_input_mode = NEW_NODE_GEOMETRY_MODE
+        self.sync_mesh_inputs()
 
     def init_mesh_output(self):
         self.outputs.new('SvMeshSocket', 'Mesh').hide = True
+        self.mesh_output_mode = NEW_NODE_GEOMETRY_MODE
+        self.sync_mesh_outputs()
 
     def sync_mesh_inputs(self):
         _sync_sockets(self.inputs, self.mesh_component_inputs, self.mesh_input_mode)

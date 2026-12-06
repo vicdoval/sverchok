@@ -24,6 +24,8 @@ from bpy.props import BoolProperty, IntProperty, FloatProperty, EnumProperty
 import numpy as np
 
 from sverchok.node_tree import SverchCustomTreeNode
+from sverchok.utils.nodes_mixins.mesh_socket import (
+    SvMeshSocketMixin, mesh_output_mode_property)
 from sverchok.data_structure import (updateNode, rotate_list, list_match_modes, list_match_func)
 
 def make_verts(nsides, radius, rand_r, rand_phi, rand_seed, divs):
@@ -86,7 +88,7 @@ def make_faces(nsides, shift, divs, r, dr, dphi):
     _list_faces = _faces.tolist()
     return [_list_faces]
 
-class SvNGonNode(SverchCustomTreeNode, bpy.types.Node):
+class SvNGonNode(SvMeshSocketMixin, SverchCustomTreeNode, bpy.types.Node):
     ''' NGon. [default]
     Radius: [1.]
     N Sides, min=3: [5]
@@ -128,6 +130,13 @@ class SvNGonNode(SverchCustomTreeNode, bpy.types.Node):
         items=list_match_modes, default="REPEAT",
         update=updateNode)
 
+    mesh_component_outputs = ('Vertices', 'Edges', 'Polygons')
+    mesh_output_mode: mesh_output_mode_property()
+
+    def sv_update(self):
+        self.sync_mesh_outputs()
+        super().sv_update()
+
     def sv_init(self, context):
         self.inputs.new('SvStringsSocket', "Radius").prop_name = 'rad_'
         self.inputs.new('SvStringsSocket', "N Sides").prop_name = 'sides_'
@@ -140,9 +149,14 @@ class SvNGonNode(SverchCustomTreeNode, bpy.types.Node):
         self.outputs.new('SvVerticesSocket', "Vertices")
         self.outputs.new('SvStringsSocket', "Edges")
         self.outputs.new('SvStringsSocket', "Polygons")
+        self.init_mesh_output()
 
     def draw_buttons_ext(self, context, layout):
+        layout.prop(self, 'mesh_output_mode')
         layout.prop(self, "list_match")
+
+    def rclick_menu(self, context, layout):
+        layout.prop_menu_enum(self, 'mesh_output_mode', text='Geometry Output')
 
     def process(self):
         # inputs
@@ -166,17 +180,20 @@ class SvNGonNode(SverchCustomTreeNode, bpy.types.Node):
         parameters = list_match_func[self.list_match]([radius, nsides, seed, rand_r, rand_phi, shift, divisions])
 
         # outputs
-        if self.outputs['Vertices'].is_linked:
+        mesh_linked = self.mesh_output_linked()
+        if mesh_linked or self.outputs['Vertices'].is_linked:
             vertices = [make_verts(n, r, dr, dphi, s, divs) for r, n, s, dr, dphi, shift, divs in zip(*parameters)]
             self.outputs['Vertices'].sv_set(vertices)
 
-        if self.outputs['Edges'].is_linked:
+        if mesh_linked or self.outputs['Edges'].is_linked:
             edges = [make_edges(n, shift, divs) for r, n, s, dr, dphi, shift, divs in zip(*parameters)]
             self.outputs['Edges'].sv_set(edges)
 
-        if self.outputs['Polygons'].is_linked:
+        if mesh_linked or self.outputs['Polygons'].is_linked:
             faces = [make_faces(n, shift, divs, r, dr, dphi) for r, n, s, dr, dphi, shift, divs in zip(*parameters)]
             self.outputs['Polygons'].sv_set(faces)
+        if mesh_linked:
+            self.write_geometry_components(vertices, edges, faces)
 
 
 def register():

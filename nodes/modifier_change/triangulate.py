@@ -21,12 +21,14 @@ from bpy.props import EnumProperty
 import bmesh.ops
 
 from sverchok.node_tree import SverchCustomTreeNode
+from sverchok.utils.nodes_mixins.mesh_socket import (
+    SvMeshSocketMixin, mesh_output_mode_property, mesh_input_mode_property)
 from sverchok.data_structure import updateNode, match_long_repeat, repeat_last_for_length
 from sverchok.utils.sv_bmesh_utils import bmesh_from_pydata, pydata_from_bmesh
 from sverchok.utils.nodes_mixins.sockets_config import ModifierNode
 
 
-class SvTriangulateNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
+class SvTriangulateNode(SvMeshSocketMixin, ModifierNode, SverchCustomTreeNode, bpy.types.Node):
     ''' Triangulate Mesh '''
     bl_idname = 'SvTriangulateNode'
     bl_label = 'Triangulate Mesh'
@@ -58,6 +60,23 @@ class SvTriangulateNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         default="BEAUTY",
         update=updateNode)
 
+    mesh_component_outputs = ('Vertices', 'Edges', 'Polygons')
+    mesh_output_mode: mesh_output_mode_property()
+    mesh_component_inputs = ('Vertices', 'Edges', 'Polygons')
+    mesh_input_mode: mesh_input_mode_property()
+
+    def sv_update(self):
+        self.sync_mesh_inputs()
+        self.sync_mesh_outputs()
+        super().sv_update()
+
+    @property
+    def sv_internal_links(self):
+        links = super().sv_internal_links
+        if 'Mesh' in self.inputs and 'Mesh' in self.outputs:
+            links.append((self.inputs['Mesh'], self.outputs['Mesh']))
+        return links
+
     def sv_init(self, context):
         self.inputs.new('SvVerticesSocket', "Vertices")
         self.inputs.new('SvStringsSocket', 'Edges')
@@ -71,20 +90,29 @@ class SvTriangulateNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         self.outputs.new('SvStringsSocket', 'FaceData')
         self.outputs.new('SvStringsSocket', 'NewEdges')
         self.outputs.new('SvStringsSocket', 'NewPolys')
+        self.init_mesh_input()
+        self.init_mesh_output()
 
     def draw_buttons(self, context, layout):
         layout.prop(self, "quad_mode")
         layout.prop(self, "ngon_mode")
 
+    def draw_buttons_ext(self, context, layout):
+        layout.prop(self, 'mesh_input_mode')
+        layout.prop(self, 'mesh_output_mode')
+
+    def rclick_menu(self, context, layout):
+        layout.prop_menu_enum(self, 'mesh_input_mode', text='Geometry Input')
+        layout.prop_menu_enum(self, 'mesh_output_mode', text='Geometry Output')
+
     def process(self):
-        if not (self.inputs['Vertices'].is_linked and self.inputs['Polygons'].is_linked):
+        if not (self.uses_mesh_input() or (self.inputs['Vertices'].is_linked and self.inputs['Polygons'].is_linked)):
             return
-        if not (any(self.outputs[name].is_linked for name in ['Vertices', 'Edges', 'Polygons', 'NewEdges', 'NewPolys'])):
+        if not any(s.is_linked for s in self.outputs):
             return
 
-        vertices_s = self.inputs['Vertices'].sv_get(default=[[]], deepcopy=False)
-        edges_s = self.inputs['Edges'].sv_get(default=[[]], deepcopy=False)
-        faces_s = self.inputs['Polygons'].sv_get(default=[[]], deepcopy=False)
+        vertices_s, edges_s, faces_s = self.read_geometry_components(
+            defaults=([[]], [[]], [[]]), flatten=True)
         if 'FaceData' in self.inputs:
             face_data_s = self.inputs['FaceData'].sv_get(default=[[]], deepcopy=False)
         else:
@@ -98,7 +126,8 @@ class SvTriangulateNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         result_new_edges = []
         result_new_faces = []
 
-        meshes = match_long_repeat([vertices_s, edges_s, faces_s, face_data_s, mask_s])
+        meshes = (match_long_repeat([vertices_s, edges_s, faces_s, face_data_s, mask_s])
+                  if vertices_s else [[], [], [], [], []])
 
         for vertices, edges, faces, face_data, mask in zip(*meshes):
             if face_data:
@@ -133,9 +162,7 @@ class SvTriangulateNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
             result_new_edges.append(b_new_edges)
             result_new_faces.append(b_new_faces)
 
-        self.outputs['Vertices'].sv_set(result_vertices)
-        self.outputs['Edges'].sv_set(result_edges)
-        self.outputs['Polygons'].sv_set(result_faces)
+        self.write_geometry_components(result_vertices, result_edges, result_faces)
         if 'FaceData' in self.outputs:
             self.outputs['FaceData'].sv_set(result_face_data)
         self.outputs['NewEdges'].sv_set(result_new_edges)

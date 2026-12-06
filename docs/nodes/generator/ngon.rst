@@ -129,3 +129,10 @@ Example of use of **Divisions** input:
 
 .. image:: https://user-images.githubusercontent.com/284644/65439024-f66aa180-de3f-11e9-8d40-bcaeb20bfa3c.png
     :target: https://user-images.githubusercontent.com/284644/65439024-f66aa180-de3f-11e9-8d40-bcaeb20bfa3c.png
+
+
+Mesh Socket (experimental)
+--------------------------
+
+Geometry Output supports Components, Mesh and Both. The development branch
+starts new nodes in Mesh mode. Existing component algorithms are unchanged.

@@ -111,3 +111,11 @@ Example of usage
 
 .. image:: https://user-images.githubusercontent.com/14288520/188714763-6cd28cb9-0090-45ec-aa10-6f9c0dbe03f2.gif
   :target: https://user-images.githubusercontent.com/14288520/188714763-6cd28cb9-0090-45ec-aa10-6f9c0dbe03f2.gif
+
+Mesh Socket (experimental)
+--------------------------
+
+Geometry Output supports Components, Mesh and Both. The development branch
+starts new nodes in Mesh mode. Existing component algorithms are unchanged.
+Separate affects only the traditional vertex coordinate layout; Mesh
+always contains the complete torus.

@@ -206,6 +206,8 @@ class MeshSocketTests(EmptyTreeTestCase):
         self.tree.links.new(box.outputs['Mesh'], viewer.inputs['Mesh'])
         legacy = self.create('SvMeshViewer')
         legacy.name = 'LegacyViewer'
+        legacy.mesh_input_mode = 'COMPONENTS'
+        legacy.property_unset('mesh_input_mode')
         legacy.is_active = False
         self.tree.links.new(box.outputs['Mesh'], legacy.inputs['faces'])
         legacy.inputs['faces'].mesh_component = 'FACES'
@@ -213,6 +215,8 @@ class MeshSocketTests(EmptyTreeTestCase):
         legacy.inputs.remove(legacy.inputs['Mesh'])
         old_box = self.create('SvBoxNodeMk2')
         old_box.name = 'LegacyBox'
+        old_box.mesh_output_mode = 'COMPONENTS'
+        old_box.property_unset('mesh_output_mode')
         old_box.outputs.remove(old_box.outputs['Mesh'])
         self.tree.links.new(old_box.outputs['Vers'], legacy.inputs['vertices'])
 
@@ -272,8 +276,8 @@ class MeshSocketTests(EmptyTreeTestCase):
                 ('SvLineNodeMK4', ('Verts', 'Edges'))):
             with self.subTest(node=kind):
                 node = self.create(kind)
-                self.assertEqual(node.mesh_output_mode, 'COMPONENTS')
-                self.assertTrue(node.outputs['Mesh'].hide)
+                self.assertEqual(node.mesh_output_mode, 'MESH')
+                self.assertFalse(node.outputs['Mesh'].hide)
                 node.mesh_output_mode = 'BOTH'
                 viewer = self.create('SvMeshViewer')
                 viewer.is_active = False
@@ -700,3 +704,97 @@ class MeshSocketTests(EmptyTreeTestCase):
         self.assertEqual(v, [[points[0]], [points[1]]])
         self.assertEqual(e, [[], []])
         self.assertEqual(old, [[], []])
+
+    def test_new_nodes_default_to_mesh(self):
+        self.tree.sv_process = False
+        for kind in ('SvBoxNodeMk2', 'SvPlaneNodeMk3', 'SphereNode',
+                     'SvCylinderNodeMK2', 'SvLineNodeMK4', 'SvCircleNode',
+                     'SvNGonNode', 'SvTorusNodeMK2', 'SvFlipNormalsNode',
+                     'SvTriangulateNode', 'SvDeleteLooseNode',
+                     'SvMatrixApplyJoinNode', 'SvSeparateMeshNode',
+                     'SvMeshViewer', 'SvViewerDrawMk5'):
+            with self.subTest(kind=kind):
+                node = self.create(kind)
+                for side, mode, names in (
+                    (node.inputs, 'mesh_input_mode', 'mesh_component_inputs'),
+                    (node.outputs, 'mesh_output_mode', 'mesh_component_outputs')):
+                    if hasattr(node, mode):
+                        self.assertEqual(getattr(node, mode), 'MESH')
+                        self.assertFalse(side['Mesh'].hide)
+                        for name in getattr(node, names):
+                            self.assertTrue(side[name].hide)
+
+    def test_new_generators_mesh_matches_components(self):
+        import numpy as np
+        self.tree.sv_process = False
+        for kind in ('SvCircleNode', 'SvNGonNode', 'SvTorusNodeMK2'):
+            node = self.create(kind)
+            node.mesh_output_mode = 'BOTH'
+            viewer = self.create('SvMeshViewer')
+            viewer.is_active = False
+            self.tree.links.new(node.outputs['Mesh'], viewer.inputs['Mesh'])
+            for name, target in (('Vertices', 'vertices'), ('Edges', 'edges'),
+                                 ('Polygons', 'faces')):
+                self.tree.links.new(node.outputs[name], viewer.inputs[target])
+            cases = [None]
+            if kind == 'SvCircleNode':
+                cases.append(('degr_', 180))
+                cases.append(('mode_', True))
+            elif kind == 'SvNGonNode':
+                cases.append(('shift_', 1))
+            for case in cases:
+                if case:
+                    setattr(node, *case)
+                node.process()
+                meshes = node.outputs['Mesh'].sv_get()
+                self.assertTrue(meshes)
+                for mesh, v, e, f in zip(meshes, *(node.outputs[name].sv_get()
+                                                  for name in ('Vertices', 'Edges', 'Polygons'))):
+                    np.testing.assert_allclose(mesh.vertices, v)
+                    self.assertEqual(mesh.edges.tolist(), [list(row) for row in e])
+                    self.assertEqual(mesh.faces.to_list(), [list(row) for row in f])
+            if kind == 'SvTorusNodeMK2':
+                node.Separate = True
+                node.process()
+                mesh = node.outputs['Mesh'].sv_get()[0]
+                np.testing.assert_allclose(mesh.vertices,
+                    np.asarray(node.outputs['Vertices'].sv_get()[0]).reshape(-1, 3))
+
+    def test_new_modifiers_mesh_equivalence(self):
+        import numpy as np
+        self.tree.sv_process = False
+        box = self.box()
+        box.mesh_output_mode = 'BOTH'
+        source = SvMesh([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [3, 3, 3]],
+                        [[0, 1], [1, 2], [2, 3], [3, 0]], [[0, 1, 2, 3]])
+        v, e, f = source.to_pydata()
+        for kind in ('SvFlipNormalsNode', 'SvTriangulateNode', 'SvDeleteLooseNode'):
+            with self.subTest(kind=kind):
+                legacy, native = self.create(kind), self.create(kind)
+                legacy.mesh_input_mode = 'COMPONENTS'
+                for node in (legacy, native):
+                    viewer = self.create('SvMeshViewer')
+                    viewer.is_active = False
+                    self.tree.links.new(node.outputs['Mesh'], viewer.inputs['Mesh'])
+                    if kind == 'SvFlipNormalsNode':
+                        node.selected_mode = 'mask'
+                        node.reverse = True
+                self.tree.links.new(box.outputs['Mesh'], native.inputs['Mesh'])
+                links = [('Vers', 'Vertices', [v])]
+                if kind == 'SvDeleteLooseNode':
+                    links.append(('Pols', 'PolyEdge', [e + f]))
+                else:
+                    links += [('Edgs', 'Edges', [e]), ('Pols', 'Polygons', [f])]
+                for output, target, data in links:
+                    self.tree.links.new(box.outputs[output], legacy.inputs[target])
+                    box.outputs[output].sv_set(data)
+                    self.transfer(box.outputs[output], legacy.inputs[target])
+                box.outputs['Mesh'].sv_set([source])
+                self.transfer(box.outputs['Mesh'], native.inputs['Mesh'])
+                for node in (legacy, native):
+                    node.process()
+                a, b = [node.outputs['Mesh'].sv_get()[0] for node in (legacy, native)]
+                np.testing.assert_allclose(a.vertices, b.vertices)
+                self.assertEqual(a.edges.tolist(), b.edges.tolist())
+                self.assertEqual(a.faces.to_list(), b.faces.to_list())
+                self.assertEqual(source.to_pydata(), (v, e, f))
