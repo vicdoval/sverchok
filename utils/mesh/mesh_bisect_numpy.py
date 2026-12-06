@@ -52,8 +52,8 @@ def _point_inside_2d(p, polygon):
     return inside
 
 
-def _cap_loops(faces, coords, signed, normal, threshold, keep_positive):
-    """Cap boundary loops that lie on the cut plane, rejecting nested rings."""
+def _boundary_loops(faces, signed, threshold):
+    """Extract ordered closed boundary rings lying on the cut plane."""
     # Only on-plane edges can become cap boundaries. Counting all face
     # edges is unnecessary; retain self-edges and incidence multiplicity
     # exactly as in the original implementation.
@@ -115,6 +115,12 @@ def _cap_loops(faces, coords, signed, normal, threshold, keep_positive):
         if len(ring) > 3 and ring[0] == ring[-1]:
             loops.append(ring[:-1])
 
+    return loops
+
+
+def _cap_loops(faces, coords, signed, normal, threshold, keep_positive):
+    """Cap boundary loops that lie on the cut plane, rejecting nested rings."""
+    loops = _boundary_loops(faces, signed, threshold)
     if not loops:
         return []
     # Use one plane basis for all loops to identify holes, including annuli.
@@ -381,6 +387,12 @@ def _parallel_face_flags(xyz, sides, signed, polys, dense, normal, cache):
     return sides[high] > 0, sides[low] < 0
 
 
+def _dense_face_flags(sides, array):
+    """Classify a dense block of equal-degree polygons."""
+    flags = sides[array]
+    return np.any(flags > 0, axis=1), np.any(flags < 0, axis=1)
+
+
 def _batch_face_flags_and_concavity(xyz, sides, polys, tolerance, *,
                                     cache=None, check_concavity=True,
                                     face_flags=None):
@@ -399,9 +411,7 @@ def _batch_face_flags_and_concavity(xyz, sides, polys, tolerance, *,
     quad_concave = np.zeros(count, dtype=np.bool_)
     for size, indices, array in groups:
         if face_flags is None:
-            flags = sides[array]
-            positive[indices] = np.any(flags > 0, axis=1)
-            negative[indices] = np.any(flags < 0, axis=1)
+            positive[indices], negative[indices] = _dense_face_flags(sides, array)
         if size == 4 and check_concavity:
             # Only faces crossing the plane need concavity checks. The rest
             # are copied or dropped without clipping.
@@ -725,9 +735,7 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
         classification_cache) if is_faces and classification_cache is not None else None)
     if is_faces and geometries_array is not None and len(polys) >= 32:
         if parallel_flags is None:
-            face_sides = sides[geometries_array]
-            positive_flags = np.any(face_sides > 0, axis=1)
-            negative_flags = np.any(face_sides < 0, axis=1)
+            positive_flags, negative_flags = _dense_face_flags(sides, geometries_array)
         else:
             positive_flags, negative_flags = parallel_flags
         if (geometries_array.shape[1] == 4 and len(polys) >= 64
