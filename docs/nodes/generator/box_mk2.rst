@@ -33,6 +33,14 @@ Advanced Parameters
 
 In the N-Panel (and on the right-click menu) you can find:
 
+**Geometry Output** (experimental): Components preserves the original sockets;
+Mesh exposes a single geometry socket; Both exposes both representations.
+Existing links remain connected and their sockets remain visible. In Mesh mode,
+connect the Mesh output directly to a legacy Vertices, Edges or Faces input to
+extract that component, or use :doc:`/nodes/modifier_change/mesh_decompose`.
+The Mesh output preserves the selected object grouping and is independent of
+Output NumPy settings. Legacy component conversions produce Python lists.
+
 **Simplify Output**: Method to keep output data suitable for most of the rest of the Sverchok nodes
   - None: Do not perform any change on the data. Only for advanced users
   - Join: The node will join the deepest level of boxes in one object

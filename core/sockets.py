@@ -45,10 +45,11 @@ from sverchok.utils.field.vector import SvVectorField
 from sverchok.utils.curve import SvCurve
 from sverchok.utils.curve.algorithms import reparametrize_curve
 from sverchok.utils.surface import SvSurface
+from sverchok.utils.mesh.sv_mesh_core.mesh import SvMesh
 
 from sverchok.dependencies import FreeCAD
 
-STANDARD_TYPES = SIMPLE_DATA_TYPES + (SvCurve, SvSurface)
+STANDARD_TYPES = SIMPLE_DATA_TYPES + (SvCurve, SvSurface, SvMesh)
 if FreeCAD is not None:
     import Part
     STANDARD_TYPES = STANDARD_TYPES + (Part.Shape,)
@@ -338,6 +339,30 @@ class SvSocketCommon(SvSocketProcessing):
     color = (1, 0, 0, 1)  # base color, other sockets should override the property, use FloatProperty for dynamic
     default_conversion_name = ConversionPolicies.DEFAULT.conversion_name
     label: StringProperty()  # It will be drawn instead of name if given
+    mesh_component: EnumProperty(
+        name='Mesh Component',
+        description='Component to extract from a connected Mesh socket',
+        items=[('AUTO', 'Automatic', 'Infer from the receiving socket'),
+               ('VERTICES', 'Vertices', 'Extract vertex coordinates'),
+               ('EDGES', 'Edges', 'Extract explicit edge indices'),
+               ('FACES', 'Faces', 'Extract polygon indices'),
+               ('FACES_OR_EDGES', 'Faces or Edges', 'Prefer faces when present'),
+               ('MESH', 'Mesh', 'Pass mesh values through a generic data socket'),
+               ('NONE', 'None', 'Do not convert mesh data')],
+        default='AUTO', update=process_from_socket)
+
+    def _has_mesh_component_menu(self):
+        other = self.other if not self.is_output and self.is_linked else None
+        return (self.bl_idname in {'SvStringsSocket', 'SvVerticesSocket'}
+                and other is not None and other.bl_idname == 'SvMeshSocket')
+
+    def has_menu(self, context):
+        return super().has_menu(context) or self._has_mesh_component_menu()
+
+    def draw_menu_items(self, context, layout):
+        super().draw_menu_items(context, layout)
+        if self._has_mesh_component_menu():
+            layout.prop(self, 'mesh_component')
     quick_link_to_node = str()  # sockets which often used with other nodes can fill its `bl_idname` here
     link_menu_handler : StringProperty(default='') # To specify additional entries in the socket link menu
     enable_input_link_menu : BoolProperty(default = True)
@@ -989,6 +1014,8 @@ class SvStringsSocket(SocketDomain, NodeSocket, SvSocketCommon):
             layout.prop(self, 'use_unwrap')
         if self.can_wrap():
             layout.prop(self, 'use_wrap')
+        if self._has_mesh_component_menu():
+            layout.prop(self, 'mesh_component')
 
     def do_flat_topology(self, data):
         return flatten_data(data, 3)
@@ -1162,6 +1189,19 @@ class SvChameleonSocket(NodeSocket, SvSocketCommon):
             self.dynamic_type = self.bl_idname
 
     default_conversion_name = ConversionPolicies.LENIENT.conversion_name
+
+class SvMeshSocket(NodeSocket, SvSocketCommon):
+    """Immutable mesh values, possibly grouped into nested lists."""
+    bl_idname = 'SvMeshSocket'
+    bl_label = 'Mesh Socket'
+    color = (0.18, 0.65, 0.45, 1.0)
+
+    def do_flatten(self, data):
+        return flatten_data(data, 1, data_types=(SvMesh,))
+
+    def do_graft(self, data):
+        return graft_data(data, item_level=0, data_types=(SvMesh,))
+
 
 class SvSurfaceSocket(NodeSocket, SvSocketCommon):
     bl_idname = "SvSurfaceSocket"
@@ -1547,7 +1587,7 @@ classes = [
     SvVerticesSocket, SvMatrixSocket, SvStringsSocket, SvFilePathSocket,
     SvColorSocket, SvQuaternionSocket, SvDummySocket, SvSeparatorSocket,
     SvTextSocket, SvObjectSocket, SvDictionarySocket, SvChameleonSocket,
-    SvSurfaceSocket, SvCurveSocket, SvScalarFieldSocket, SvVectorFieldSocket,
+    SvMeshSocket, SvSurfaceSocket, SvCurveSocket, SvScalarFieldSocket, SvVectorFieldSocket,
     SvSolidSocket, SvSvgSocket, SvPulgaForceSocket, SvFormulaSocket,
     SvLoopControlSocket, SvLinkNewNodeInput,
     SvStringsSocketInterface, SvVerticesSocketInterface,

@@ -19,6 +19,8 @@ from copy import deepcopy
 from enum import Enum
 
 from sverchok.core.sv_custom_exceptions import ImplicitConversionProhibited
+from sverchok.core.mesh_socket_conversions import (
+    MESH_SOCKET, convert_mesh_output, convert_to_mesh)
 from sverchok.data_structure import get_data_nesting_level, is_ultimately, NUMERIC_DATA_TYPES
 from sverchok.utils.field.vector import SvVectorField, SvMatrixVectorField, SvConstantVectorField
 from sverchok.utils.field.scalar import SvScalarField, SvConstantScalarField
@@ -194,6 +196,12 @@ class DefaultImplicitConversionPolicy(NoImplicitConversionPolicy):
 
     @classmethod
     def convert(cls, to_sock, from_sock, source_data):
+
+        # Mesh conversions depend on the receiving socket semantics.
+        if from_sock.bl_idname == MESH_SOCKET:
+            return convert_mesh_output(to_sock, source_data)
+        if to_sock.bl_idname == MESH_SOCKET:
+            return convert_to_mesh(to_sock, from_sock, source_data)
 
         # apply default conversion
         convert_pattern = (from_sock.bl_idname, to_sock.bl_idname)

@@ -24,6 +24,7 @@ import numpy as np
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode, list_match_func, list_match_modes
 from sverchok.utils.modules.matrix_utils import matrix_apply_np
+from sverchok.utils.mesh.sv_mesh_core.mesh import SvMesh
 
 def extend_lists(data, result):
     for d, r in zip(data, result):
@@ -243,6 +244,12 @@ def make_edg_pol(x_verts, y_verts, z_verts, flags):
 
 socket_names = ['Vertices', 'Edges', 'Polygons']
 
+component_outputs = ('Vers', 'Edgs', 'Pols')
+
+def update_mesh_output_mode(node, context):
+    node.sync_mesh_outputs()
+    updateNode(node, context)
+
 class SvBoxNodeMk2(SverchCustomTreeNode, bpy.types.Node):
     """
     Triggers: Box
@@ -312,6 +319,30 @@ class SvBoxNodeMk2(SverchCustomTreeNode, bpy.types.Node):
         default=(False, False, False),
         size=3, update=updateNode)
 
+    mesh_output_mode: EnumProperty(
+        name='Geometry Output',
+        description='Choose which geometry sockets are visible',
+        items=[('COMPONENTS', 'Components', 'Traditional Sverchok geometry sockets'),
+               ('MESH', 'Mesh', 'One mesh socket'),
+               ('BOTH', 'Both', 'Mesh and individual components')],
+        default='COMPONENTS', update=update_mesh_output_mode)
+
+    def sync_mesh_outputs(self):
+        # Old .blend files may not have the new socket yet. Add it lazily
+        # only when a mesh mode is requested; keep legacy socket identities.
+        if 'Mesh' not in self.outputs and self.mesh_output_mode != 'COMPONENTS':
+            self.outputs.new('SvMeshSocket', 'Mesh')
+        for socket in self.outputs:
+            wanted = (self.mesh_output_mode != 'COMPONENTS' if socket.name == 'Mesh'
+                      else self.mesh_output_mode != 'MESH')
+            # Never remove links or hide sockets that still have connections.
+            hide = not wanted and not socket.is_linked
+            if socket.hide != hide:
+                socket.hide = hide
+
+    def sv_update(self):
+        self.sync_mesh_outputs()
+
     def sv_init(self, context):
         self.inputs.new('SvStringsSocket', "Size").prop_name = 'Size'
         self.inputs.new('SvStringsSocket', "Divx").prop_name = 'Divx'
@@ -321,6 +352,7 @@ class SvBoxNodeMk2(SverchCustomTreeNode, bpy.types.Node):
         self.outputs.new('SvVerticesSocket', "Vers").description = "Box vertices"
         self.outputs.new('SvStringsSocket', "Edgs")
         self.outputs.new('SvStringsSocket', "Pols")
+        self.outputs.new('SvMeshSocket', 'Mesh').hide = True
 
     def draw_buttons(self, context, layout):
         layout.prop(self, "origin", expand=False)
@@ -328,6 +360,7 @@ class SvBoxNodeMk2(SverchCustomTreeNode, bpy.types.Node):
     def draw_buttons_ext(self, context, layout):
         '''draw buttons on the N-panel'''
         layout.prop(self, "origin", expand=True)
+        layout.prop(self, "mesh_output_mode")
         layout.label(text="Simplify Output:")
         layout.prop(self, "correct_output", expand=True)
 
@@ -343,6 +376,7 @@ class SvBoxNodeMk2(SverchCustomTreeNode, bpy.types.Node):
     def rclick_menu(self, context, layout):
         '''right click sv_menu items'''
         layout.prop_menu_enum(self, "origin", text="Origin")
+        layout.prop_menu_enum(self, "mesh_output_mode", text="Geometry Output")
         layout.prop_menu_enum(self, "correct_output", text="Simplify Output")
         layout.prop_menu_enum(self, "list_match_global", text="List Match Global")
         layout.prop_menu_enum(self, "list_match_local", text="List Match Local")
@@ -376,7 +410,11 @@ class SvBoxNodeMk2(SverchCustomTreeNode, bpy.types.Node):
         data_in = self.get_data()
 
         verts_out, edges_out, pols_out = [], [], []
-        flags = [s.is_linked for s in outputs]
+        mesh_socket = outputs.get('Mesh')
+        mesh_linked = mesh_socket is not None and mesh_socket.is_linked
+        flags = [mesh_linked or outputs[name].is_linked for name in component_outputs]
+        meshes_out = []
+        legacy_linked = any(outputs[n].is_linked for n in component_outputs)
         output_numpy = [b for b in self.out_np]
 
         for params in zip(*data_in):
@@ -388,7 +426,16 @@ class SvBoxNodeMk2(SverchCustomTreeNode, bpy.types.Node):
                 append_lists([verts, edgs, pols], [v_obj, e_obj, p_obj])
 
 
+            if mesh_linked and self.correct_output != 'JOIN':
+                group = [SvMesh(v, e, p) for v, e, p in zip(v_obj, e_obj, p_obj)]
+                if self.correct_output == 'FLAT':
+                    meshes_out.extend(group)
+                else:
+                    meshes_out.append(group)
+
             if self.correct_output == 'FLAT':
+                if mesh_linked and not legacy_linked:
+                    continue
                 extend_lists(
                     numpy_check([v_obj, e_obj, p_obj], output_numpy),
                     [verts_out, edges_out, pols_out])
@@ -396,6 +443,10 @@ class SvBoxNodeMk2(SverchCustomTreeNode, bpy.types.Node):
             else:
                 if self.correct_output == 'JOIN':
                     v_obj, e_obj, p_obj = mesh_join_np(v_obj, e_obj, p_obj)
+                    if mesh_linked:
+                        meshes_out.append(SvMesh(v_obj, e_obj, p_obj))
+                if mesh_linked and not legacy_linked:
+                    continue
                 append_lists(
                     numpy_check([v_obj, e_obj, p_obj], output_numpy),
                     [verts_out, edges_out, pols_out])
@@ -404,6 +455,8 @@ class SvBoxNodeMk2(SverchCustomTreeNode, bpy.types.Node):
         outputs['Vers'].sv_set(verts_out)
         outputs['Edgs'].sv_set(edges_out)
         outputs['Pols'].sv_set(pols_out)
+        if mesh_linked:
+            mesh_socket.sv_set(meshes_out)
 
 
 def register():
