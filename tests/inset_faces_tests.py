@@ -79,3 +79,27 @@ class InsetFacesTests(SverchokTestCase):
         np.testing.assert_allclose(result[0][3:6],
                                    [[0, 0, 2], [2, 0, 2], [0, 2, 2]])
         np.testing.assert_allclose(result[0][6], [2/3, 2/3, 3])
+
+
+    def test_packed_input_formats_and_empty_selection(self):
+        from sverchok.dependencies import numba
+        if numba is None:
+            self.skipTest("Numba unavailable")
+        vertices = np.array([[0., 0., 0.], [1., 0., 0.],
+                             [1., 1., 0.], [0., 1., 0.]])
+        faces = [[0, 1, 2, 3], [3, 2, 1, 0]]
+        for data in (faces, np.array(faces), np.array(faces, dtype=object)):
+            for rates, ignores in (([0], [False]), ([1], [True]),
+                                   ([0, .5], [False]), ([.5], [False, True])):
+                for mode in ('SKIP', 'FAN'):
+                    args = (vertices, data, rates, [.3], ignores, [True], [], [])
+                    kw = dict(zero_mode=mode, output_old_face_id=True,
+                              output_old_v_id=True, output_pols_groups=True,
+                              output_new_verts_mask=True)
+                    expected = inset_special_np(*args, **kw)
+                    actual = inset_special_np(*args, use_numba=True, **kw)
+                    if expected is None:
+                        self.assertIsNone(actual)
+                    else:
+                        np.testing.assert_allclose(actual[0], expected[0], atol=1e-12)
+                        self.assertEqual(actual[1:], expected[1:])
