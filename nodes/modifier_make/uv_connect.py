@@ -22,9 +22,11 @@ from bpy.props import IntProperty, BoolProperty, EnumProperty
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import (updateNode, fullList, multi_socket, levelsOflist)
 from sverchok.utils.nodes_mixins.sockets_config import ModifierNode
+from sverchok.utils.nodes_mixins.mesh_socket import SvMeshSocketMixin, mesh_output_mode_property
+from sverchok.utils.mesh.sv_mesh_core.adapters import pack_components
 
 
-class LineConnectNodeMK3(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
+class LineConnectNodeMK3(SvMeshSocketMixin, ModifierNode, SverchCustomTreeNode, bpy.types.Node):
     """
     UV Connection Node for Sverchok
     Creates edges or polygons by connecting vertices in U or V direction
@@ -90,12 +92,22 @@ class LineConnectNodeMK3(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         default=True, 
         update=updateNode)
 
+    mesh_component_outputs = ('vertices', 'edges', 'polygons')
+    mesh_output_mode: mesh_output_mode_property()
+
+    def draw_buttons_ext(self, context, layout):
+        layout.prop(self, 'mesh_output_mode')
+
+    def rclick_menu(self, context, layout):
+        layout.prop_menu_enum(self, 'mesh_output_mode', text='Geometry Output')
+
     def sv_init(self, context):
         """Initialize node sockets"""
         self.inputs.new('SvVerticesSocket', 'vertices')
         self.outputs.new('SvVerticesSocket', 'vertices')
         self.outputs.new('SvStringsSocket', 'edges')
         self.outputs.new('SvStringsSocket', 'polygons')
+        self.init_mesh_output()
 
     def sv_internal_links(self):
         """Define internal connections between sockets"""
@@ -388,6 +400,7 @@ class LineConnectNodeMK3(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
     def sv_update(self):
         """Update node sockets based on connections"""
         multi_socket(self, min=1)
+        self.sync_mesh_outputs()
 
     def process(self):
         """Main processing function"""
@@ -422,6 +435,13 @@ class LineConnectNodeMK3(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         else:
             return
 
+        # The legacy kernel emits a single empty placeholder for the
+        # unused topology domain, even for multiple output objects.
+        if self.mesh_output_linked():
+            self.outputs['Mesh'].sv_set(pack_components(
+                output_vertices,
+                output_edges if self.output_type == 'Edges' else None,
+                output_polygons if self.output_type == 'Pols' else None))
         # Set outputs
         if self.outputs['vertices'].is_linked:
             self.outputs['vertices'].sv_set(output_vertices)

@@ -17,6 +17,7 @@ from mathutils.geometry import normal  # takes 3 or more! :)
 from bpy.props import (BoolProperty, FloatVectorProperty, StringProperty, FloatProperty, EnumProperty)
 
 from sverchok.node_tree import SverchCustomTreeNode
+from sverchok.utils.nodes_mixins.mesh_socket import SvMeshSocketMixin, mesh_input_mode_property
 from sverchok.data_structure import (
     dataCorrect, node_id, updateNode, Vector_generate, Matrix_generate)
 
@@ -74,7 +75,7 @@ class SV_PT_IDXViewerFontPanelMK28(bpy.types.Panel):
 
         pass
 
-class SvIDXViewer28(SverchCustomTreeNode, bpy.types.Node):
+class SvIDXViewer28(SvMeshSocketMixin, SverchCustomTreeNode, bpy.types.Node):
 
     '''Display the index information of geometry and topology.
     In: Vertices, Edges, Faces, Matrixes (for offset), text (for vertices)
@@ -174,6 +175,13 @@ class SvIDXViewer28(SverchCustomTreeNode, bpy.types.Node):
     numid_faces_col: make_color_prop("numid_faces", (1.0, .8, .8, 1.0))
     numid_verts_col: make_color_prop("numid_verts", (0.6, 1, 0.3, 1.0))
 
+    mesh_component_inputs = ('verts', 'edges', 'faces')
+    mesh_input_mode: mesh_input_mode_property()
+
+    def sv_update(self):
+        self.sync_mesh_inputs()
+        super().sv_update()
+
     def sv_init(self, context):
         inew = self.inputs.new
         inew('SvVerticesSocket', 'verts')
@@ -181,6 +189,7 @@ class SvIDXViewer28(SverchCustomTreeNode, bpy.types.Node):
         inew('SvStringsSocket', 'faces')
         inew('SvMatrixSocket', 'matrix')
         inew('SvStringsSocket', 'text')
+        self.init_mesh_input()
 
 
     def draw_buttons(self, context, layout):
@@ -242,6 +251,7 @@ class SvIDXViewer28(SverchCustomTreeNode, bpy.types.Node):
         }.copy()
 
     def draw_buttons_ext(self, context, layout):
+        layout.prop(self, 'mesh_input_mode')
         row = layout.row(align=True)
         box = layout.box()
         little_width = 0.735
@@ -276,8 +286,9 @@ class SvIDXViewer28(SverchCustomTreeNode, bpy.types.Node):
         inputs = self.inputs
         geom = SimpleNamespace( **dict( verts=[], edges=[], faces=[], vert_data=[], edge_data=[], face_data=[], text_data=[], text=[], ) )
 
+        native = dict(zip(self.mesh_component_inputs, self.mesh_input_pydata())) if self.uses_mesh_input() else {}
         for socket in ['matrix', 'verts', 'edges', 'faces', 'text']: # matrix has to be first
-            input_stream = inputs[socket].sv_get(default=[])
+            input_stream = native[socket] if socket in native else inputs[socket].sv_get(default=[])
             if socket == 'verts' and input_stream:
 
                 # ensure they are Vector()
@@ -362,10 +373,10 @@ class SvIDXViewer28(SverchCustomTreeNode, bpy.types.Node):
         if not self.id_data.sv_show:
             return True
 
-        if not (self.activate and self.inputs['verts'].is_linked):
+        if not (self.activate and (self.uses_mesh_input() or self.inputs['verts'].is_linked)):
             return True
 
-        verts = self.inputs['verts'].sv_get()
+        verts = self.inputs['Mesh'].sv_get(deepcopy=False, default=[]) if self.uses_mesh_input() else self.inputs['verts'].sv_get()
         if not verts:
             return True
 
