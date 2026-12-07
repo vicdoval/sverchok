@@ -103,9 +103,13 @@ Python lists. No Numba installation is required.
 Reproducible JSON examples
 --------------------------
 
-The example generator creates four native Sverchok JSON trees (split box,
-closed half-box, multiple sections, and hollow torus). It also imports them
-into fresh trees and checks the connected socket results against the originals.
+Open **Examples > Bisect NumPy** in Sverchok, or import the four native
+JSON files from ``json_examples/Bisect NumPy/``: Split box, Closed half box,
+Multiple sections, and Hollow torus.
+
+The example generator can recreate the four trees and import them into fresh
+trees to verify the connected socket results against the originals. The CI
+also checks the committed example files, including node locations and links.
 Run it from the repository root with:
 
 .. code-block:: bash

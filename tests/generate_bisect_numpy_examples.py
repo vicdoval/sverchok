@@ -130,12 +130,20 @@ def main():
                 path = directory / (case+'.json')
                 path.write_text(json.dumps(data,indent=2,ensure_ascii=False)+'\n',
                                 encoding='utf-8')
-                print(f'Reimporting example: {case}',flush=True)
-                importer = JSONImporter.init_from_path(str(path))
+                # In CI also verify the exact files shipped in the Examples
+                # menu, rather than only testing freshly generated exports.
+                import_path = (ROOT / 'json_examples' / 'Bisect NumPy' / path.name
+                               if '--check-committed' in sys.argv else path)
+                print(f'Reimporting example: {import_path}',flush=True)
+                importer = JSONImporter.init_from_path(str(import_path))
                 importer.import_into_tree(imported)
                 assert not importer.has_fails, importer.fail_massage
                 assert len(original.nodes) == len(imported.nodes)
                 assert signature(original) == signature(imported)
+                for name in original.nodes.keys():
+                    a,b = original.nodes[name], imported.nodes[name]
+                    assert a.bl_idname == b.bl_idname
+                    assert np.allclose(a.location,b.location,atol=1e-5), name
                 actual = evaluate(imported,case)
                 for a,b in zip(expected,actual):
                     assert len(a) == len(b)
