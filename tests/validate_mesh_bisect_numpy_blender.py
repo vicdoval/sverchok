@@ -414,7 +414,56 @@ try:
             graph.update_node(node,suppress=False)
         final=candidate.outputs['vertices'].sv_get()
         assert len(final)==1 and np.isclose(np.min(np.asarray(final[0])[:,2]),.5)
-        print('BLENDER BISECT NODE SMOKE: OK (legacy, metadata, topology, plane inputs, tolerance, split, sequential, between)')
+        # Cap mode changes only new caps, and Section Surface ignores Remove
+        # and Fill flags. Existing socket/output structure remains intact.
+        for link in list(tree.links):
+            tree.links.remove(link)
+        candidate.slice_mode=False
+        candidate.correct_output='FLAT'
+        candidate.operation='INDEPENDENT'
+        candidate.cap_mode='TRIANGLES'
+        candidate.fill=True
+        cut=PlaneCut((0,0,0),(0,0,1),1e-5)
+        params=[[V],[[]],[F],[[cut]]]
+        tree.links.new(candidate.outputs['Cap Faces Mask'],sink.inputs['Edges'])
+        full=candidate.process_data(params)
+        assert len(full[2][0])==7 and sum(full[6][0])==2
+        assert all(len(f)==3 for f,m in zip(full[2][0],full[6][0]) if m)
+        candidate.operation='SECTION_SURFACE'
+        candidate.fill=False
+        candidate.inner=candidate.outer=False
+        section=candidate.process_data(params)
+        assert [len(g[0]) for g in section[:3]]==[4,5,2]
+        assert sum(section[4][0])==4 and all(section[6][0])
+        assert all(p[2]==0 for p in section[0][0])
+        candidate.cap_mode='NGONS'
+        section=candidate.process_data(params)
+        assert [len(g[0]) for g in section[:3]]==[4,4,1]
+        candidate.cap_mode='TRIANGLES'
+        candidate.correct_output='JOIN'
+        cuts=[PlaneCut((0,0,z),(0,0,1),1e-5) for z in (-.5,.5)]
+        section=candidate.process_data([[V],[[]],[F],[cuts]])
+        assert [len(g[0]) for g in section[:3]]==[8,10,4]
+        assert sum(section[4][0])==8
+        # Round-trip the new operation and cap type.
+        data=JSONExporter.get_tree_structure(tree)
+        restored=bpy.data.node_groups.new('Bisect Section Surface','SverchCustomTreeType')
+        try:
+            importer=JSONImporter(data)
+            importer.import_into_tree(restored)
+            assert not importer.has_fails, importer.fail_massage
+            copied=restored.nodes[candidate.name]
+            assert copied.operation=='SECTION_SURFACE' and copied.cap_mode=='TRIANGLES'
+        finally:
+            bpy.data.node_groups.remove(restored)
+        candidate.implementation='BMESH'
+        try:
+            candidate.process_data(params)
+        except ValueError as exc:
+            assert 'NumPy' in str(exc)
+        else:
+            raise AssertionError('Unsupported BMesh section accepted')
+        print('BLENDER BISECT NODE SMOKE: OK (legacy, metadata, topology, plane inputs, tolerance, split, sequential, between, cap modes, section surface)')
     finally:
         bpy.data.node_groups.remove(tree)
 finally:

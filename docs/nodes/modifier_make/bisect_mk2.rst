@@ -110,7 +110,8 @@ Parameters
 * **Plane Input:** Matrix (default) or Point + Normal. Both are supported
   by both engines. Inactive plane sockets keep their connections and are
   ignored; Blender may keep a linked inactive socket visible.
-* **Operation:** Independent (default), Split, Sequential or Between Planes.
+* **Operation:** Independent (default), Split, Sequential, Between Planes
+  or Section Surface.
   Split ignores Inner/Outer
   and emits the positive then negative half as separately indexed meshes
   for each plane. Fill closes each half independently; both halves retain
@@ -125,13 +126,24 @@ Parameters
   Keep the slab between them regardless of normal direction or input order.
   Fill closes both ends of a closed mesh. Near-parallel normals within
   1e-7 radians use the first plane's normal as the common axis.
+* **Section Surface:** return only the new planar cap surface of each
+  independent cut, oriented along the plane normal. Holes are preserved.
+  Open seams, original coplanar faces, isolated points and loose edges
+  do not generate surfaces. Available in NumPy only. Fill and Remove
+  switches are ignored; Cap Type controls the resulting faces.
 * **Inner / Outer:** control which half-spaces are removed in Independent
-  and Sequential modes. Both are ignored in Split and Between Planes.
+  and Sequential modes. Both are ignored in Split, Between Planes and
+  Section Surface.
 * **Fill:** cap closed section loops when exactly one side is removed.
   Nested contours preserve holes using triangulated caps; simple isolated
   contours remain n-gons.
+* **Cap Type (NumPy):** N-gons (default) or Triangles. Triangles subdivides
+  only generated cap faces, retaining all original boundary vertices,
+  hole topology and winding. No extra vertices are created. The mask
+  for section edges excludes new cap diagonals in both modes.
+  BMesh retains its original Fill method.
 * **Per Object:** match meshes and matrices one-to-one; otherwise evaluate each
-  input mesh against every matrix independently in Independent and Split.
+  input mesh against every matrix independently in Independent, Split and Section Surface.
   Sequential and Between Planes always consume the complete plane group
   and return one final mesh per input mesh; Per Object and Simplify Output
   are not applied in these two operations.
@@ -173,6 +185,12 @@ them without welding. Clean Output discards empty pieces, so a missed plane
 can yield only one piece. Leave Clean Output disabled to preserve pairs.
 All masks and source indices refer to the associated half of the same
 original mesh. The outputs own independent geometry buffers.
+
+**Section Surface:** choose Section Surface to extract the planar region
+from a closed mesh. For a cube cut through its center, N-gons returns a
+single quad; Triangles returns two triangles sharing an internal diagonal.
+For a torus, the central hole stays open in either cap mode. Tangent cuts
+that do not generate a new cap return an empty surface.
 
 **Closed half-box:** enable Inner and Fill. With a box spanning -1 to 1
 along Z, the identity cutting matrix produces a closed upper half.

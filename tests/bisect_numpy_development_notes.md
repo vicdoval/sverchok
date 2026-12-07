@@ -80,3 +80,13 @@ initial Split on the same runner, medians were 0.997, 1.000, 0.999:
 shared batch clipping offers little additional median benefit.
 Ordinary paired ratios were 0.996, 1.000, 0.999. BMesh comparisons were
 0.740 single, 0.721 crossing, 0.519 mixed, 0.123 miss, 1.948 nested caps.
+
+## Sequential and Between Planes validation
+
+Actions run 47865720642 passed both jobs: 122 standalone tests,
+198 exact ordinary comparisons, 66 exact split comparisons, 54 prepared
+groups, Blender node evaluation and all four JSON imports. The ordinary
+paired median ratios were 0.999 small, 1.000 large, 1.000 misses.
+Split paired ratios were 0.998 crossing, 1.001 fill, 0.999 misses
+relative to the preceding implementation. NumPy/BMesh medians were
+0.791 single, 0.790 crossing, 0.533 mixed, 0.104 miss, 1.962 nested caps.

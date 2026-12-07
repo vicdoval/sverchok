@@ -811,7 +811,7 @@ class PreparedBisectMesh:
 
     def bisect(self, plane_point, plane_normal, *, clear_inner=False,
                clear_outer=False, fill=False, threshold=1e-5, with_masks=False,
-               with_provenance=False):
+               with_provenance=False, cap_mode='NGONS'):
         if self._topology is None:
             return _empty(with_masks, with_provenance)
         point, normal, threshold = _plane_parameters(
@@ -820,14 +820,14 @@ class PreparedBisectMesh:
             self._xyz, *self._topology, point, normal, threshold,
             clear_inner, clear_outer, fill, unchanged_cache=self._edge_cache,
             classification_cache=self._classification_cache, with_masks=with_masks,
-            with_provenance=with_provenance)
+            with_provenance=with_provenance, cap_mode=cap_mode)
         # Some unchanged source polygons are borrowed internally; do not
         # expose them through mutable Sverchok socket output.
         result.faces = [face.copy() for face in result.faces]
         return result
 
     def split(self, plane_point, plane_normal, *, fill=False, threshold=1e-5,
-              with_masks=False, with_provenance=False):
+              with_masks=False, with_provenance=False, cap_mode='NGONS'):
         """Return (positive, negative), each with independent output storage.
 
         Share plane classification, eligible vectorized clipping and
@@ -847,7 +847,7 @@ class PreparedBisectMesh:
                 inner, outer, fill, unchanged_cache=self._edge_cache,
                 classification_cache=self._classification_cache,
                 with_masks=with_masks, with_provenance=with_provenance,
-                split_work=work)
+                split_work=work, cap_mode=cap_mode)
             result.faces = [face.copy() for face in result.faces]
             results.append(result)
         positive, negative = results
@@ -855,19 +855,67 @@ class PreparedBisectMesh:
             negative.vertices = negative.vertices.copy()
         return positive, negative
 
+    def section_surface(self, plane_point, plane_normal, *, threshold=1e-5,
+                        with_masks=False, with_provenance=False, cap_mode='NGONS'):
+        """Return the generated section surface, oriented along the normal.
+
+        Extract only new cap faces of the negative half-space, not any
+        original coplanar faces or loose wires. Open seams yield no faces.
+        """
+        half = self.bisect(plane_point, plane_normal, clear_outer=True,
+                           fill=True, threshold=threshold, with_masks=True,
+                           with_provenance=with_provenance, cap_mode=cap_mode)
+        return _extract_section_surface(half, with_masks, with_provenance)
+
+
+def _extract_section_surface(half, with_masks, with_provenance):
+    selected = np.flatnonzero(half.masks.cap_faces)
+    if not len(selected):
+        return _empty(with_masks, with_provenance)
+    faces = [half.faces[i] for i in selected.tolist()]
+    edges, corners = _face_edges(faces, len(half.vertices))
+    ids = np.unique(corners)
+    mapping = np.full(len(half.vertices), -1, dtype=np.int64)
+    mapping[ids] = np.arange(len(ids))
+    result = BisectResult(half.vertices[ids], mapping[edges],
+                          _remap_face_indices(faces, corners, mapping))
+    if with_masks:
+        section = {tuple(e) for e in half.edges[half.masks.cut_edges].tolist()}
+        result.masks = BisectMasks(
+            half.masks.cut_vertices[ids],
+            np.asarray([tuple(e) in section for e in edges.tolist()], dtype=bool),
+            half.masks.new_vertices[ids],
+            np.ones(len(faces), dtype=bool),
+            np.zeros(len(faces), dtype=np.int8))
+    if with_provenance:
+        p = half.provenance
+        result.provenance = BisectProvenance(
+            p.original_vertex[ids], p.vertex_sources[ids], p.vertex_factor[ids],
+            p.original_face[selected])
+    return result
+
+
+def section_surface(vertices, edge_pol, plane_point, plane_normal, *,
+                    threshold=1e-5, with_masks=False, with_provenance=False,
+                    edges=None, cap_mode='NGONS'):
+    return PreparedBisectMesh(vertices, edge_pol, edges=edges).section_surface(
+        plane_point, plane_normal, threshold=threshold, with_masks=with_masks,
+        with_provenance=with_provenance, cap_mode=cap_mode)
+
 
 def split_mesh(vertices, edge_pol, plane_point, plane_normal, *,
                fill=False, threshold=1e-5, with_masks=False,
-               with_provenance=False, edges=None):
+               with_provenance=False, edges=None, cap_mode='NGONS'):
     """Split a mesh into independently indexed positive and negative pieces."""
     return PreparedBisectMesh(vertices, edge_pol, edges=edges).split(
         plane_point, plane_normal, fill=fill, threshold=threshold,
-        with_masks=with_masks, with_provenance=with_provenance)
+        with_masks=with_masks, with_provenance=with_provenance, cap_mode=cap_mode)
 
 
 def bisect_mesh(vertices, edge_pol, plane_point, plane_normal, *,
                 clear_inner=False, clear_outer=False, fill=False, threshold=1e-5,
-                with_masks=False, with_provenance=False, edges=None):
+                with_masks=False, with_provenance=False, edges=None,
+                cap_mode='NGONS'):
     """Cut a surface mesh with an infinite plane; return vertices/edges/faces.
 
     ``edge_pol`` accepts either edges (pairs) or faces (3+ indices), like
@@ -880,6 +928,8 @@ def bisect_mesh(vertices, edge_pol, plane_point, plane_normal, *,
     return aligned section, new-vertex, cap and face-side metadata.
     With ``with_provenance=True``, return source indices and interpolation
     factors. These optional metadata groups do not change output geometry.
+    With Fill enabled, cap_mode='TRIANGLES' triangulates only the new caps;
+    the default 'NGONS' preserves the historical cap algorithm.
     """
     xyz = np.asarray(vertices, dtype=np.float64)
     if xyz.size == 0:
@@ -891,7 +941,7 @@ def bisect_mesh(vertices, edge_pol, plane_point, plane_normal, *,
     return _bisect_prepared(
         xyz, *_prepare_topology(xyz, edge_pol, edges=edges), point, normal, threshold,
         clear_inner, clear_outer, fill, with_masks=with_masks,
-        with_provenance=with_provenance)
+        with_provenance=with_provenance, cap_mode=cap_mode)
 
 
 def between_plane_steps(planes):
@@ -912,7 +962,7 @@ def between_plane_steps(planes):
 
 
 def bisect_sequence(vertices, edge_pol, steps, *, edges=None, fill=False,
-                    with_masks=False, with_provenance=False):
+                    with_masks=False, with_provenance=False, cap_mode='NGONS'):
     """Return only the final mesh after successive half-space cuts.
 
     Steps are (point, normal, threshold, clear_inner, clear_outer).
@@ -928,7 +978,7 @@ def bisect_sequence(vertices, edge_pol, steps, *, edges=None, fill=False,
         return bisect_mesh(vertices,edge_pol,point,normal,edges=edges,
                            fill=fill,threshold=threshold,clear_inner=inner,
                            clear_outer=outer,with_masks=with_masks,
-                           with_provenance=with_provenance)
+                           with_provenance=with_provenance, cap_mode=cap_mode)
     track_origins = with_masks or with_provenance
     original_vertex = original_face = lineage = None
     for i,(point,normal,threshold,inner,outer) in enumerate(steps):
@@ -936,7 +986,7 @@ def bisect_sequence(vertices, edge_pol, steps, *, edges=None, fill=False,
                              fill=fill,threshold=threshold,clear_inner=inner,
                              clear_outer=outer,
                              with_masks=with_masks and i == len(steps)-1,
-                             with_provenance=track_origins)
+                             with_provenance=track_origins, cap_mode=cap_mode)
         if track_origins:
             local = result.provenance
             if original_vertex is None:
@@ -980,7 +1030,8 @@ def bisect_sequence(vertices, edge_pol, steps, *, edges=None, fill=False,
 def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
                      point, normal, threshold, clear_inner, clear_outer, fill,
                      *, unchanged_cache=None, classification_cache=None,
-                     with_masks=False, with_provenance=False, split_work=None):
+                     with_masks=False, with_provenance=False, split_work=None,
+                     cap_mode='NGONS'):
     if split_work is None:
         signed = (xyz - point) @ normal
         sides = np.where(signed > threshold, 1, np.where(signed < -threshold, -1, 0))
@@ -1263,6 +1314,14 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
     if fill and not (clear_inner and clear_outer) and (clear_inner != clear_outer):
         cap = _cap_loops(faces, coords, signed_list, normal,
                          threshold, keep_positive=clear_inner)
+        if cap_mode == 'TRIANGLES' and cap:
+            try:
+                from .mesh_bisect_caps import triangulate_cap_faces
+            except ImportError:
+                from mesh_bisect_caps import triangulate_cap_faces
+            cap = triangulate_cap_faces(cap, coords, normal)
+        elif cap_mode != 'NGONS':
+            raise ValueError('Unknown cap mode: ' + str(cap_mode))
         if with_masks and cap:
             cap_count = len(cap)
             # Classify using the same tolerance as the clipping operation.

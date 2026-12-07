@@ -5,7 +5,7 @@ Strictly disjoint simple contours are interpreted by even/odd nesting.
 No new vertices are introduced. A visibility bridge converts each hole to
 a weakly simple ring, then ear clipping and topology/area checks validate
 the triangulation. Invalid/touching contours are rejected, not filled.
-Loaded lazily by Bisect only when nested contours are detected.
+Loaded lazily for nested contours or explicit triangle caps.
 """
 from collections import Counter
 import numpy as np
@@ -354,4 +354,35 @@ def triangulate_nested_loops(loops, projected, keep_positive):
             if keep_positive:
                 face=face[::-1]
             result.append([ids[v] for v in face])
+    return result
+
+
+def triangulate_cap_faces(faces, coords, normal):
+    """Triangulate simple cap n-gons without changing boundary IDs/winding.
+
+    Nested caps are already triangulated. Normalize each remaining polygon
+    locally so far-away or differently sized caps do not affect its scale.
+    """
+    axis = np.eye(3)[np.argmin(np.abs(normal))]
+    u = np.cross(normal, axis)
+    u /= np.linalg.norm(u)
+    v = np.cross(normal, u)
+    result = []
+    for face in faces:
+        if len(face) == 3:
+            result.append(face)
+            continue
+        p = coords[face] - coords[face[0]]
+        xy = np.column_stack((p @ u, p @ v))
+        scale = float(np.max(np.ptp(xy, axis=0)))
+        if not np.isfinite(scale) or scale <= 0:
+            raise ValueError('Degenerate cap contour extent')
+        xy /= scale
+        ring = list(range(len(face)))
+        validate_contours([ring], xy)
+        reverse = area2(xy) < 0
+        for tri in triangulate_region(ring, [], xy):
+            if reverse:
+                tri = tri[::-1]
+            result.append([face[i] for i in tri])
     return result
