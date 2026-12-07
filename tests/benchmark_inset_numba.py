@@ -39,6 +39,7 @@ def main():
     print('Imports finished; running regression tests', flush=True)
     if numba is None:
         raise RuntimeError("Numba must be available for this benchmark")
+    print(f"Numba benchmark threads: {numba.get_num_threads()}", flush=True)
     import importlib.util
     spec = importlib.util.spec_from_file_location("inset_regressions", ROOT / "tests/inset_faces_tests.py")
     mod = importlib.util.module_from_spec(spec)
@@ -57,7 +58,8 @@ def main():
     path = Path(opts.csv)
     path.parent.mkdir(parents=True, exist_ok=True)
     fields = ['faces', 'mixed', 'mode', 'metadata', 'numpy_ms', 'numba_ms',
-              'grouped_ms', 'speedup', 'packed_over_grouped', 'numba_array_ms', 'array_speedup']
+              'grouped_ms', 'speedup', 'packed_over_grouped', 'numba_array_ms', 'array_speedup', 'parallel_ms', 'parallel_array_ms',
+              'parallel_speedup', 'parallel_array_speedup']
     with path.open('w', newline='') as f:
         csv.DictWriter(f, fieldnames=fields).writeheader()
     for n in ((1000, 10000, 100000) if opts.full else (1000, 10000)):
@@ -92,7 +94,15 @@ def main():
                     np.testing.assert_allclose(array_result[0], expected[0], atol=1e-10)
                     assert array_result[1:] == expected[1:]
                     del expected, array_result
-                    backends.append('array')
+                    backends.extend(('array', 'parallel', 'parallel_array'))
+                    for backend in ('parallel', 'parallel_array'):
+                        actual = inset_special_np(*args, use_numba='parallel',
+                                                  output_numpy_vertices=backend == 'parallel_array', **kw)
+                        serial = inset_special_np(*args, use_numba=True,
+                                                  output_numpy_vertices=backend == 'parallel_array', **kw)
+                        np.testing.assert_array_equal(actual[0], serial[0])
+                        assert actual[1:] == serial[1:]
+                        del actual, serial
                     times = {key: [] for key in backends}
                     # Disable cyclic GC only during timings. The outputs are
                     # acyclic lists, and are released after each measurement.
@@ -103,8 +113,9 @@ def main():
                         for i in range(7 if opts.full else 5):
                             for backend in backends[i%len(backends):]+backends[:i%len(backends)]:
                                 start = time.perf_counter()
-                                out = inset_special_np(*args, use_numba=True if backend == 'array' else backend,
-                                                       output_numpy_vertices=backend == 'array', **kw)
+                                out = inset_special_np(*args, use_numba=True if backend == 'array' else
+                                                       'parallel' if backend == 'parallel_array' else backend,
+                                                       output_numpy_vertices=backend in ('array', 'parallel_array'), **kw)
                                 times[backend].append((time.perf_counter()-start)*1000)
                                 del out
                     finally:
@@ -113,12 +124,17 @@ def main():
                     a, b = (statistics.median(times[k]) for k in (False, True))
                     g = statistics.median(times['grouped']) if 'grouped' in times else None
                     arr = statistics.median(times['array'])
+                    par = statistics.median(times['parallel'])
+                    par_arr = statistics.median(times['parallel_array'])
                     row = dict(faces=n, mixed=mixed, mode=mode, metadata=metadata,
                                numpy_ms=round(a, 3), numba_ms=round(b, 3),
                                grouped_ms=round(g, 3) if g else '',
                                speedup=round(a/b, 3),
                                packed_over_grouped=round(b/g, 3) if g else '',
-                               numba_array_ms=round(arr, 3), array_speedup=round(b/arr, 3))
+                               numba_array_ms=round(arr, 3), array_speedup=round(b/arr, 3),
+                               parallel_ms=round(par, 3), parallel_array_ms=round(par_arr, 3),
+                               parallel_speedup=round(b/par, 3),
+                               parallel_array_speedup=round(arr/par_arr, 3))
                     with path.open('a', newline='') as f:
                         csv.DictWriter(f, fieldnames=fields).writerow(row)
                     print(row, flush=True)
