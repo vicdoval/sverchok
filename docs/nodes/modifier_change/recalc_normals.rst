@@ -61,3 +61,13 @@ Making normals normal:
   :target: https://cloud.githubusercontent.com/assets/5783432/18610773/c0c1ec8c-7d35-11e6-8a0a-b59fda738faf.png
 
 * Scene-> :doc:`Objects In Lite </nodes/scene/objects_in_lite>`
+
+Mesh Socket (experimental)
+--------------------------
+
+New nodes on the Mesh Socket development branch use Mesh input and output.
+Choose Components or Mesh for Geometry Input, and Components, Mesh or Both
+for Geometry Output in the N-panel or context menu. Existing links remain
+visible and the same geometry algorithm is used for either input. Mesh
+object groups are flattened in object order, matching this node's existing
+per-object processing. Other parameters and data sockets keep their meaning.

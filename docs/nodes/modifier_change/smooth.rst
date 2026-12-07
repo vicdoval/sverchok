@@ -75,3 +75,14 @@ Suzanne smoothed:
 
 .. image:: https://cloud.githubusercontent.com/assets/284644/25193049/6d22489a-2557-11e7-8818-4394eb39bf55.png
 
+
+
+Mesh Socket (experimental)
+--------------------------
+
+New nodes on the Mesh Socket development branch use Mesh input and output.
+Choose Components or Mesh for Geometry Input, and Components, Mesh or Both
+for Geometry Output in the N-panel or context menu. Existing links remain
+visible and the same geometry algorithm is used for either input. Mesh
+object groups are flattened in object order, matching this node's existing
+per-object processing. Other parameters and data sockets keep their meaning.

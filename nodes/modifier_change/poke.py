@@ -21,12 +21,14 @@ from bpy.props import IntProperty, EnumProperty, BoolProperty, FloatProperty
 import bmesh.ops
 
 from sverchok.node_tree import SverchCustomTreeNode
+from sverchok.utils.nodes_mixins.mesh_socket import (
+    SvMeshSocketMixin, mesh_output_mode_property, mesh_input_mode_property)
 from sverchok.data_structure import updateNode, zip_long_repeat, repeat_last_for_length
 from sverchok.utils.sv_bmesh_utils import bmesh_from_pydata, pydata_from_bmesh, face_data_from_bmesh_faces
 from sverchok.utils.nodes_mixins.sockets_config import ModifierNode
 
 
-class SvPokeFacesNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
+class SvPokeFacesNode(SvMeshSocketMixin, ModifierNode, SverchCustomTreeNode, bpy.types.Node):
     """
     Triggers: Poke Faces
     Tooltip: Poke selected faces
@@ -67,6 +69,27 @@ class SvPokeFacesNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         min=1,
         update=updateNode)
 
+    mesh_component_inputs = ('Vertices', 'Edges', 'Faces')
+    mesh_component_outputs = mesh_component_inputs
+    mesh_input_mode: mesh_input_mode_property()
+    mesh_output_mode: mesh_output_mode_property()
+
+    def sv_update(self):
+        self.sync_mesh_inputs()
+        self.sync_mesh_outputs()
+        super().sv_update()
+
+    @property
+    def sv_internal_links(self):
+        links = super().sv_internal_links
+        if 'Mesh' in self.inputs and 'Mesh' in self.outputs:
+            links.append((self.inputs['Mesh'], self.outputs['Mesh']))
+        return links
+
+    def rclick_menu(self, context, layout):
+        layout.prop_menu_enum(self, 'mesh_input_mode', text='Geometry Input')
+        layout.prop_menu_enum(self, 'mesh_output_mode', text='Geometry Output')
+
     def sv_init(self, context):
         self.inputs.new('SvVerticesSocket', 'Vertices')
         self.inputs.new('SvStringsSocket', 'Edges')
@@ -79,19 +102,28 @@ class SvPokeFacesNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         self.outputs.new('SvStringsSocket', 'Edges')
         self.outputs.new('SvStringsSocket', 'Faces')
         self.outputs.new('SvStringsSocket', 'FaceData')
+        self.init_mesh_input()
+        self.init_mesh_output()
 
     def draw_buttons(self, context, layout):
         layout.label(text="Poke Center:")
         layout.prop(self, "mode", text="")
         layout.prop(self, "offset_relative"),
 
+    def draw_buttons_ext(self, context, layout):
+        layout.prop(self, 'mesh_input_mode')
+        layout.prop(self, 'mesh_output_mode')
+
     def process(self):
         if not any (socket.is_linked for socket in self.outputs):
             return
 
-        vertices_s = self.inputs['Vertices'].sv_get(deepcopy=False)
-        edges_s = self.inputs['Edges'].sv_get(default=[[]], deepcopy=False)
-        faces_s = self.inputs['Faces'].sv_get(default=[[]], deepcopy=False)
+        vertices_s, edges_s, faces_s = self.read_geometry_components(
+            defaults=([[]], [[]], [[]]), flatten=True)
+        if self.uses_mesh_input() and not vertices_s:
+            self.write_geometry_components([], [], [])
+            self.outputs['FaceData'].sv_set([])
+            return
         masks_s = self.inputs['FaceMask'].sv_get(default=[[1]], deepcopy=False)
         face_data_s = self.inputs['FaceData'].sv_get(default=[[]], deepcopy=False)
         offset_s = self.inputs['Offset'].sv_get(deepcopy=False)
@@ -133,9 +165,7 @@ class SvPokeFacesNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
             faces_out.append(new_faces)
             face_data_out.append(new_face_data)
 
-        self.outputs['Vertices'].sv_set(verts_out)
-        self.outputs['Edges'].sv_set(edges_out)
-        self.outputs['Faces'].sv_set(faces_out)
+        self.write_geometry_components(verts_out, edges_out, faces_out)
         self.outputs['FaceData'].sv_set(face_data_out)
 
 def register():

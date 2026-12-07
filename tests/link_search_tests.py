@@ -518,6 +518,7 @@ class LinkSearchContextTests(unittest.TestCase):
         from sverchok.utils import sv_link_search_extensions as ext
         old = self.tree.nodes.new('SvBoxNodeMk2')
         new = self.tree.nodes.new('SvBoxNodeMk2')
+        old.mesh_output_mode = new.mesh_output_mode = 'COMPONENTS'
         target = self.tree.nodes.new('SvBevelNodeMK2')
         for output, name in [('Vers', 'vertices'), ('Edgs', 'edges'), ('Pols', 'polygons')]:
             self.tree.links.new(old.outputs[output], target.inputs[name])
@@ -545,6 +546,7 @@ class LinkSearchContextTests(unittest.TestCase):
         from sverchok.utils.sv_link_search_extensions import group_entries, create_context_node
         group = self.group()
         source = self.tree.nodes.new('SvBoxNodeMk2')
+        source.mesh_output_mode = 'COMPONENTS'
         entry = next(e for e in group_entries(self.tree) if e.group_name == group.name and not e.socket.is_output and e.socket.name == 'Vertices')
         self.assertEqual(self.execute(source.outputs['Vers'], entry), {'FINISHED'})
         self.assertEqual(self.tree.nodes.active.node_tree, group)
@@ -628,6 +630,7 @@ class LinkSearchContextTests(unittest.TestCase):
         from sverchok.utils import sv_link_search_extensions as ext
         old = self.tree.nodes.new('SvBoxNodeMk2')
         new = self.tree.nodes.new('SvBoxNodeMk2')
+        old.mesh_output_mode = new.mesh_output_mode = 'COMPONENTS'
         receiver = self.tree.nodes.new('SvBevelNodeMK2')
         self.tree.links.new(old.outputs['Edgs'], receiver.inputs['edges'])
         entries = ext.existing_entries(self.tree, receiver.inputs['vertices'])
@@ -659,7 +662,9 @@ class LinkSearchContextTests(unittest.TestCase):
     def test_new_exact_result_supersedes_fuzzy_until_navigation(self):
         from sverchok.ui import sv_link_search as base, sv_link_search_popup as popup
         from sverchok.utils.sv_link_search import SearchEntry, describe_socket
-        source = self.tree.nodes.new('SvBoxNodeMk2').outputs['Vers']
+        box = self.tree.nodes.new('SvBoxNodeMk2')
+        box.mesh_output_mode = 'COMPONENTS'
+        source = box.outputs['Vers']
         info = describe_socket(source, 0)
         fuzzy = SearchEntry('SvBevelNodeMK2', 'Level', '', (), info.__class__(
             'Vertices', 'SvVerticesSocket', False, 'Vertices', 0, 'vertices'))

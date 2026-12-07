@@ -20,13 +20,15 @@ import bpy
 from bpy.props import IntProperty, FloatProperty, BoolProperty
 
 from sverchok.node_tree import SverchCustomTreeNode
+from sverchok.utils.nodes_mixins.mesh_socket import (
+    SvMeshSocketMixin, mesh_output_mode_property, mesh_input_mode_property)
 from sverchok.data_structure import updateNode, match_long_repeat
 from sverchok.dependencies import numba
 from sverchok.utils.mesh.smooth import smooth_vertices
 from sverchok.utils.nodes_mixins.sockets_config import ModifierNode
 
 
-class SvSmoothNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
+class SvSmoothNode(SvMeshSocketMixin, ModifierNode, SverchCustomTreeNode, bpy.types.Node):
     """
     Triggers: Smooth vertices
     Tooltip: Smooth the mesh by flattering the angles between the faces/edges.
@@ -99,6 +101,27 @@ class SvSmoothNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         name="Preserve volume", description="Apply volume preservation after smooth",
         default=True, update=updateNode)
 
+    mesh_component_inputs = ('Vertices', 'Edges', 'Faces')
+    mesh_component_outputs = mesh_component_inputs
+    mesh_input_mode: mesh_input_mode_property()
+    mesh_output_mode: mesh_output_mode_property()
+
+    def sv_update(self):
+        self.sync_mesh_inputs()
+        self.sync_mesh_outputs()
+        super().sv_update()
+
+    @property
+    def sv_internal_links(self):
+        links = super().sv_internal_links
+        if 'Mesh' in self.inputs and 'Mesh' in self.outputs:
+            links.append((self.inputs['Mesh'], self.outputs['Mesh']))
+        return links
+
+    def rclick_menu(self, context, layout):
+        layout.prop_menu_enum(self, 'mesh_input_mode', text='Geometry Input')
+        layout.prop_menu_enum(self, 'mesh_output_mode', text='Geometry Output')
+
     def sv_init(self, context):
         self.inputs.new('SvVerticesSocket', "Vertices")
         self.inputs.new('SvStringsSocket', 'Edges')
@@ -115,6 +138,8 @@ class SvSmoothNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         self.outputs.new('SvStringsSocket', 'Faces')
 
         self.update_mode(context)
+        self.init_mesh_input()
+        self.init_mesh_output()
 
     def draw_buttons(self, context, layout):
         col = layout.column(align=True)
@@ -134,6 +159,8 @@ class SvSmoothNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
             row.prop(self, "mirror_clip_z", toggle=True)
 
     def draw_buttons_ext(self, context, layout):
+        layout.prop(self, 'mesh_input_mode')
+        layout.prop(self, 'mesh_output_mode')
         row = layout.row()
         row.enabled = numba is not None
         row.prop(self, "use_numba")
@@ -148,9 +175,11 @@ class SvSmoothNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         if not any(output.is_linked for output in self.outputs):
             return
 
-        vertices_s = self.inputs['Vertices'].sv_get(deepcopy=False)
-        edges_s = self.inputs['Edges'].sv_get(default=[[]], deepcopy=False)
-        faces_s = self.inputs['Faces'].sv_get(default=[[]], deepcopy=False)
+        vertices_s, edges_s, faces_s = self.read_geometry_components(
+            defaults=([[]], [[]], [[]]), flatten=True)
+        if self.uses_mesh_input() and not vertices_s:
+            self.write_geometry_components([], [], [])
+            return
         masks_s = self.inputs['VertMask'].sv_get(default=[[1]], deepcopy=False)
         iterations_s = self.inputs['Iterations'].sv_get(deepcopy=False)[0]
         if not self.laplacian:
@@ -169,9 +198,10 @@ class SvSmoothNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
 
         axes = (self.use_x, self.use_y, self.use_z)
         clip = (self.mirror_clip_x, self.mirror_clip_y, self.mirror_clip_z)
-        output_vertices = self.outputs['Vertices'].is_linked
-        output_edges = self.outputs['Edges'].is_linked
-        output_faces = self.outputs['Faces'].is_linked
+        mesh_linked = self.mesh_output_linked()
+        output_vertices = mesh_linked or self.outputs['Vertices'].is_linked
+        output_edges = mesh_linked or self.outputs['Edges'].is_linked
+        output_faces = mesh_linked or self.outputs['Faces'].is_linked
         meshes = match_long_repeat([vertices_s, edges_s, faces_s, masks_s, clip_dist_s, factor_s, border_factor_s, iterations_s])
         for vertices, edges, faces, masks, clip_dist, factor, border_factor, iterations in zip(*meshes):
             new_vertices, new_edges, new_faces = smooth_vertices(
@@ -188,6 +218,11 @@ class SvSmoothNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
             result_edges.append(new_edges)
             result_faces.append(new_faces)
 
+        if mesh_linked:
+            from sverchok.utils.mesh.sv_mesh_core.adapters import pack_components
+            self.outputs['Mesh'].sv_set(pack_components(result_vertices, result_edges, result_faces))
+        # Keep the existing selective output policy, including when only
+        # topology is connected (the smoothing kernel can skip coordinates).
         for name, result in zip(('Vertices', 'Edges', 'Faces'),
                                 (result_vertices, result_edges, result_faces)):
             if self.outputs[name].is_linked:

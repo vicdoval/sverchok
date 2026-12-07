@@ -711,6 +711,7 @@ class MeshSocketTests(EmptyTreeTestCase):
                      'SvCylinderNodeMK2', 'SvLineNodeMK4', 'SvCircleNode',
                      'SvNGonNode', 'SvTorusNodeMK2', 'SvFlipNormalsNode',
                      'SvTriangulateNode', 'SvDeleteLooseNode',
+                     'SvRecalcNormalsNode', 'SvPokeFacesNode', 'SvSmoothNode',
                      'SvMatrixApplyJoinNode', 'SvSeparateMeshNode',
                      'SvMeshViewer', 'SvViewerDrawMk5'):
             with self.subTest(kind=kind):
@@ -798,3 +799,52 @@ class MeshSocketTests(EmptyTreeTestCase):
                 self.assertEqual(a.edges.tolist(), b.edges.tolist())
                 self.assertEqual(a.faces.to_list(), b.faces.to_list())
                 self.assertEqual(source.to_pydata(), (v, e, f))
+
+    def test_poke_recalc_smooth_hybrid_equivalence(self):
+        import numpy as np
+        self.tree.sv_process = False
+        box = self.box()
+        box.mesh_output_mode = 'BOTH'
+        source = SvMesh([[0, 0, 0], [2, 0, 0], [2, 2, .5], [0, 2, 0]],
+                        [[0, 1], [1, 2], [2, 3], [3, 0]], [[0, 1, 2, 3]])
+        original = source.to_pydata()
+        for kind, face_name in (('SvRecalcNormalsNode', 'Polygons'),
+                                ('SvPokeFacesNode', 'Faces'), ('SvSmoothNode', 'Faces')):
+            with self.subTest(kind=kind):
+                legacy, native = self.create(kind), self.create(kind)
+                legacy.mesh_input_mode = 'COMPONENTS'
+                legacy.mesh_output_mode = 'BOTH'
+                native.mesh_output_mode = 'MESH'
+                for node in (legacy, native):
+                    viewer = self.create('SvMeshViewer')
+                    viewer.is_active = False
+                    self.tree.links.new(node.outputs['Mesh'], viewer.inputs['Mesh'])
+                for src, dst, data in zip(('Vers', 'Edgs', 'Pols'),
+                                          ('Vertices', 'Edges', face_name), original):
+                    self.tree.links.new(box.outputs[src], legacy.inputs[dst])
+                    box.outputs[src].sv_set([data])
+                    self.transfer(box.outputs[src], legacy.inputs[dst])
+                self.tree.links.new(box.outputs['Mesh'], native.inputs['Mesh'])
+                box.outputs['Mesh'].sv_set([source])
+                self.transfer(box.outputs['Mesh'], native.inputs['Mesh'])
+                cases = ({'invert': False}, {'invert': True}) if kind == 'SvRecalcNormalsNode' else (
+                    ({'iterations': 1}, {'iterations': 2}) if kind == 'SvPokeFacesNode' else
+                    tuple({'laplacian': lap, 'use_numba': jit,
+                           'output_numpy_vertices': jit, 'output_numpy_edges': jit}
+                          for lap in (False, True) for jit in (False, True)))
+                for options in cases:
+                    for node in (legacy, native):
+                        for key, value in options.items():
+                            setattr(node, key, value)
+                        node.process()
+                    old, new = (node.outputs['Mesh'].sv_get()[0] for node in (legacy, native))
+                    np.testing.assert_allclose(old.vertices, new.vertices, atol=2e-5, rtol=2e-5)
+                    self.assertEqual(old.edges.tolist(), new.edges.tolist())
+                    self.assertEqual(old.faces.to_list(), new.faces.to_list())
+                    self.assertEqual(source.to_pydata(), original)
+                # Mesh-only computation must also work when the source has
+                # no objects; do not broadcast mask/parameter defaults into it.
+                box.outputs['Mesh'].sv_set([])
+                self.transfer(box.outputs['Mesh'], native.inputs['Mesh'])
+                native.process()
+                self.assertEqual(native.outputs['Mesh'].sv_get(), [])

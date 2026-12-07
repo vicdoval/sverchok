@@ -94,3 +94,13 @@ Applied to only one face of the cube:
 * Generator-> :doc:`Box </nodes/generator/box_mk2>`
 * Analyzers-> :ref:`Select Mesh Elements (By Normal Direction)<MODE_BY_NORMAL_DIRECTION>`
 * Viz-> :doc:`Viewer Draw </nodes/viz/viewer_draw_mk4>`
+
+Mesh Socket (experimental)
+--------------------------
+
+New nodes on the Mesh Socket development branch use Mesh input and output.
+Choose Components or Mesh for Geometry Input, and Components, Mesh or Both
+for Geometry Output in the N-panel or context menu. Existing links remain
+visible and the same geometry algorithm is used for either input. Mesh
+object groups are flattened in object order, matching this node's existing
+per-object processing. Other parameters and data sockets keep their meaning.
