@@ -1487,8 +1487,8 @@ class SvPolygonsAngleForce():
                 faces_idx = [edg[0], edg[1]]
                 valid_adjecent_faces.append(faces_idx)
                 valid_edges.append(e_sorted[idx])
-            self.np_adjecent_faces = np.array(valid_adjecent_faces)
-            self.valid_edges = np.array(valid_edges)
+        self.np_adjecent_faces = np.asarray(valid_adjecent_faces, dtype=np.intp).reshape(-1, 2)
+        self.valid_edges = np.asarray(valid_edges, dtype=np.intp).reshape(-1, 2)
 
     def setup(self, ps):
         if not self.use_fix_angle:
