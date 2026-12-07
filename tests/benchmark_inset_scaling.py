@@ -143,7 +143,8 @@ def main():
                         # Python polygon lists are expensive in runner memory.
                         if n != 100000:
                             continue
-                        for array in (False, True):
+                        for output in ('list', 'array', 'full_array'):
+                            array = output != 'list'
                             def adapter(par):
                                 return inset_center_packed(
                                     verts, faces, rates, distances, np.zeros(n, dtype=bool),
@@ -151,7 +152,8 @@ def main():
                                     True, True, True, True,
                                     sides_mode=mode.startswith('SIDES'),
                                     proportional=mode == 'SIDES_PROP', matrices=matrices,
-                                    output_numpy_vertices=array, parallel=par)
+                                    output_numpy_vertices=array, parallel=par,
+                                    output_numpy_polygons=output == 'full_array')
                             expected = adapter(False)
                             numba.set_num_threads(threads[-1])
                             actual = adapter(True)
@@ -161,7 +163,7 @@ def main():
                             calls.update({f'parallel_{t}': (lambda: adapter(True), t)
                                           for t in threads})
                             emit(writer, stream, 'adapter', n, mixed, mode,
-                                 'array' if array else 'list', measure(calls, 3))
+                                 output, measure(calls, 3))
     finally:
         numba.set_num_threads(previous)
 
