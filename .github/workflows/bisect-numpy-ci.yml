@@ -7,10 +7,10 @@ on:
     paths:
       - '.github/workflows/bisect-numpy-ci.yml'
       - 'utils/mesh/mesh_bisect*.py'
-      - 'nodes/modifier_make/mesh_bisect_numpy.py'
-      - 'nodes/modifier_make/bisect.py'
+      - 'nodes/modifier_make/bisect_mk2.py'
+      - 'old_nodes/bisect.py'
       - 'tests/*bisect*.py'
-      - 'json_examples/Bisect NumPy/**'
+      - 'json_examples/Bisect MK2/**'
       - 'menus/full_by_*.yaml'
   workflow_dispatch:
 

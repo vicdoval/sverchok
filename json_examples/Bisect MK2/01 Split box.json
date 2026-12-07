@@ -2,14 +2,14 @@
   "export_version": "1.0",
   "main_tree": {
     "nodes": {
-      "Closed torus": {
+      "Box": {
         "attributes": {
           "location": [
             0,
             160
           ],
           "width": 180,
-          "label": "Closed torus",
+          "label": "Box",
           "color": [
             0,
             0.5,
@@ -18,97 +18,57 @@
           "use_custom_color": true
         },
         "properties": {
-          "torus_R": 2,
-          "torus_eR": 2.5999999046325684,
-          "torus_iR": 1.399999976158142,
-          "torus_r": 0.6000000238418579,
-          "torus_n1": 48,
-          "torus_n2": 17
+          "Size": 2
         },
         "inputs": {
-          "R": {
+          "Size": {
             "bl_idname": "SvStringsSocket",
-            "name": "R",
+            "name": "Size",
             "properties": {
-              "prop_name": "torus_R"
+              "prop_name": "Size"
             }
           },
-          "r": {
+          "Divx": {
             "bl_idname": "SvStringsSocket",
-            "name": "r",
+            "name": "Divx",
             "properties": {
-              "prop_name": "torus_r"
+              "prop_name": "Divx"
             }
           },
-          "n1": {
+          "Divy": {
             "bl_idname": "SvStringsSocket",
-            "name": "n1",
+            "name": "Divy",
             "properties": {
-              "prop_name": "torus_n1"
+              "prop_name": "Divy"
             }
           },
-          "n2": {
+          "Divz": {
             "bl_idname": "SvStringsSocket",
-            "name": "n2",
+            "name": "Divz",
             "properties": {
-              "prop_name": "torus_n2"
+              "prop_name": "Divz"
             }
           },
-          "rP": {
-            "bl_idname": "SvStringsSocket",
-            "name": "rP",
-            "properties": {
-              "prop_name": "torus_rP"
-            }
-          },
-          "sP": {
-            "bl_idname": "SvStringsSocket",
-            "name": "sP",
-            "properties": {
-              "prop_name": "torus_sP"
-            }
-          },
-          "rE": {
-            "bl_idname": "SvStringsSocket",
-            "name": "rE",
-            "properties": {
-              "prop_name": "torus_rE"
-            }
-          },
-          "sE": {
-            "bl_idname": "SvStringsSocket",
-            "name": "sE",
-            "properties": {
-              "prop_name": "torus_sE"
-            }
-          },
-          "sT": {
-            "bl_idname": "SvStringsSocket",
-            "name": "sT",
-            "properties": {
-              "prop_name": "torus_sT"
-            }
+          "Matrix": {
+            "bl_idname": "SvMatrixSocket",
+            "name": "Matrix"
           }
         },
         "outputs": {
-          "Vertices": {
+          "Vers": {
             "bl_idname": "SvVerticesSocket",
-            "name": "Vertices"
+            "name": "Vers"
           },
-          "Edges": {
+          "Edgs": {
             "bl_idname": "SvStringsSocket",
-            "name": "Edges"
+            "name": "Edgs"
           },
-          "Polygons": {
+          "Pols": {
             "bl_idname": "SvStringsSocket",
-            "name": "Polygons"
-          },
-          "Normals": {
-            "bl_idname": "SvVerticesSocket",
-            "name": "Normals"
+            "name": "Pols"
           }
         },
-        "bl_idname": "SvTorusNodeMK2"
+        "bl_idname": "SvBoxNodeMk2"
       },
       "Cut plane": {
         "attributes": {
@@ -118,13 +78,6 @@
           ],
           "width": 180,
           "label": "Cut plane"
-        },
-        "properties": {
-          "location_": [
-            0,
-            0,
-            0.13699999451637268
-          ]
         },
         "inputs": {
           "Location": {
@@ -204,18 +157,14 @@
         },
         "bl_idname": "SvMatrixInNodeMK4"
       },
-      "Bisect (NumPy)": {
+      "Bisect MK2": {
         "attributes": {
           "location": [
             510,
             160
           ],
           "width": 180,
-          "label": "Bisect (NumPy)"
-        },
-        "properties": {
-          "inner": true,
-          "fill": true
+          "label": "Bisect MK2"
         },
         "inputs": {
           "vertices": {
@@ -256,7 +205,7 @@
             "name": "polygons"
           }
         },
-        "bl_idname": "SvBisectNpNode"
+        "bl_idname": "SvBisectNodeMK2"
       },
       "Result": {
         "attributes": {
@@ -336,37 +285,37 @@
     },
     "links": [
       {
-        "from_node": "Closed torus",
-        "from_socket": "Vertices",
-        "to_node": "Bisect (NumPy)",
+        "from_node": "Box",
+        "from_socket": "Vers",
+        "to_node": "Bisect MK2",
         "to_socket": "vertices"
       },
       {
-        "from_node": "Closed torus",
-        "from_socket": "Polygons",
-        "to_node": "Bisect (NumPy)",
+        "from_node": "Box",
+        "from_socket": "Pols",
+        "to_node": "Bisect MK2",
         "to_socket": "edg_pol"
       },
       {
         "from_node": "Cut plane",
         "from_socket": "Matrices",
-        "to_node": "Bisect (NumPy)",
+        "to_node": "Bisect MK2",
         "to_socket": "cut_matrix"
       },
       {
-        "from_node": "Bisect (NumPy)",
+        "from_node": "Bisect MK2",
         "from_socket": "vertices",
         "to_node": "Result",
         "to_socket": "Vertices"
       },
       {
-        "from_node": "Bisect (NumPy)",
+        "from_node": "Bisect MK2",
         "from_socket": "edges",
         "to_node": "Result",
         "to_socket": "Edges"
       },
       {
-        "from_node": "Bisect (NumPy)",
+        "from_node": "Bisect MK2",
         "from_socket": "polygons",
         "to_node": "Result",
         "to_socket": "Polygons"

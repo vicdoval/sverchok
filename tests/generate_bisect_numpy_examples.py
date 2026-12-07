@@ -60,7 +60,7 @@ def build(tree, case):
             matrix.location_ = (0.,0.,.137 if case == '04 Hollow torus' else 0.)
         is_section = case == '03 Multiple sections'
         fill = case in ('02 Closed half box', '04 Hollow torus')
-        bisect = add(tree, 'SvBisectNpNode', 'Bisect (NumPy)', (510,160),
+        bisect = add(tree, 'SvBisectNodeMK2', 'Bisect MK2', (510,160),
                      inner=fill or is_section, outer=is_section,
                      fill=fill, correct_output='FLAT')
         viewer = add(tree, 'SvViewerDrawMk4', 'Result', (780,160))
@@ -132,7 +132,7 @@ def main():
                                 encoding='utf-8')
                 # In CI also verify the exact files shipped in the Examples
                 # menu, rather than only testing freshly generated exports.
-                import_path = (ROOT / 'json_examples' / 'Bisect NumPy' / path.name
+                import_path = (ROOT / 'json_examples' / 'Bisect MK2' / path.name
                                if '--check-committed' in sys.argv else path)
                 print(f'Reimporting example: {import_path}',flush=True)
                 importer = JSONImporter.init_from_path(str(import_path))

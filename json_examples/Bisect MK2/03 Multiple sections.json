@@ -157,18 +157,107 @@
         },
         "bl_idname": "SvMatrixInNodeMK4"
       },
-      "Bisect (NumPy)": {
+      "Five heights": {
+        "attributes": {
+          "location": [
+            -250,
+            -140
+          ],
+          "width": 180,
+          "label": "Five heights"
+        },
+        "properties": {
+          "range_mode": "RANGE_COUNT",
+          "current_mode": "RANGE_COUNT",
+          "start_float": -0.800000011920929,
+          "stop_float": 0.800000011920929,
+          "count_": 5
+        },
+        "inputs": {
+          "Start": {
+            "bl_idname": "SvStringsSocket",
+            "name": "Start",
+            "properties": {
+              "prop_name": "start_float"
+            }
+          },
+          "Step": {
+            "bl_idname": "SvStringsSocket",
+            "name": "Step",
+            "properties": {
+              "prop_name": "stop_float",
+              "label": "stop"
+            }
+          },
+          "Stop": {
+            "bl_idname": "SvStringsSocket",
+            "name": "Stop",
+            "properties": {
+              "prop_name": "count_",
+              "label": "count"
+            }
+          }
+        },
+        "outputs": {
+          "Range": {
+            "bl_idname": "SvStringsSocket",
+            "name": "Range"
+          }
+        },
+        "bl_idname": "SvGenNumberRange"
+      },
+      "Z locations": {
+        "attributes": {
+          "location": [
+            0,
+            -140
+          ],
+          "width": 180,
+          "label": "Z locations"
+        },
+        "inputs": {
+          "X": {
+            "bl_idname": "SvStringsSocket",
+            "name": "X",
+            "properties": {
+              "prop_name": "x_"
+            }
+          },
+          "Y": {
+            "bl_idname": "SvStringsSocket",
+            "name": "Y",
+            "properties": {
+              "prop_name": "y_"
+            }
+          },
+          "Z": {
+            "bl_idname": "SvStringsSocket",
+            "name": "Z",
+            "properties": {
+              "prop_name": "z_"
+            }
+          }
+        },
+        "outputs": {
+          "Vectors": {
+            "bl_idname": "SvVerticesSocket",
+            "name": "Vectors"
+          }
+        },
+        "bl_idname": "GenVectorsNode"
+      },
+      "Bisect MK2": {
         "attributes": {
           "location": [
             510,
             160
           ],
           "width": 180,
-          "label": "Bisect (NumPy)"
+          "label": "Bisect MK2"
         },
         "properties": {
           "inner": true,
-          "fill": true
+          "outer": true
         },
         "inputs": {
           "vertices": {
@@ -209,7 +298,7 @@
             "name": "polygons"
           }
         },
-        "bl_idname": "SvBisectNpNode"
+        "bl_idname": "SvBisectNodeMK2"
       },
       "Result": {
         "attributes": {
@@ -289,37 +378,49 @@
     },
     "links": [
       {
+        "from_node": "Z locations",
+        "from_socket": "Vectors",
+        "to_node": "Cut plane",
+        "to_socket": "Location"
+      },
+      {
+        "from_node": "Five heights",
+        "from_socket": "Range",
+        "to_node": "Z locations",
+        "to_socket": "Z"
+      },
+      {
         "from_node": "Box",
         "from_socket": "Vers",
-        "to_node": "Bisect (NumPy)",
+        "to_node": "Bisect MK2",
         "to_socket": "vertices"
       },
       {
         "from_node": "Box",
         "from_socket": "Pols",
-        "to_node": "Bisect (NumPy)",
+        "to_node": "Bisect MK2",
         "to_socket": "edg_pol"
       },
       {
         "from_node": "Cut plane",
         "from_socket": "Matrices",
-        "to_node": "Bisect (NumPy)",
+        "to_node": "Bisect MK2",
         "to_socket": "cut_matrix"
       },
       {
-        "from_node": "Bisect (NumPy)",
+        "from_node": "Bisect MK2",
         "from_socket": "vertices",
         "to_node": "Result",
         "to_socket": "Vertices"
       },
       {
-        "from_node": "Bisect (NumPy)",
+        "from_node": "Bisect MK2",
         "from_socket": "edges",
         "to_node": "Result",
         "to_socket": "Edges"
       },
       {
-        "from_node": "Bisect (NumPy)",
+        "from_node": "Bisect MK2",
         "from_socket": "polygons",
         "to_node": "Result",
         "to_socket": "Polygons"

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Experimental Bisect (NumPy), intentionally separate from BMesh Bisect."""
+"""Bisect MK2 with a NumPy default and explicit BMesh alternative."""
 
 import bpy
 import numpy as np
@@ -10,15 +10,28 @@ from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode
 from sverchok.utils.mesh_functions import mesh_join
 from sverchok.utils.nodes_mixins.recursive_nodes import SvRecursiveNode
-from sverchok.utils.mesh.mesh_bisect_numpy import bisect_mesh, PreparedBisectMesh
+from sverchok.utils.mesh.mesh_bisect_numpy import (
+    bisect_mesh, PreparedBisectMesh, BisectResult)
 
 
-class SvBisectNpNode(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
-    """Triggers: bisect numpy plane cut; Tooltip: Bisect a surface mesh without BMesh"""
-    bl_idname = 'SvBisectNpNode'
-    bl_label = 'Bisect (NumPy)'
+class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
+    """Triggers: bisect numpy plane cut; Tooltip: Cut a mesh with an infinite plane"""
+    bl_idname = 'SvBisectNodeMK2'
+    bl_label = 'Bisect'
     bl_icon = 'MOD_BOOLEAN'
     sv_icon = 'SV_BISECT'
+
+    implementation: EnumProperty(
+        name='Implementation', description='Geometry engine; topology and ordering may differ',
+        items=[('NUMPY', 'NumPy', 'Vectorized NumPy mesh clipping'),
+               ('BMESH', 'BMesh', 'Blender BMesh clipping')],
+        default='NUMPY', update=updateNode)
+
+    def migrate_from(self, old_node):
+        if old_node.bl_idname == 'SvBisectNode':
+            # New nodes default to NumPy. An explicit replacement of a legacy
+            # node starts with BMesh to minimize unexpected topology changes.
+            self.implementation = 'BMESH'
 
     inner: BoolProperty(
         name='Inner', description='Remove the negative side of the cutting plane',
@@ -66,6 +79,7 @@ class SvBisectNpNode(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
                 (self.inputs[1], self.outputs[2])]
 
     def draw_buttons(self, context, layout):
+        layout.prop(self, 'implementation', text='')
         col = layout.column(align=True)
         col.label(text='Remove:')
         row = col.row(align=True)
@@ -85,9 +99,10 @@ class SvBisectNpNode(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
         row = layout.row(align=True)
         row.prop(self, 'out_np', index=0, text='Vertices', toggle=True)
         row.prop(self, 'out_np', index=1, text='Edges', toggle=True)
-        layout.label(text='NumPy core; no BMesh used')
+        layout.label(text='Engine choice may change topology and indices')
 
     def rclick_menu(self, context, layout):
+        layout.prop_menu_enum(self, 'implementation', text='Implementation')
         layout.prop_menu_enum(self, 'list_match', text='List Match')
         if not self.slice_mode:
             layout.prop_menu_enum(self, 'correct_output')
@@ -109,6 +124,23 @@ class SvBisectNpNode(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
         pno = Vector((0.0, 0.0, 1.0)) @ cut_mat.to_3x3().transposed()
         options = dict(clear_inner=self.inner, clear_outer=self.outer,
                        fill=self.fill, threshold=self.threshold)
+        if self.implementation == 'BMESH':
+            # Keep the original clipping operation and index update order.
+            # Import the legacy helper only when the alternative is selected.
+            from sverchok.old_nodes.bisect import bisect_bmesh
+            from sverchok.utils.sv_bmesh_utils import bmesh_from_pydata
+            geometry = list(edge_pol)
+            edges = [list(g) for g in geometry if len(g) == 2]
+            faces = [list(g) for g in geometry if len(g) >= 3]
+            bm = bmesh_from_pydata(vertices, edges, faces)
+            try:
+                # The original node runs bisect on a BMesh copy.
+                v, e, f = bisect_bmesh(bm.copy(), pp, pno, self.outer,
+                                       self.inner, self.fill, self.threshold)
+            finally:
+                bm.free()
+            return BisectResult(np.asarray(v, dtype=np.float64).reshape(-1, 3),
+                                np.asarray(e, dtype=np.int64).reshape(-1, 2), f)
         if prepared is not None:
             return prepared.bisect(pp, pno, **options)
         return bisect_mesh(vertices, edge_pol, pp, pno, **options)
@@ -133,7 +165,8 @@ class SvBisectNpNode(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
                 if not hasattr(cut_mats, '__len__'):
                     cut_mats = list(cut_mats)
                 prepared = (PreparedBisectMesh(vertices, edge_pol)
-                            if len(cut_mats) > 1 else None)
+                            if self.implementation == 'NUMPY' and len(cut_mats) > 1
+                            else None)
                 for mat in cut_mats:
                     result = self._bisect(vertices, edge_pol, mat, prepared)
                     if self.remove_empty and not len(result.vertices):
@@ -167,8 +200,8 @@ class SvBisectNpNode(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
 
 
 def register():
-    bpy.utils.register_class(SvBisectNpNode)
+    bpy.utils.register_class(SvBisectNodeMK2)
 
 
 def unregister():
-    bpy.utils.unregister_class(SvBisectNpNode)
+    bpy.utils.unregister_class(SvBisectNodeMK2)

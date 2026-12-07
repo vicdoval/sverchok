@@ -2,14 +2,14 @@
   "export_version": "1.0",
   "main_tree": {
     "nodes": {
-      "Box": {
+      "Closed torus": {
         "attributes": {
           "location": [
             0,
             160
           ],
           "width": 180,
-          "label": "Box",
+          "label": "Closed torus",
           "color": [
             0,
             0.5,
@@ -18,57 +18,97 @@
           "use_custom_color": true
         },
         "properties": {
-          "Size": 2
+          "torus_R": 2,
+          "torus_eR": 2.5999999046325684,
+          "torus_iR": 1.399999976158142,
+          "torus_r": 0.6000000238418579,
+          "torus_n1": 48,
+          "torus_n2": 17
         },
         "inputs": {
-          "Size": {
+          "R": {
             "bl_idname": "SvStringsSocket",
-            "name": "Size",
+            "name": "R",
             "properties": {
-              "prop_name": "Size"
+              "prop_name": "torus_R"
             }
           },
-          "Divx": {
+          "r": {
             "bl_idname": "SvStringsSocket",
-            "name": "Divx",
+            "name": "r",
             "properties": {
-              "prop_name": "Divx"
+              "prop_name": "torus_r"
             }
           },
-          "Divy": {
+          "n1": {
             "bl_idname": "SvStringsSocket",
-            "name": "Divy",
+            "name": "n1",
             "properties": {
-              "prop_name": "Divy"
+              "prop_name": "torus_n1"
             }
           },
-          "Divz": {
+          "n2": {
             "bl_idname": "SvStringsSocket",
-            "name": "Divz",
+            "name": "n2",
             "properties": {
-              "prop_name": "Divz"
+              "prop_name": "torus_n2"
             }
           },
-          "Matrix": {
-            "bl_idname": "SvMatrixSocket",
-            "name": "Matrix"
+          "rP": {
+            "bl_idname": "SvStringsSocket",
+            "name": "rP",
+            "properties": {
+              "prop_name": "torus_rP"
+            }
+          },
+          "sP": {
+            "bl_idname": "SvStringsSocket",
+            "name": "sP",
+            "properties": {
+              "prop_name": "torus_sP"
+            }
+          },
+          "rE": {
+            "bl_idname": "SvStringsSocket",
+            "name": "rE",
+            "properties": {
+              "prop_name": "torus_rE"
+            }
+          },
+          "sE": {
+            "bl_idname": "SvStringsSocket",
+            "name": "sE",
+            "properties": {
+              "prop_name": "torus_sE"
+            }
+          },
+          "sT": {
+            "bl_idname": "SvStringsSocket",
+            "name": "sT",
+            "properties": {
+              "prop_name": "torus_sT"
+            }
           }
         },
         "outputs": {
-          "Vers": {
+          "Vertices": {
             "bl_idname": "SvVerticesSocket",
-            "name": "Vers"
+            "name": "Vertices"
           },
-          "Edgs": {
+          "Edges": {
             "bl_idname": "SvStringsSocket",
-            "name": "Edgs"
+            "name": "Edges"
           },
-          "Pols": {
+          "Polygons": {
             "bl_idname": "SvStringsSocket",
-            "name": "Pols"
+            "name": "Polygons"
+          },
+          "Normals": {
+            "bl_idname": "SvVerticesSocket",
+            "name": "Normals"
           }
         },
-        "bl_idname": "SvBoxNodeMk2"
+        "bl_idname": "SvTorusNodeMK2"
       },
       "Cut plane": {
         "attributes": {
@@ -78,6 +118,13 @@
           ],
           "width": 180,
           "label": "Cut plane"
+        },
+        "properties": {
+          "location_": [
+            0,
+            0,
+            0.13699999451637268
+          ]
         },
         "inputs": {
           "Location": {
@@ -157,107 +204,18 @@
         },
         "bl_idname": "SvMatrixInNodeMK4"
       },
-      "Five heights": {
-        "attributes": {
-          "location": [
-            -250,
-            -140
-          ],
-          "width": 180,
-          "label": "Five heights"
-        },
-        "properties": {
-          "range_mode": "RANGE_COUNT",
-          "current_mode": "RANGE_COUNT",
-          "start_float": -0.800000011920929,
-          "stop_float": 0.800000011920929,
-          "count_": 5
-        },
-        "inputs": {
-          "Start": {
-            "bl_idname": "SvStringsSocket",
-            "name": "Start",
-            "properties": {
-              "prop_name": "start_float"
-            }
-          },
-          "Step": {
-            "bl_idname": "SvStringsSocket",
-            "name": "Step",
-            "properties": {
-              "prop_name": "stop_float",
-              "label": "stop"
-            }
-          },
-          "Stop": {
-            "bl_idname": "SvStringsSocket",
-            "name": "Stop",
-            "properties": {
-              "prop_name": "count_",
-              "label": "count"
-            }
-          }
-        },
-        "outputs": {
-          "Range": {
-            "bl_idname": "SvStringsSocket",
-            "name": "Range"
-          }
-        },
-        "bl_idname": "SvGenNumberRange"
-      },
-      "Z locations": {
-        "attributes": {
-          "location": [
-            0,
-            -140
-          ],
-          "width": 180,
-          "label": "Z locations"
-        },
-        "inputs": {
-          "X": {
-            "bl_idname": "SvStringsSocket",
-            "name": "X",
-            "properties": {
-              "prop_name": "x_"
-            }
-          },
-          "Y": {
-            "bl_idname": "SvStringsSocket",
-            "name": "Y",
-            "properties": {
-              "prop_name": "y_"
-            }
-          },
-          "Z": {
-            "bl_idname": "SvStringsSocket",
-            "name": "Z",
-            "properties": {
-              "prop_name": "z_"
-            }
-          }
-        },
-        "outputs": {
-          "Vectors": {
-            "bl_idname": "SvVerticesSocket",
-            "name": "Vectors"
-          }
-        },
-        "bl_idname": "GenVectorsNode"
-      },
-      "Bisect (NumPy)": {
+      "Bisect MK2": {
         "attributes": {
           "location": [
             510,
             160
           ],
           "width": 180,
-          "label": "Bisect (NumPy)"
+          "label": "Bisect MK2"
         },
         "properties": {
           "inner": true,
-          "outer": true
+          "fill": true
         },
         "inputs": {
           "vertices": {
@@ -298,7 +256,7 @@
             "name": "polygons"
           }
         },
-        "bl_idname": "SvBisectNpNode"
+        "bl_idname": "SvBisectNodeMK2"
       },
       "Result": {
         "attributes": {
@@ -378,49 +336,37 @@
     },
     "links": [
       {
-        "from_node": "Z locations",
-        "from_socket": "Vectors",
-        "to_node": "Cut plane",
-        "to_socket": "Location"
-      },
-      {
-        "from_node": "Five heights",
-        "from_socket": "Range",
-        "to_node": "Z locations",
-        "to_socket": "Z"
-      },
-      {
-        "from_node": "Box",
-        "from_socket": "Vers",
-        "to_node": "Bisect (NumPy)",
+        "from_node": "Closed torus",
+        "from_socket": "Vertices",
+        "to_node": "Bisect MK2",
         "to_socket": "vertices"
       },
       {
-        "from_node": "Box",
-        "from_socket": "Pols",
-        "to_node": "Bisect (NumPy)",
+        "from_node": "Closed torus",
+        "from_socket": "Polygons",
+        "to_node": "Bisect MK2",
         "to_socket": "edg_pol"
       },
       {
         "from_node": "Cut plane",
         "from_socket": "Matrices",
-        "to_node": "Bisect (NumPy)",
+        "to_node": "Bisect MK2",
         "to_socket": "cut_matrix"
       },
       {
-        "from_node": "Bisect (NumPy)",
+        "from_node": "Bisect MK2",
         "from_socket": "vertices",
         "to_node": "Result",
         "to_socket": "Vertices"
       },
       {
-        "from_node": "Bisect (NumPy)",
+        "from_node": "Bisect MK2",
         "from_socket": "edges",
         "to_node": "Result",
         "to_socket": "Edges"
       },
       {
-        "from_node": "Bisect (NumPy)",
+        "from_node": "Bisect MK2",
         "from_socket": "polygons",
         "to_node": "Result",
         "to_socket": "Polygons"

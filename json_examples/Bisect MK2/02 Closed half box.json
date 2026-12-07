@@ -157,14 +157,18 @@
         },
         "bl_idname": "SvMatrixInNodeMK4"
       },
-      "Bisect (NumPy)": {
+      "Bisect MK2": {
         "attributes": {
           "location": [
             510,
             160
           ],
           "width": 180,
-          "label": "Bisect (NumPy)"
+          "label": "Bisect MK2"
+        },
+        "properties": {
+          "inner": true,
+          "fill": true
         },
         "inputs": {
           "vertices": {
@@ -205,7 +209,7 @@
             "name": "polygons"
           }
         },
-        "bl_idname": "SvBisectNpNode"
+        "bl_idname": "SvBisectNodeMK2"
       },
       "Result": {
         "attributes": {
@@ -287,35 +291,35 @@
       {
         "from_node": "Box",
         "from_socket": "Vers",
-        "to_node": "Bisect (NumPy)",
+        "to_node": "Bisect MK2",
         "to_socket": "vertices"
       },
       {
         "from_node": "Box",
         "from_socket": "Pols",
-        "to_node": "Bisect (NumPy)",
+        "to_node": "Bisect MK2",
         "to_socket": "edg_pol"
       },
       {
         "from_node": "Cut plane",
         "from_socket": "Matrices",
-        "to_node": "Bisect (NumPy)",
+        "to_node": "Bisect MK2",
         "to_socket": "cut_matrix"
       },
       {
-        "from_node": "Bisect (NumPy)",
+        "from_node": "Bisect MK2",
         "from_socket": "vertices",
         "to_node": "Result",
         "to_socket": "Vertices"
       },
       {
-        "from_node": "Bisect (NumPy)",
+        "from_node": "Bisect MK2",
         "from_socket": "edges",
         "to_node": "Result",
         "to_socket": "Edges"
       },
       {
-        "from_node": "Bisect (NumPy)",
+        "from_node": "Bisect MK2",
         "from_socket": "polygons",
         "to_node": "Result",
         "to_socket": "Polygons"

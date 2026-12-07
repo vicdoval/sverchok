@@ -80,6 +80,7 @@ class SvBisectNode(
     bl_label = 'Bisect'
     bl_icon = 'OUTLINER_OB_EMPTY'
     sv_icon = 'SV_BISECT'
+    replacement_nodes = [('SvBisectNodeMK2', None, None)]
 
     build_bmesh = True
     bmesh_inputs = [0, 1]

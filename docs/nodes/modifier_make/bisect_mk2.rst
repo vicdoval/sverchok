@@ -1,10 +1,12 @@
-Bisect (NumPy)
-==============
+Bisect
+======
 
-**Experimental alternative to the existing Bisect (BMesh) node.** Both nodes
-remain available, with separate identifiers. This node runs its geometry
-algorithm in NumPy without ``bpy``, ``bmesh`` or ``mathutils``; those are used
-only by the node frontend to interpret Blender's cutting matrix.
+**MK2** defaults to NumPy. The previous Bisect node is retained in
+``old_nodes`` with its original identifier and algorithm, so saved trees
+retain their original behavior. New nodes can explicitly select BMesh.
+The NumPy geometry core does not depend on ``bpy``, ``bmesh`` or ``mathutils``.
+The following geometry descriptions apply to the NumPy engine unless
+otherwise noted.
 
 Functionality
 -------------
@@ -39,6 +41,9 @@ Outputs
 Parameters
 ----------
 
+* **Implementation:** NumPy (default) or BMesh. Changing the engine can
+  change element ordering, indices and topology. Replacing a legacy node
+  through Replace Node initially selects BMesh.
 * **Inner / Outer:** control which half-spaces are removed.
 * **Fill:** cap closed section loops when exactly one side is removed.
   Nested contours preserve holes using triangulated caps; simple isolated
@@ -64,8 +69,9 @@ Limitations
   differs from some legacy Bisect + Fill configurations.
 * Very near-degenerate geometry and non-manifold input can produce different
   topology from BMesh. Face/edge ordering is not expected to match BMesh.
-* This separate node does not replace the existing Bisect node.
-  Compare both visual output and performance before deciding on migration.
+* BMesh is the explicit legacy algorithm alternative. It does not silently
+  fall back to NumPy or guarantee NumPy's cap winding or hole behavior.
+  Compare both visual output and performance before changing engines.
 
 Examples
 --------
@@ -103,8 +109,8 @@ Python lists. No Numba installation is required.
 Reproducible JSON examples
 --------------------------
 
-Open **Examples > Bisect NumPy** in Sverchok, or import the four native
-JSON files from ``json_examples/Bisect NumPy/``: Split box, Closed half box,
+Open **Examples > Bisect MK2** in Sverchok, or import the four native
+JSON files from ``json_examples/Bisect MK2/``: Split box, Closed half box,
 Multiple sections, and Hollow torus.
 
 The example generator can recreate the four trees and import them into fresh
@@ -124,7 +130,7 @@ JSON import command.
 Benchmark
 ---------
 
-Compare both nodes in one tree with identical inputs, **Inner**, **Outer**,
+Compare two copies of the node with different implementations and identical inputs, **Inner**, **Outer**,
 **Fill**, **Threshold**, and **Per Object** settings. Enable Sverchok's per-node
 timing display, and measure after a warm-up. Alternatively run the isolated
 Blender benchmark from the repository root:

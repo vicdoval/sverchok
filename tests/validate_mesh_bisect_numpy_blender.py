@@ -18,6 +18,10 @@ from mathutils import Matrix
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT.parent))
 import sverchok
+from sverchok import old_nodes
+from sverchok.utils.sv_bmesh_utils import bmesh_from_pydata
+from sverchok.utils.sv_json_export import JSONExporter
+from sverchok.utils.sv_json_import import JSONImporter
 
 V = [(-1,-1,-1), (1,-1,-1), (1,1,-1), (-1,1,-1),
      (-1,-1,1), (1,-1,1), (1,1,1), (-1,1,1)]
@@ -30,8 +34,43 @@ assert bpy.context.preferences.addons.get('sverchok') is not None
 try:
     tree = bpy.data.node_groups.new('Bisect NumPy smoke', 'SverchCustomTreeType')
     try:
+        assert old_nodes.is_old('SvBisectNode')
+        assert not old_nodes.is_old('SvBisectNodeMK2')
+        old_nodes.register_old('SvBisectNode')
         legacy = tree.nodes.new('SvBisectNode')
-        candidate = tree.nodes.new('SvBisectNpNode')
+        candidate = tree.nodes.new('SvBisectNodeMK2')
+        assert candidate.implementation == 'NUMPY'
+        assert legacy.replacement_nodes[0][0] == 'SvBisectNodeMK2'
+        candidate.migrate_from(legacy)
+        assert candidate.implementation == 'BMESH'
+        # Exact legacy geometry and index order with the BMesh alternative.
+        bm = bmesh_from_pydata(V, [], F)
+        try:
+            for inner,outer,fill in ((False,False,False),(True,False,False),
+                                     (False,True,True),(True,False,True),
+                                     (True,True,False)):
+                for n in (legacy,candidate):
+                    n.inner,n.outer,n.fill = inner,outer,fill
+                mats = [Matrix.Identity(4),Matrix.Translation((0,0,.137))]
+                expected = legacy.process_data([[bm],[mats]])
+                actual = candidate.process_data([[V],[F],[mats]])
+                for a,b in zip(expected,actual):
+                    assert [list(map(list,g)) for g in a] == [list(map(list,g)) for g in b]
+        finally:
+            bm.free()
+        # A saved original node must still import as the original ID, not MK2.
+        exported = JSONExporter.get_tree_structure(tree)
+        restored = bpy.data.node_groups.new('Bisect legacy compatibility','SverchCustomTreeType')
+        try:
+            importer = JSONImporter(exported)
+            importer.import_into_tree(restored)
+            assert not importer.has_fails, importer.fail_massage
+            assert restored.nodes[legacy.name].bl_idname == 'SvBisectNode'
+            assert restored.nodes[candidate.name].implementation == 'BMESH'
+        finally:
+            bpy.data.node_groups.remove(restored)
+        candidate.implementation = 'NUMPY'
+        candidate.inner = candidate.outer = candidate.fill = False
         for node in (legacy, candidate):
             assert [sock.name for sock in node.inputs] == ['vertices', 'edg_pol', 'cut_matrix']
             assert [sock.name for sock in node.outputs] == ['vertices', 'edges', 'polygons']
