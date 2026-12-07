@@ -298,3 +298,54 @@ class InsetFacesTests(SverchokTestCase):
             compiled = inset_special_np(*args, zero_mode='FAN', use_numba=True)
             np.testing.assert_allclose(compiled[0], result[0], atol=1e-12)
             self.assertEqual(compiled[1:], result[1:])
+
+
+    def test_numba_degenerate_geometry(self):
+        from sverchok.dependencies import numba
+        if numba is None:
+            self.skipTest("Numba unavailable")
+        vertices = np.array([[0., 0., 0.], [1., 0., 0.], [2., 0., 0.],
+                             [2., 1., 0.], [0., 1., 0.]])
+        faces = [[0, 1, 2, 3, 4], [0, 0, 3, 4], [0, 1, 2], [0, 0, 0]]
+        for mode in ('CENTER', 'SIDES', 'MATRIX'):
+            for concave in (False, True):
+                args = (vertices, faces, [.2, 0., -.1, .3], [.2],
+                        [False], [True], [], [np.eye(4)])
+                kw = dict(offset_mode=mode, zero_mode='FAN',
+                          concave_support=concave, output_old_face_id=True,
+                          output_old_v_id=True, output_pols_groups=True,
+                          output_new_verts_mask=True)
+                # Degenerate Sides inputs can produce NaN in the legacy
+                # algorithm. Preserve the behavior rather than silently
+                # changing the geometric construction.
+                with np.errstate(divide='ignore', invalid='ignore'):
+                    expected = inset_special_np(*args, **kw)
+                    for backend in (True, 'parallel'):
+                        actual = inset_special_np(*args, use_numba=backend, **kw)
+                        np.testing.assert_allclose(actual[0], expected[0],
+                                                   atol=1e-10, equal_nan=True)
+                        self.assertEqual(actual[1:], expected[1:])
+
+    def test_numba_invalid_buffers(self):
+        from sverchok.dependencies import numba
+        if numba is None:
+            self.skipTest("Numba unavailable")
+        from sverchok.utils.mesh.inset_faces_numba import inset_center_packed
+        verts = np.array([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]])
+        args = [verts, [[0, 1, 2]], np.array([.5]), np.array([0.]),
+                np.array([False]), np.array([True]), np.empty((0, 3)),
+                'SKIP', False, False, False, False]
+        for pos, invalid in ((0, verts[:, :2]), (2, np.empty(0)),
+                             (3, np.empty(0)), (4, np.empty(0, dtype=bool)),
+                             (5, np.empty(0, dtype=bool)), (6, np.ones((1, 2)))):
+            bad = args.copy()
+            bad[pos] = invalid
+            with self.assertRaises(ValueError):
+                inset_center_packed(*bad)
+        with self.assertRaises(ValueError):
+            inset_center_packed(*args, matrices=np.zeros((1, 3, 3)))
+        for face in ([0, 1, 3], [0, 1, -4]):
+            bad = args.copy()
+            bad[1] = [face]
+            with self.assertRaises(IndexError):
+                inset_center_packed(*bad)
