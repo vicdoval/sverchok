@@ -5,7 +5,7 @@ from time import perf_counter
 import addon_utils
 addon_utils.enable('sverchok', default_set=True)
 from sverchok.utils.mesh.separate_loose_mesh import separate_loose_mesh
-from sverchok.utils.mesh.separate_loose_mesh_mk2 import separate_mesh, resolve_backend
+from sverchok.utils.mesh.separate_loose_mesh_mk2 import separate_mesh, separate_mesh_selected, resolve_backend
 
 
 def grid(n):
@@ -59,3 +59,11 @@ for name, (v, e, p) in [('grid-small', grid(16)), ('grid-large', grid(160)),
         result, first, warm = timed(lambda: separate_mesh(v, e, p, backend=backend))
         assert result == reference
         print(f'SEPARATE_LOOSE_BENCHMARK {name} {backend} {len(v)} {len(e)} {len(p)} {len(result[0])} {first:.3f} {warm:.3f}', flush=True)
+        for mode, mask in [('geometry', (True, True, True, False, False, False)),
+                           ('vertex-index', (False, False, False, True, False, False)),
+                           ('count', (False,)*6)]:
+            selected, first, warm = timed(lambda: separate_mesh_selected(
+                v, e, p, backend=backend, outputs=mask))
+            assert selected == (tuple(x if want else [] for x, want in zip(reference, mask)),
+                                len(reference[0]))
+            print(f'SEPARATE_LOOSE_BENCHMARK {name} {backend}-{mode} {len(v)} {len(e)} {len(p)} {len(reference[0])} {first:.3f} {warm:.3f}', flush=True)

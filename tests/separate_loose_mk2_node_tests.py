@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import os
-import bpy
+from sverchok.core.socket_data import sv_set_socket
 from sverchok import old_nodes
 from sverchok.utils.testing import EmptyTreeTestCase
 from sverchok.utils.mesh.separate_loose_mesh_mk2 import resolve_backend
@@ -35,9 +35,6 @@ class SeparateLooseNodeTests(EmptyTreeTestCase):
             self.tree.links.new(node.outputs[name], index_sink.inputs[dest])
         self.tree.links.new(node.outputs['Mesh Index'], mesh_sink.inputs['Edges'])
         v = [(i, 0, 0) for i in range(6)]
-        source.outputs['Vertices'].sv_set([v, v])
-        source.outputs['Edges'].sv_set([[[0, 2], [4, 5]]])
-        source.outputs['Polygons'].sv_set([[[2, 1, 0]], []])
         expected = [
             [[v[0], v[1], v[2]], [v[3]], v[4:],
              [v[0], v[2]], [v[1]], [v[3]], v[4:]],
@@ -49,9 +46,14 @@ class SeparateLooseNodeTests(EmptyTreeTestCase):
             [[0], [0], [0], [1], [1], [1], [1]]]
         for backend in ('PYTHON', 'NUMPY', 'NUMBA'):
             node.backend = backend
+            # The scheduler normally copies output data into the input cache.
+            # Direct process() calls must seed that cache after property updates.
+            sv_set_socket(node.inputs['Vertices'], [v, v])
+            sv_set_socket(node.inputs['Edges'], [[[0, 2], [4, 5]]])
+            sv_set_socket(node.inputs['Polygons'], [[[2, 1, 0]], []])
             node.process()
             self.assertEqual([s.sv_get(deepcopy=False) for s in node.outputs], expected)
-        source.outputs['Vertices'].sv_set([])
+        sv_set_socket(node.inputs['Vertices'], [])
         node.process()
         self.assertEqual([s.sv_get(deepcopy=False) for s in node.outputs], [[]]*7)
 
@@ -63,8 +65,20 @@ class SeparateLooseNodeTests(EmptyTreeTestCase):
         self.tree.links.new(node.outputs['Edges'], sink.inputs['Edges'])
         self.tree.links.new(node.outputs['Polygons'], sink.inputs['Polygons'])
         v = [(0, 0, 0), (1, 0, 0)]
-        source.outputs['Vertices'].sv_set([v])
+        sv_set_socket(node.inputs['Vertices'], [v])
         node.process()
-        self.assertEqual(node.outputs['Vertices'].sv_get(), [[v[0]], [v[1]]])
+        self.assertEqual(node.outputs['Vertices'].sv_get(deepcopy=False), [[v[0]], [v[1]]])
         self.assertEqual(node.outputs['Edges'].sv_get(), [[], []])
         self.assertEqual(node.outputs['Polygons'].sv_get(), [[], []])
+
+    def test_only_mesh_index_linked(self):
+        source, node, sink = [
+            self.tree.nodes.new('SvSeparateMeshNodeMk2') for _ in range(3)]
+        self.tree.links.new(source.outputs['Vertices'], node.inputs['Vertices'])
+        self.tree.links.new(source.outputs['Edges'], node.inputs['Edges'])
+        self.tree.links.new(node.outputs['Mesh Index'], sink.inputs['Edges'])
+        sv_set_socket(node.inputs['Vertices'], [[(0, 0, 0), (1, 0, 0), (2, 0, 0)],
+                                               [(3, 0, 0)]])
+        sv_set_socket(node.inputs['Edges'], [[[0, 2]], []])
+        node.process()
+        self.assertEqual(node.outputs['Mesh Index'].sv_get(), [[0], [0], [1]])

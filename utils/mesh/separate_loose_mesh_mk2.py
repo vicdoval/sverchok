@@ -127,43 +127,91 @@ def _labels(count, edges, polygons, backend):
 
 
 def separate_mesh(vertices, edges=(), polygons=(), *, backend='PYTHON'):
-    """Return six aligned lists of parts: vertices, edges, polygons and
-    their respective original vertex, edge and polygon indices.
+    """Return all six aligned lists: V, E, P and their original indices.
 
     Explicit edges and polygon incidence jointly define connectivity.
     Isolated vertices become singleton parts. No implicit edges are emitted.
     Parts and their vertices are ordered by original vertex index; topology
     rows preserve input order, duplicates and winding. Inputs are not mutated.
     """
+    result, _ = separate_mesh_selected(vertices, edges, polygons, backend=backend)
+    return result
+
+
+def _copy_vertex(vertex):
+    # Independent coordinate rows; ndarray rows become normal lists.
+    return vertex if isinstance(vertex, tuple) else list(vertex)
+
+
+def separate_mesh_selected(vertices, edges=(), polygons=(), *, backend='PYTHON',
+                           outputs=(True,)*6):
+    """Return (six outputs, part count); unrequested outputs are empty lists.
+
+    Connectivity and validation always use both types of topology. Only
+    requested data is reconstructed, even when only the part count is needed.
+    """
+    want_v, want_e, want_p, want_vi, want_ei, want_pi = outputs
     count = len(vertices)
     edges = _rows(edges, count, 2, 2)
     polygons = _rows(polygons, count, 3)
     labels = _labels(count, edges, polygons, resolve_backend(backend))
+    if not count:
+        return ([], [], [], [], [], []), 0
+
+    # In the frequent single-component case the vertex mapping is identity.
+    # Validation has already made independent topology rows.
+    single = (labels.count(0) == count if isinstance(labels, list)
+              else not labels.any())
+    if single:
+        return (
+            [[_copy_vertex(v) for v in vertices]] if want_v else [],
+            [[row for _, row in edges]] if want_e else [],
+            [[row for _, row in polygons]] if want_p else [],
+            [list(range(count))] if want_vi else [],
+            [[i for i, _ in edges]] if want_ei else [],
+            [[i for i, _ in polygons]] if want_pi else [],
+        ), 1
+
+    # Convert NumPy scalars once; Python indexing of ndarray scalars is
+    # relatively expensive during reconstruction.
+    if not isinstance(labels, list):
+        labels = labels.tolist()
     part_by_root = {}
-    part_of = [0] * count
-    local_of = [0] * count
+    need_local = want_e or want_p
+    need_parts = need_local or want_ei or want_pi
+    part_of = [0] * count if need_parts else None
+    local_of = [0] * count if need_local else None
+    sizes = [] if need_local else None
     vs, es, ps, vi, ei, pi = [], [], [], [], [], []
+    selected = tuple(out for out, want in zip((vs, es, ps, vi, ei, pi), outputs)
+                     if want)
     for i, root in enumerate(labels):
-        root = int(root)
         part = part_by_root.get(root)
         if part is None:
-            part = len(vs)
+            part = len(part_by_root)
             part_by_root[root] = part
-            vs.append([])
-            es.append([])
-            ps.append([])
-            vi.append([])
-            ei.append([])
-            pi.append([])
-        part_of[i] = part
-        local_of[i] = len(vi[part])
-        vi[part].append(i)
-        vertex = vertices[i]
-        # Independent coordinate rows; ndarray rows become normal lists.
-        vs[part].append(vertex if isinstance(vertex, tuple) else list(vertex))
-    for rows, topology, indices in ((edges, es, ei), (polygons, ps, pi)):
+            for out in selected:
+                out.append([])
+            if need_local:
+                sizes.append(0)
+        if need_parts:
+            part_of[i] = part
+        if need_local:
+            local_of[i] = sizes[part]
+            sizes[part] += 1
+        if want_vi:
+            vi[part].append(i)
+        if want_v:
+            vs[part].append(_copy_vertex(vertices[i]))
+    for rows, topology, indices, want_t, want_i in (
+            (edges, es, ei, want_e, want_ei),
+            (polygons, ps, pi, want_p, want_pi)):
+        if not (want_t or want_i):
+            continue
         for original_index, row in rows:
             part = part_of[row[0]]
-            topology[part].append([local_of[i] for i in row])
-            indices[part].append(original_index)
-    return vs, es, ps, vi, ei, pi
+            if want_t:
+                topology[part].append([local_of[i] for i in row])
+            if want_i:
+                indices[part].append(original_index)
+    return (vs, es, ps, vi, ei, pi), len(part_by_root)

@@ -4,6 +4,7 @@ import importlib.util
 import random
 import sys
 import unittest
+from itertools import product
 from pathlib import Path
 from unittest.mock import patch
 
@@ -123,6 +124,32 @@ class SeparateLooseMeshTests(unittest.TestCase):
         for backend in self.backends():
             self.assertEqual(kernel.separate_mesh(v, e, p, backend=backend), expected)
         self.assertEqual(e.tolist(), [[0, 2], [3, 4]])
+
+    def test_selected_outputs(self):
+        for v, e, p in ((vertices(6), [[0, 2], [4, 5]], [[2, 1, 0]]),
+                        (vertices(3), [[0, 2]], [[2, 1, 0]]),
+                        (vertices(3), [], []), ([], [], [])):
+            full = kernel.separate_mesh(v, e, p)
+            for backend in self.backends():
+                for mask in product((False, True), repeat=6):
+                    selected, count = kernel.separate_mesh_selected(
+                        v, e, p, backend=backend, outputs=mask)
+                    self.assertEqual(count, len(full[0]))
+                    self.assertEqual(selected, tuple(x if want else []
+                                                     for x, want in zip(full, mask)))
+
+    def test_unrequested_coordinates_are_not_read(self):
+        class CountOnly:
+            def __len__(self):
+                return 3
+            def __getitem__(self, index):
+                raise AssertionError('Coordinates should not be read')
+        for backend in self.backends():
+            result, count = kernel.separate_mesh_selected(
+                CountOnly(), [[0, 2]], backend=backend,
+                outputs=(False, False, False, True, False, False))
+            self.assertEqual(count, 2)
+            self.assertEqual(result[3], [[0, 2], [1]])
 
     def test_coordinates_are_not_aliased(self):
         v = [[0, 0, 0], [1, 0, 0]]

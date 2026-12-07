@@ -84,18 +84,21 @@ jobs:
         done
 
     - name: Benchmark Separate Loose backends in Blender
+      if: ${{ !cancelled() }}
       run: |
         set -o pipefail
         ./installation/blender/blender-softwaregl -b --factory-startup --python-exit-code 1 --python tests/separate_loose_mk2_benchmark.py | tee separate-loose-benchmark.log
         grep '^SEPARATE_LOOSE_BENCHMARK' separate-loose-benchmark.log >> "$GITHUB_STEP_SUMMARY"
 
     - name: Upload benchmark
+      if: ${{ !cancelled() }}
       uses: actions/upload-artifact@v4
       with:
         name: separate-loose-benchmark
         path: separate-loose-benchmark.log
 
     - name: Test it
+      if: ${{ !cancelled() }}
       run: |
         bash ./run_tests.sh
       env:

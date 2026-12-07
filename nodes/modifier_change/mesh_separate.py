@@ -22,7 +22,7 @@ from bpy.props import EnumProperty
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import zip_long_repeat, updateNode
 from sverchok.utils.nodes_mixins.sockets_config import ModifierNode
-from sverchok.utils.mesh.separate_loose_mesh_mk2 import separate_mesh, resolve_backend
+from sverchok.utils.mesh.separate_loose_mesh_mk2 import separate_mesh_selected, resolve_backend
 
 
 class SvSeparateMeshNodeMk2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
@@ -53,7 +53,8 @@ class SvSeparateMeshNodeMk2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
             layout.label(text='Using Python fallback')
 
     def process(self):
-        if not any(s.is_linked for s in self.outputs):
+        linked = tuple(s.is_linked for s in self.outputs)
+        if not any(linked):
             return
         vertices = self.inputs['Vertices'].sv_get(deepcopy=False, default=[])
         edges = self.inputs['Edges'].sv_get(deepcopy=False, default=[[]])
@@ -64,10 +65,12 @@ class SvSeparateMeshNodeMk2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
             for mesh_index, (v, e, p) in enumerate(zip_long_repeat(
                     vertices, edges if len(edges) else [[]],
                     polygons if len(polygons) else [[]])):
-                parts = separate_mesh(v, e, p, backend=backend)
+                parts, count = separate_mesh_selected(
+                    v, e, p, backend=backend, outputs=linked[:6])
                 for out, data in zip(result, parts):
                     out.extend(data)
-                result[-1].extend([[mesh_index] for _ in parts[0]])
+                if linked[-1]:
+                    result[-1].extend([[mesh_index] for _ in range(count)])
         for socket, data in zip(self.outputs, result):
             if socket.is_linked:
                 socket.sv_set(data)
