@@ -23,6 +23,7 @@ import bmesh.ops
 from sverchok.utils.nodes_mixins.sockets_config import ModifierNode
 
 from sverchok.node_tree import SverchCustomTreeNode
+from sverchok.utils.nodes_mixins.mesh_socket import SvMeshSocketMixin, mesh_input_mode_property, mesh_output_mode_property
 from sverchok.data_structure import updateNode, match_long_repeat, repeat_last_for_length, ensure_nesting_level, get_data_nesting_level
 from sverchok.utils.sv_bmesh_utils import bmesh_from_pydata, pydata_from_bmesh
 
@@ -46,7 +47,7 @@ def get_bevel_verts(bm, mask):
     return b_verts
 
 
-class SvBevelNodeMK2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
+class SvBevelNodeMK2(SvMeshSocketMixin, ModifierNode, SverchCustomTreeNode, bpy.types.Node):
     """
     Triggers: Bevel, Round, Smooth
     Tooltip: Bevel vertices, edges and faces. Create rounded corners.
@@ -197,6 +198,23 @@ class SvBevelNodeMK2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         pass
 
 
+    mesh_component_inputs = ('vertices', 'edges', 'polygons')
+    mesh_component_outputs = mesh_component_inputs
+    mesh_input_mode: mesh_input_mode_property()
+    mesh_output_mode: mesh_output_mode_property()
+
+    def sv_update(self):
+        self.sync_mesh_inputs()
+        self.sync_mesh_outputs()
+        super().sv_update()
+
+    @property
+    def sv_internal_links(self):
+        links = super().sv_internal_links
+        if 'Mesh' in self.inputs and 'Mesh' in self.outputs:
+            links.append((self.inputs['Mesh'], self.outputs['Mesh']))
+        return links
+
     def sv_init(self, context):
         si, so = self.inputs.new, self.outputs.new
         self.inputs.new('SvVerticesSocket', 'vertices')
@@ -235,6 +253,8 @@ class SvBevelNodeMK2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         self.outputs['polygons'].label = "Polygons"
 
         self.mode_change(context)
+        self.init_mesh_input()
+        self.init_mesh_output()
 
     def draw_buttons(self, context, layout):
         layout.prop(self, "vertexOnly")
@@ -243,6 +263,8 @@ class SvBevelNodeMK2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         layout.prop(self, "offset_mode", expand=True)
 
     def draw_buttons_ext(self, context, layout):
+        layout.prop(self, 'mesh_input_mode')
+        layout.prop(self, 'mesh_output_mode')
         self.draw_buttons(context, layout)
         layout.prop(self, "loop_slide")
         layout.label(text="Miter type:")
@@ -250,9 +272,8 @@ class SvBevelNodeMK2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         layout.prop(self, 'miter_outer')
 
     def get_socket_data(self):
-        vertices = self.inputs['vertices'].sv_get(default=[[]], deepcopy=False)
-        edges = self.inputs['edges'].sv_get(default=[[]], deepcopy=False)
-        faces = self.inputs['polygons'].sv_get(default=[[]], deepcopy=False)
+        vertices, edges, faces = self.read_geometry_components(
+            defaults=([[]], [[]], [[]]), flatten=True)
         if 'FaceData' in self.inputs:
             face_data = self.inputs['FaceData'].sv_get(default=[[]], deepcopy=False)
         else:
@@ -298,9 +319,14 @@ class SvBevelNodeMK2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
 
     def process(self):
 
-        if not (self.inputs[0].is_linked and (self.inputs[2].is_linked or self.inputs[1].is_linked)):
+        if not (self.uses_mesh_input() or
+                (self.inputs[0].is_linked and (self.inputs[2].is_linked or self.inputs[1].is_linked))):
             return
-        if not any(self.outputs[name].is_linked for name in ['vertices', 'edges', 'polygons', 'NewPolys']):
+        if not any(s.is_linked for s in self.outputs):
+            return
+        if self.uses_mesh_input() and not self.inputs['Mesh'].sv_get(deepcopy=False, default=[]):
+            for socket in self.outputs:
+                socket.sv_set([])
             return
 
         verts_out = []
@@ -630,9 +656,7 @@ class SvBevelNodeMK2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
             face_data_out.append(face_data1_out)
             pass
 
-        self.outputs['vertices'].sv_set(verts_out)
-        self.outputs['edges'].sv_set(edges_out)
-        self.outputs['polygons'].sv_set(faces_out)
+        self.write_geometry_components(verts_out, edges_out, faces_out)
         if 'FaceData' in self.outputs:
             self.outputs['FaceData'].sv_set(face_data_out)
         self.outputs['NewPolys'].sv_set(result_bevel_faces)
