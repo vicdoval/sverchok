@@ -204,3 +204,54 @@ class InsetFacesTests(SverchokTestCase):
                         self.assertEqual(actual[1:], expected[1:])
         finally:
             numba.set_num_threads(previous)
+
+
+    def test_auto_selection_and_fallback(self):
+        from unittest.mock import patch
+        from sverchok.utils.mesh.inset_faces import select_inset_backend
+        self.assertIs(select_inset_backend(100000, 4, False), False)
+        self.assertIs(select_inset_backend(100000, 1), True)
+        self.assertIs(select_inset_backend(19999, 4), True)
+        self.assertEqual(select_inset_backend(20000, 4), 'parallel')
+        self.assertIs(select_inset_backend(20000, 8), True)
+        args = ([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+                [[0, 1, 2]], [.5], [.1], [False], [True], [], [])
+        expected = inset_special_np(*args)
+        with patch('sverchok.dependencies.numba', None):
+            self.assertEqual(inset_special_np(*args, use_numba='auto'), expected)
+        actual = inset_special_np(*args, use_numba='auto')
+        np.testing.assert_allclose(actual[0], expected[0], atol=1e-12)
+        self.assertEqual(actual[1:], expected[1:])
+
+    def test_dense_polygon_outputs(self):
+        vertices = np.array([[0., 0., 0.], [2., 0., 0.], [2., 2., .2],
+                             [0., 2., 0.], [0., 1., 2.]])
+        for faces in (np.array([[0, 1, 2, 3], [3, 2, 1, 0]]),
+                      [[0, 1, 2, 3], [0, 1, 4]]):
+            for rates, zero_mode, ignores, inners in (
+                ([.5], 'SKIP', [False], [True]),
+                ([0.], 'FAN', [False], [True]),
+                ([.5, 0.], 'FAN', [False], [True]),
+                ([.5], 'SKIP', [False, True], [False]),
+                ([0.], 'SKIP', [False], [True])):
+                for backend in (False, True, 'parallel', 'auto'):
+                    args = (vertices, faces, rates, [.2], ignores, inners, [], [])
+                    kw = dict(use_numba=backend, zero_mode=zero_mode,
+                              output_old_face_id=True, output_old_v_id=True,
+                              output_pols_groups=True, output_new_verts_mask=True)
+                    expected = inset_special_np(*args, **kw)
+                    actual = inset_special_np(*args, output_numpy_polygons=True, **kw)
+                    np.testing.assert_allclose(actual[0], expected[0], atol=1e-12)
+                    for i in (1, 2, 3):
+                        ref, val = expected[i], actual[i]
+                        uniform = bool(ref) and all(len(p) == len(ref[0]) for p in ref)
+                        if uniform:
+                            self.assertIsInstance(val, np.ndarray)
+                            self.assertEqual(val.dtype, np.int64)
+                            self.assertTrue(val.flags.c_contiguous)
+                            self.assertFalse(np.shares_memory(val, faces) if isinstance(faces, np.ndarray) else False)
+                            self.assertEqual(val.tolist(), ref)
+                        else:
+                            self.assertIsInstance(val, list)
+                            self.assertEqual(val, ref)
+                    self.assertEqual(actual[4:], expected[4:])
