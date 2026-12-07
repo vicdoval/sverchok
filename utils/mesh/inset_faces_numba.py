@@ -276,10 +276,25 @@ def pack_faces(faces):
     return indices, offsets
 
 
+def polygon_blocks_output(blocks):
+    """Dense int64 array if all nonempty blocks have the same arity.
+
+    Keep ragged topology as ordinary polygon lists, never object arrays.
+    Blocks retain legacy ordering; empty output retains the legacy [].
+    """
+    blocks = [block for block in blocks if len(block)]
+    if not blocks:
+        return []
+    width = blocks[0].shape[1]
+    if all(block.shape[1] == width for block in blocks):
+        return np.concatenate(blocks, axis=0)
+    return [face for block in blocks for face in block.tolist()]
+
+
 def inset_center_packed(vertices, faces, rates, distances, ignores, make_inners,
                         normals, zero_mode, old_face, old_vertex, groups, new_mask,
                         sides_mode=False, concave=True, proportional=False, matrices=None,
-                        output_numpy_vertices=False, parallel=False):
+                        output_numpy_vertices=False, parallel=False, output_numpy_polygons=False):
     """Produce the legacy eight outputs without materializing polygon groups.
 
     Inputs per face have already been repeat-matched. Ordering is stable by
@@ -315,6 +330,7 @@ def inset_center_packed(vertices, faces, rates, distances, ignores, make_inners,
         new_vertices = vertices.tolist()
         new_vertices.extend(points.tolist())
     new_faces, new_insets, vertex_ids, face_ids, pol_groups = [], [], [], [], []
+    face_blocks, inset_blocks = [], []
     if old_vertex:
         vertex_ids = list(range(len(vertices)))
         vertex_ids.extend(origins.tolist())
@@ -329,11 +345,16 @@ def inset_center_packed(vertices, faces, rates, distances, ignores, make_inners,
         sides = int(arities[a])
         ids = order[a:b]
         if a < n_regular:
-            side_faces = quads[so[a]:so[b]].tolist()
-            inset_faces = inner[io[a]:io[b]].reshape(-1, sides).tolist()
-            new_faces.extend(side_faces)
-            new_faces.extend(inset_faces)
-            new_insets.extend(inset_faces)
+            side_faces = quads[so[a]:so[b]]
+            inset_faces = inner[io[a]:io[b]].reshape(-1, sides)
+            if output_numpy_polygons:
+                face_blocks.extend((side_faces, inset_faces))
+                inset_blocks.append(inset_faces)
+            else:
+                new_faces.extend(side_faces.tolist())
+                inset_list = inset_faces.tolist()
+                new_faces.extend(inset_list)
+                new_insets.extend(inset_list)
             if old_face:
                 face_ids.extend(np.repeat(ids, sides).tolist())
                 face_ids.extend(ids[make_inners[ids]].tolist())
@@ -342,15 +363,37 @@ def inset_center_packed(vertices, faces, rates, distances, ignores, make_inners,
                 pol_groups.extend([2]*len(inset_faces))
         else:
             start = so[n_regular]
-            fan_faces = triangles[so[a]-start:so[b]-start].tolist()
-            new_faces.extend(fan_faces)
+            fan_faces = triangles[so[a]-start:so[b]-start]
+            if output_numpy_polygons:
+                face_blocks.append(fan_faces)
+            else:
+                new_faces.extend(fan_faces.tolist())
             if old_face:
                 # Historical Fan metadata is nested, unlike regular faces.
                 face_ids.extend(np.repeat(ids[:, None], sides, axis=1).tolist())
             if groups:
                 pol_groups.extend([1]*len(fan_faces))
-    new_ignores = [list(faces[i]) for i in ignored]
-    new_faces.extend(new_ignores)
+    if output_numpy_polygons:
+        new_faces = polygon_blocks_output(face_blocks)
+        new_insets = polygon_blocks_output(inset_blocks)
+        if len(ignored) and np.all(lengths[ignored] == lengths[ignored[0]]):
+            width = int(lengths[ignored[0]])
+            new_ignores = indices[offsets[ignored, None] + np.arange(width)]
+        else:
+            new_ignores = [list(faces[i]) for i in ignored]
+        if len(new_ignores):
+            if not len(new_faces):
+                new_faces = new_ignores.copy()
+            elif (isinstance(new_faces, np.ndarray) and isinstance(new_ignores, np.ndarray)
+                  and new_faces.shape[1] == new_ignores.shape[1]):
+                new_faces = np.concatenate((new_faces, new_ignores), axis=0)
+            else:
+                if isinstance(new_faces, np.ndarray):
+                    new_faces = new_faces.tolist()
+                new_faces.extend(new_ignores.tolist() if isinstance(new_ignores, np.ndarray) else new_ignores)
+    else:
+        new_ignores = [list(faces[i]) for i in ignored]
+        new_faces.extend(new_ignores)
     if old_face:
         face_ids.extend(ignored.tolist())
     # Preserve the legacy ignored-face group markers even when not requested.
