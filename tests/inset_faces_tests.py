@@ -255,3 +255,46 @@ class InsetFacesTests(SverchokTestCase):
                             self.assertIsInstance(val, list)
                             self.assertEqual(val, ref)
                     self.assertEqual(actual[4:], expected[4:])
+
+
+    def test_numpy_direct_array_outputs(self):
+        vertices = np.array([[0., 0., 0.], [2., 0., 0.], [2., 2., .2],
+                             [0., 2., 0.], [0., 1., 2.]])
+        for faces in (np.array([[0, 1, 2, 3], [3, 2, 1, 0]]),
+                      [[0, 1, 2, 3], [0, 1, 4]]):
+            for mode in ('CENTER', 'SIDES', 'MATRIX'):
+                args = (vertices, faces, [.6, .3], [.2], [False],
+                        [True], [], [np.eye(4)])
+                kw = dict(offset_mode=mode, output_old_face_id=True,
+                          output_old_v_id=True, output_pols_groups=True,
+                          output_new_verts_mask=True)
+                expected = inset_special_np(*args, **kw)
+                for v in (False, True):
+                    for p in (False, True):
+                        actual = inset_special_np(*args, output_numpy_vertices=v,
+                                                  output_numpy_polygons=p, **kw)
+                        np.testing.assert_allclose(actual[0], expected[0], atol=1e-12)
+                        self.assertEqual(isinstance(actual[0], np.ndarray), v)
+                        for i in (1, 2, 3):
+                            value = actual[i]
+                            if isinstance(value, np.ndarray):
+                                self.assertTrue(p)
+                                self.assertEqual(value.tolist(), expected[i])
+                            else:
+                                self.assertEqual(value, expected[i])
+                        self.assertEqual(actual[4:], expected[4:])
+
+    def test_numpy_custom_normals_with_mixed_masks(self):
+        vertices = [[0., 0., 0.], [2., 0., 0.], [2., 2., 0.], [0., 2., 0.]]
+        faces = [[0, 1, 2], [0, 1, 2, 3], [0, 2, 3], [0, 1, 3]]
+        args = (vertices, faces, [.5, .5, 0., .5], [1.],
+                [True, False, False, False], [True],
+                [[0., 0., 9.], [0., 0., 2.], [0., 0., 3.], [0., 0., 4.]], [])
+        result = inset_special_np(*args, zero_mode='FAN')
+        np.testing.assert_allclose(np.asarray(result[0])[4:, 2],
+                                   [4., 4., 4., 2., 2., 2., 2., 3.])
+        from sverchok.dependencies import numba
+        if numba is not None:
+            compiled = inset_special_np(*args, zero_mode='FAN', use_numba=True)
+            np.testing.assert_allclose(compiled[0], result[0], atol=1e-12)
+            self.assertEqual(compiled[1:], result[1:])
