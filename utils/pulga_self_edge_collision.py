@@ -61,6 +61,22 @@ def _contact_loop(verts, vel, rads, edges, strengths, edge_radii, dampings):
     """
     count = verts.shape[0]
     out = np.zeros((count, 3), dtype=np.float64)
+    geometry = np.empty((len(edges), 10), dtype=np.float64)
+    for j in range(len(edges)):
+        a, b = edges[j, 0], edges[j, 1]
+        ax, ay, az = verts[a, 0], verts[a, 1], verts[a, 2]
+        bx, by, bz = verts[b, 0], verts[b, 1], verts[b, 2]
+        dx, dy, dz = bx - ax, by - ay, bz - az
+        geometry[j, 0] = min(ax, bx)
+        geometry[j, 1] = min(ay, by)
+        geometry[j, 2] = min(az, bz)
+        geometry[j, 3] = max(ax, bx)
+        geometry[j, 4] = max(ay, by)
+        geometry[j, 5] = max(az, bz)
+        geometry[j, 6] = dx
+        geometry[j, 7] = dy
+        geometry[j, 8] = dz
+        geometry[j, 9] = dx * dx + dy * dy + dz * dz
     for i in range(count):
         px, py, pz = verts[i, 0], verts[i, 1], verts[i, 2]
         radius = rads[i] + edge_radii[i]
@@ -70,15 +86,13 @@ def _contact_loop(verts, vel, rads, edges, strengths, edge_radii, dampings):
             a, b = edges[j, 0], edges[j, 1]
             if i == a or i == b or a == b:
                 continue
-            ax, ay, az = verts[a, 0], verts[a, 1], verts[a, 2]
-            bx, by, bz = verts[b, 0], verts[b, 1], verts[b, 2]
-            # Broad phase: reject outside a capsule's enclosing AABB.
-            if (px < min(ax, bx) - radius or px > max(ax, bx) + radius or
-                py < min(ay, by) - radius or py > max(ay, by) + radius or
-                pz < min(az, bz) - radius or pz > max(az, bz) + radius):
+            if (px < geometry[j, 0] - radius or px > geometry[j, 3] + radius or
+                py < geometry[j, 1] - radius or py > geometry[j, 4] + radius or
+                pz < geometry[j, 2] - radius or pz > geometry[j, 5] + radius):
                 continue
-            dx, dy, dz = bx - ax, by - ay, bz - az
-            length2 = dx * dx + dy * dy + dz * dz
+            ax, ay, az = verts[a, 0], verts[a, 1], verts[a, 2]
+            dx, dy, dz = geometry[j, 6], geometry[j, 7], geometry[j, 8]
+            length2 = geometry[j, 9]
             if length2 <= 1e-24:
                 t = 0.0
             else:
@@ -122,6 +136,22 @@ if HAS_NUMBA:
     def _numba_contacts(verts, vel, rads, edges, strengths, edge_radii, dampings):
         count = verts.shape[0]
         out = np.zeros((count, 3), dtype=np.float64)
+        geometry = np.empty((len(edges), 10), dtype=np.float64)
+        for j in range(len(edges)):
+            a, b = edges[j, 0], edges[j, 1]
+            ax, ay, az = verts[a, 0], verts[a, 1], verts[a, 2]
+            bx, by, bz = verts[b, 0], verts[b, 1], verts[b, 2]
+            dx, dy, dz = bx - ax, by - ay, bz - az
+            geometry[j, 0] = min(ax, bx)
+            geometry[j, 1] = min(ay, by)
+            geometry[j, 2] = min(az, bz)
+            geometry[j, 3] = max(ax, bx)
+            geometry[j, 4] = max(ay, by)
+            geometry[j, 5] = max(az, bz)
+            geometry[j, 6] = dx
+            geometry[j, 7] = dy
+            geometry[j, 8] = dz
+            geometry[j, 9] = dx * dx + dy * dy + dz * dz
         for i in range(count):
             px, py, pz = verts[i, 0], verts[i, 1], verts[i, 2]
             radius = rads[i] + edge_radii[i]
@@ -131,14 +161,13 @@ if HAS_NUMBA:
                 a, b = edges[j, 0], edges[j, 1]
                 if i == a or i == b or a == b:
                     continue
-                ax, ay, az = verts[a, 0], verts[a, 1], verts[a, 2]
-                bx, by, bz = verts[b, 0], verts[b, 1], verts[b, 2]
-                if (px < min(ax, bx) - radius or px > max(ax, bx) + radius or
-                    py < min(ay, by) - radius or py > max(ay, by) + radius or
-                    pz < min(az, bz) - radius or pz > max(az, bz) + radius):
+                if (px < geometry[j, 0] - radius or px > geometry[j, 3] + radius or
+                    py < geometry[j, 1] - radius or py > geometry[j, 4] + radius or
+                    pz < geometry[j, 2] - radius or pz > geometry[j, 5] + radius):
                     continue
-                dx, dy, dz = bx - ax, by - ay, bz - az
-                length2 = dx * dx + dy * dy + dz * dz
+                ax, ay, az = verts[a, 0], verts[a, 1], verts[a, 2]
+                dx, dy, dz = geometry[j, 6], geometry[j, 7], geometry[j, 8]
+                length2 = geometry[j, 9]
                 if length2 <= 1e-24:
                     t = 0.0
                 else:
