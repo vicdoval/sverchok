@@ -39,11 +39,21 @@ and nonempty rows of invalid length are errors. Inputs are not modified.
 Backend
 -------
 
-Python is the default and does not need optional dependencies. NumPy uses
+NumPy is the default. Python does not need optional dependencies. NumPy uses
 vectorized connectivity; Numba compiles the union/find kernel when installed
 and JIT is enabled. Missing optional dependencies fall back to Python.
 All backends have the same ordering and output contract. Numba compilation
 adds a cost to the first call; backend performance depends on mesh structure.
+
+Output format
+-------------
+
+Enable **NumPy Output** in the node sidebar to return independent arrays
+for vertices, edges and the three original-index sockets. Regular polygons
+are also arrays; parts with mixed polygon sizes retain lists of rows.
+Empty edge arrays have shape (0, 2), empty polygon arrays (0, 0), and index
+arrays are one-dimensional. Mesh Index retains its list representation.
+The default output format remains Python lists, independently of the backend.
 
 Compatibility
 -------------

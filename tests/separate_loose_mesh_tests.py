@@ -83,6 +83,67 @@ class SeparateLooseMeshTests(unittest.TestCase):
             self.assertEqual(e[0, 0], 0)
             self.assertEqual(p[0, 0], 0)
 
+    @unittest.skipUnless(importlib.util.find_spec('numpy'), 'NumPy not installed')
+    def test_native_output_contract(self):
+        import numpy as np
+
+        def normalize(result):
+            return tuple([part.tolist() if isinstance(part, np.ndarray) else part
+                          for part in output] for output in result)
+
+        # Interleaved components force stable grouping; polygons include
+        # empty rows, ragged faces and repeated vertex indices.
+        v = np.arange(30, dtype=np.float32).reshape(10, 3)
+        cases = [
+            (v, [[8, 2], [7, 1], [6, 0], [9, 3], [4, 2]],
+             [[8, 4, 2], [], [9, 3, 5, 9], [2, 4, 8, 2]]),
+            (v, np.array([[8, 2], [7, 1], [6, 0], [9, 3], [4, 2]]),
+             np.array([[8, 4, 2], [9, 3, 5], [2, 4, 8]])),
+            (v[:3], np.array([[0, 1], [1, 2]]), np.array([[2, 1, 0]])),
+            (v, [], []), (v[:0], [], []),
+        ]
+        for vertices_in, e, p in cases:
+            reference = normalize(kernel.separate_mesh(vertices_in, e, p))
+            for backend in self.backends():
+                for mask in product((False, True), repeat=6):
+                    selected, count = kernel.separate_mesh_selected(
+                        vertices_in, e, p, backend=backend, outputs=mask,
+                        numpy_output=True)
+                    self.assertEqual(count, len(reference[0]))
+                    self.assertEqual(normalize(selected), tuple(
+                        x if want else [] for x, want in zip(reference, mask)))
+                full = kernel.separate_mesh(vertices_in, e, p, backend=backend,
+                                            numpy_output=True)
+                for i, output in enumerate(full):
+                    for part in output:
+                        if i != 2 or isinstance(part, np.ndarray):
+                            self.assertIsInstance(part, np.ndarray)
+                            if i == 0:
+                                self.assertEqual(part.dtype, v.dtype)
+                                self.assertEqual(part.shape[1], 3)
+                                self.assertFalse(np.shares_memory(part, v))
+                            else:
+                                self.assertEqual(part.dtype, np.dtype(np.intp))
+                                if i == 1:
+                                    self.assertEqual(part.shape[1], 2)
+                                elif i == 2 and not len(part):
+                                    self.assertEqual(part.shape, (0, 0))
+                                elif i >= 3:
+                                    self.assertEqual(part.ndim, 1)
+                for output in full:
+                    arrays = [a for a in output if isinstance(a, np.ndarray)]
+                    for a, b in zip(arrays, arrays[1:]):
+                        self.assertFalse(np.shares_memory(a, b))
+                if len(vertices_in):
+                    full[0][0][0, 0] = -100
+                    self.assertEqual(v[0, 0], 0)
+                if isinstance(e, np.ndarray):
+                    before = e.copy()
+                    for part in full[1]:
+                        if part.size:
+                            part[0, 0] = -100
+                    np.testing.assert_array_equal(e, before)
+
     def test_duplicates_degenerate_and_order(self):
         v = vertices(5)
         e = [[4, 4], [2, 0], [2, 0], [0, 2]]

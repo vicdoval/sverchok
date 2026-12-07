@@ -82,3 +82,31 @@ class SeparateLooseNodeTests(EmptyTreeTestCase):
         sv_set_socket(node.inputs['Edges'], [[[0, 2]], []])
         node.process()
         self.assertEqual(node.outputs['Mesh Index'].sv_get(), [[0], [0], [1]])
+
+    def test_numpy_output_switch(self):
+        import numpy as np
+        source, node, sink = [
+            self.tree.nodes.new('SvSeparateMeshNodeMk2') for _ in range(3)]
+        self.assertEqual(node.backend, 'NUMPY')
+        self.assertFalse(node.numpy_output)
+        for name in ('Vertices', 'Edges', 'Polygons'):
+            self.tree.links.new(source.outputs[name], node.inputs[name])
+            self.tree.links.new(node.outputs[name], sink.inputs[name])
+        v = np.arange(12, dtype=np.float64).reshape(4, 3)
+        e = np.array([[0, 2]], dtype=np.intp)
+        p = np.empty((0, 3), dtype=np.intp)
+        for native in (True, False):
+            node.numpy_output = native
+            for name, value in zip(('Vertices', 'Edges', 'Polygons'), (v, e, p)):
+                sv_set_socket(node.inputs[name], [value])
+            node.process()
+            parts = node.outputs['Vertices'].sv_get(deepcopy=False)
+            self.assertEqual(len(parts), 3)
+            self.assertEqual(isinstance(parts[0], np.ndarray), native)
+            if native:
+                np.testing.assert_array_equal(parts[0], v[[0, 2]])
+                self.assertFalse(np.shares_memory(parts[0], v))
+                self.assertEqual(node.outputs['Edges'].sv_get()[1].shape, (0, 2))
+                self.assertEqual(node.outputs['Polygons'].sv_get()[0].shape, (0, 0))
+            else:
+                self.assertEqual(parts[0], v[[0, 2]].tolist())

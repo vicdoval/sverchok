@@ -180,7 +180,7 @@ def _labels(count, edges, polygons, backend):
     return _numpy_labels(parent, pairs, np)
 
 
-def separate_mesh(vertices, edges=(), polygons=(), *, backend='PYTHON'):
+def separate_mesh(vertices, edges=(), polygons=(), *, backend='PYTHON', numpy_output=False):
     """Return all six aligned lists: V, E, P and their original indices.
 
     Explicit edges and polygon incidence jointly define connectivity.
@@ -188,7 +188,8 @@ def separate_mesh(vertices, edges=(), polygons=(), *, backend='PYTHON'):
     Parts and their vertices are ordered by original vertex index; topology
     rows preserve input order, duplicates and winding. Inputs are not mutated.
     """
-    result, _ = separate_mesh_selected(vertices, edges, polygons, backend=backend)
+    result, _ = separate_mesh_selected(vertices, edges, polygons, backend=backend,
+                                       numpy_output=numpy_output)
     return result
 
 
@@ -197,12 +198,119 @@ def _copy_vertex(vertex):
     return vertex if isinstance(vertex, tuple) else list(vertex)
 
 
+def _stable_group_linear(parts, offsets):
+    """Stable counting sort for compact component IDs."""
+    cursor = offsets[:-1].copy()
+    order = parts.copy()
+    for i, part in enumerate(parts):
+        order[cursor[part]] = i
+        cursor[part] += 1
+    return order
+
+
+@lru_cache(maxsize=1)
+def _numba_group_kernel():
+    import numba
+    return numba.njit(_stable_group_linear)
+
+
+def _group_order(parts, count, backend, np):
+    sizes = np.bincount(parts, minlength=count)
+    offsets = np.empty(count + 1, dtype=np.intp)
+    offsets[0] = 0
+    np.cumsum(sizes, out=offsets[1:])
+    if len(parts) < 2 or np.all(parts[:-1] <= parts[1:]):
+        order = np.arange(len(parts), dtype=np.intp)
+    elif backend == 'NUMBA':
+        order = _numba_group_kernel()(parts, offsets)
+    else:
+        order = np.argsort(parts, kind='stable')
+    return order, offsets
+
+
+def _split_copies(data, offsets, empty_width=None):
+    """Independent buffers for every component, never views into the input."""
+    result = []
+    for a, b in zip(offsets[:-1], offsets[1:]):
+        if a == b and empty_width is not None:
+            result.append(data[:0, :empty_width].copy())
+        else:
+            result.append(data[a:b].copy())
+    return result
+
+
+def _native_topology(rows, part_of, local_of, count, want_t, want_i,
+                     backend, np, is_edges):
+    if not (want_t or want_i):
+        return [], []
+    if not isinstance(rows, list):
+        source_ids = np.arange(len(rows), dtype=np.intp)
+        parts = part_of[rows[:, 0]]
+        order, offsets = _group_order(parts, count, backend, np)
+        indices = _split_copies(source_ids[order], offsets) if want_i else []
+        topology = (_split_copies(local_of[rows[order]], offsets,
+                                  empty_width=None if is_edges else 0)
+                    if want_t else [])
+        return topology, indices
+
+    # Irregular rows stay ragged until each component's shape is known.
+    starts = np.fromiter((row[0] for _, row in rows), dtype=np.intp, count=len(rows))
+    order, offsets = _group_order(part_of[starts], count, backend, np)
+    indices = (_split_copies(np.fromiter((i for i, _ in rows), dtype=np.intp,
+                                        count=len(rows))[order], offsets)
+               if want_i else [])
+    topology = []
+    if want_t:
+        mapping = local_of.tolist()
+        for a, b in zip(offsets[:-1], offsets[1:]):
+            part_rows = [[mapping[v] for v in rows[i][1]] for i in order[a:b]]
+            if not part_rows:
+                part_rows = np.empty((0, 2 if is_edges else 0), dtype=np.intp)
+            elif all(len(row) == len(part_rows[0]) for row in part_rows):
+                part_rows = np.asarray(part_rows, dtype=np.intp)
+            topology.append(part_rows)
+    return topology, indices
+
+
+def _native_result(vertices, edges, polygons, labels, outputs, backend):
+    import numpy as np
+    want_v, want_e, want_p, want_vi, want_ei, want_pi = outputs
+    labels = np.asarray(labels, dtype=np.intp)
+    n = len(labels)
+    roots = np.flatnonzero(labels == np.arange(n, dtype=np.intp))
+    count = len(roots)
+    if not any(outputs):
+        return ([], [], [], [], [], []), count
+    # Map minimum original vertex IDs to consecutive component IDs.
+    root_to_part = np.empty(n, dtype=np.intp)
+    root_to_part[roots] = np.arange(count, dtype=np.intp)
+    part_of = root_to_part[labels]
+    vs, vi = [], []
+    local_of = None
+    if want_v or want_vi or want_e or want_p:
+        order, offsets = _group_order(part_of, count, backend, np)
+        if want_v:
+            vs = _split_copies(np.asarray(vertices)[order], offsets)
+        if want_vi:
+            vi = _split_copies(order, offsets)
+        if want_e or want_p:
+            local_of = np.empty(n, dtype=np.intp)
+            local_of[order] = np.arange(n, dtype=np.intp) - np.repeat(
+                offsets[:-1], np.diff(offsets))
+    es, ei = _native_topology(edges, part_of, local_of, count, want_e, want_ei,
+                              backend, np, True)
+    ps, pi = _native_topology(polygons, part_of, local_of, count, want_p, want_pi,
+                              backend, np, False)
+    return (vs, es, ps, vi, ei, pi), count
+
+
 def separate_mesh_selected(vertices, edges=(), polygons=(), *, backend='PYTHON',
-                           outputs=(True,)*6):
+                           outputs=(True,)*6, numpy_output=False):
     """Return (six outputs, part count); unrequested outputs are empty lists.
 
     Connectivity and validation always use both types of topology. Only
     requested data is reconstructed, even when only the part count is needed.
+    NumPy output uses independent arrays; genuinely ragged polygons remain lists.
     """
     want_v, want_e, want_p, want_vi, want_ei, want_pi = outputs
     count = len(vertices)
@@ -212,6 +320,21 @@ def separate_mesh_selected(vertices, edges=(), polygons=(), *, backend='PYTHON',
     labels = _labels(count, edges, polygons, backend)
     if not count:
         return ([], [], [], [], [], []), 0
+    if numpy_output:
+        return _native_result(vertices, edges, polygons, labels, outputs, backend)
+    if not any(outputs):
+        if isinstance(labels, list):
+            parts = sum(i == root for i, root in enumerate(labels))
+        else:
+            import numpy as np
+            parts = np.count_nonzero(labels == np.arange(count, dtype=np.intp))
+        return ([], [], [], [], [], []), int(parts)
+
+    # Convert coordinate arrays in bulk, only when requested. The resulting
+    # rows already belong to this call and do not alias upstream buffers.
+    copied_vertices = None
+    if want_v and hasattr(vertices, 'tolist'):
+        copied_vertices = vertices.tolist()
 
     # In the frequent single-component case the vertex mapping is identity.
     # Validation has already made independent topology rows.
@@ -219,7 +342,8 @@ def separate_mesh_selected(vertices, edges=(), polygons=(), *, backend='PYTHON',
               else not labels.any())
     if single:
         return (
-            [[_copy_vertex(v) for v in vertices]] if want_v else [],
+            [copied_vertices if copied_vertices is not None else
+             [_copy_vertex(v) for v in vertices]] if want_v else [],
             [_topology_rows(edges)] if want_e else [],
             [_topology_rows(polygons)] if want_p else [],
             [list(range(count))] if want_vi else [],
@@ -257,7 +381,8 @@ def separate_mesh_selected(vertices, edges=(), polygons=(), *, backend='PYTHON',
         if want_vi:
             vi[part].append(i)
         if want_v:
-            vs[part].append(_copy_vertex(vertices[i]))
+            vs[part].append(copied_vertices[i] if copied_vertices is not None
+                            else _copy_vertex(vertices[i]))
     for rows, topology, indices, want_t, want_i in (
             (edges, es, ei, want_e, want_ei),
             (polygons, ps, pi, want_p, want_pi)):

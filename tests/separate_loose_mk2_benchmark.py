@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Run inside Blender: compare complete kernel calls, including reconstruction."""
 import gc
+import random
 import numpy as np
 from statistics import median
 from time import perf_counter
@@ -36,6 +37,23 @@ def mixed(n):
     return v, e, p
 
 
+def shuffled(mesh):
+    v, e, p = mesh
+    order = list(range(len(v)))
+    random.Random(127).shuffle(order)
+    mapping = [0]*len(v)
+    for i, old in enumerate(order):
+        mapping[old] = i
+    return [v[i] for i in order], [[mapping[i] for i in row] for row in e], [
+        [mapping[i] for i in row] for row in p]
+
+
+def normalized(result):
+    return tuple([part.tolist() if isinstance(part, np.ndarray) else
+                  [list(v) if isinstance(v, tuple) else v for v in part]
+                  for part in output] for output in result)
+
+
 def timed(call):
     # Avoid unrelated cyclic garbage collection pauses in short timings.
     gc.collect()
@@ -65,7 +83,8 @@ print('SEPARATE_LOOSE_BENCHMARK case backend vertices edges polygons parts first
 for name, (v, e, p) in [('grid-small', grid(16)), ('grid-large', grid(160)),
                          ('islands', islands(1500)), ('mixed-isolated', mixed(2000)),
                          ('grid-large-array', arrays(grid(160))),
-                         ('mixed-array', arrays(mixed(2000)))]:
+                         ('mixed-array', arrays(mixed(2000))),
+                         ('shuffled-array', arrays(shuffled(mixed(2000))))]:
     reference = separate_mesh(v, e, p)
     if name in ('grid-small', 'grid-large', 'islands'):
         old, first, warm = timed(lambda: separate_loose_mesh(v, p))
@@ -84,3 +103,7 @@ for name, (v, e, p) in [('grid-small', grid(16)), ('grid-large', grid(160)),
             assert selected == (tuple(x if want else [] for x, want in zip(reference, mask)),
                                 len(reference[0]))
             print(f'SEPARATE_LOOSE_BENCHMARK {name} {backend}-{mode} {len(v)} {len(e)} {len(p)} {len(reference[0])} {first:.3f} {warm:.3f}', flush=True)
+        native, first, warm = timed(lambda: separate_mesh(
+            v, e, p, backend=backend, numpy_output=True))
+        assert normalized(native) == normalized(reference)
+        print(f'SEPARATE_LOOSE_BENCHMARK {name} {backend}-native {len(v)} {len(e)} {len(p)} {len(reference[0])} {first:.3f} {warm:.3f}', flush=True)

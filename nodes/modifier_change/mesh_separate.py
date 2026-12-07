@@ -17,7 +17,7 @@
 # ##### END GPL LICENSE BLOCK #####
 
 import bpy
-from bpy.props import EnumProperty
+from bpy.props import EnumProperty, BoolProperty
 
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import zip_long_repeat, updateNode
@@ -37,7 +37,11 @@ class SvSeparateMeshNodeMk2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         items=[('PYTHON', 'Python', 'Union/find without optional dependencies'),
                ('NUMPY', 'NumPy', 'Vectorized connected components'),
                ('NUMBA', 'Numba', 'Compiled union/find, Python fallback if unavailable')],
-        default='PYTHON', update=updateNode)
+        default='NUMPY', update=updateNode)
+
+    numpy_output: BoolProperty(
+        name='NumPy Output', description='Output independent NumPy arrays for geometry and indices; ragged polygons remain lists',
+        default=False, update=updateNode)
 
     def sv_init(self, context):
         for sockets in (self.inputs, self.outputs):
@@ -51,6 +55,9 @@ class SvSeparateMeshNodeMk2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         layout.prop(self, 'backend', text='')
         if self.backend != 'PYTHON' and resolve_backend(self.backend) != self.backend:
             layout.label(text='Using Python fallback')
+
+    def draw_buttons_ext(self, context, layout):
+        layout.prop(self, 'numpy_output')
 
     def process(self):
         linked = tuple(s.is_linked for s in self.outputs)
@@ -66,7 +73,8 @@ class SvSeparateMeshNodeMk2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
                     vertices, edges if len(edges) else [[]],
                     polygons if len(polygons) else [[]])):
                 parts, count = separate_mesh_selected(
-                    v, e, p, backend=backend, outputs=linked[:6])
+                    v, e, p, backend=backend, outputs=linked[:6],
+                    numpy_output=self.numpy_output)
                 for out, data in zip(result, parts):
                     out.extend(data)
                 if linked[-1]:
