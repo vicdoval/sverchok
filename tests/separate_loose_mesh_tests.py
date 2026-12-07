@@ -413,6 +413,29 @@ class SeparateLooseMeshTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'injected runtime error'):
                 kernel.separate_mesh(v, e, p, backend='NUMBA')
 
+    @unittest.skipUnless(importlib.util.find_spec('numpy'), 'NumPy not installed')
+    def test_readonly_and_strided_inputs(self):
+        import numpy as np
+        v = np.arange(60, dtype=np.float64).reshape(10, 6)[:, ::2]
+        e = np.array([[0, 1], [1, 2], [4, 5], [6, 8]])[:, ::-1]
+        p = np.array([[0, 1, 2], [4, 5, 6]])[:, ::-1]
+        for data in (v, e, p):
+            data.setflags(write=False)
+        for connectivity in ('VERTEX', 'EDGE'):
+            ref = kernel.separate_mesh(v, e, p, connectivity=connectivity)
+            for backend in self.backends() + ['AUTO']:
+                result = kernel.separate_mesh(v, e, p, backend=backend,
+                                              connectivity=connectivity, numpy_output=True)
+                for actual, expected in zip(result, ref):
+                    self.assertEqual([x.tolist() if hasattr(x, 'tolist') else x
+                                      for x in actual], expected)
+                for output in result:
+                    for part in output:
+                        if isinstance(part, np.ndarray):
+                            self.assertTrue(part.flags.writeable)
+                            self.assertFalse(any(np.shares_memory(part, x)
+                                                 for x in (v, e, p)))
+
     def test_duplicates_degenerate_and_order(self):
         v = vertices(5)
         e = [[4, 4], [2, 0], [2, 0], [0, 2]]

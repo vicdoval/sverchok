@@ -1,5 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import os
+from pathlib import Path
+
+import bpy
+import sverchok
+from sverchok.core.update_system import UpdateTree
+from sverchok.utils.sv_json_export import JSONExporter
+from sverchok.utils.sv_json_import import JSONImporter
 from sverchok.core.socket_data import sv_set_socket
 from sverchok import old_nodes
 from sverchok.utils.testing import EmptyTreeTestCase
@@ -191,3 +198,91 @@ class SeparateLooseNodeTests(EmptyTreeTestCase):
                 self.assertEqual(node.outputs['Part Count'].sv_get(), [[count]])
                 self.assertEqual(node.outputs['Vertex Component ID'].sv_get(), [ids])
                 self.assertEqual(len(node.outputs['Vertices'].sv_get()), count)
+
+
+    def test_round_trip_properties_and_links(self):
+        self.tree.sv_process = False
+        source = self.tree.nodes.new('SvNGonNode')
+        node = self.tree.nodes.new('SvSeparateMeshNodeMk2')
+        sink = self.tree.nodes.new('SvSeparateMeshNodeMk2')
+        node.backend = 'AUTO'
+        node.connectivity = 'EDGE'
+        node.numpy_output = True
+        node.include_isolated = False
+        node.group_by_mesh = True
+        for name in ('Vertices', 'Edges', 'Polygons'):
+            self.tree.links.new(source.outputs[name], node.inputs[name])
+        self.tree.links.new(node.outputs['Vertex Component ID'], sink.inputs['Edges'])
+        self.tree.links.new(node.outputs['Part Count'], sink.inputs['Polygons'])
+        name = node.name
+        structure = JSONExporter.get_tree_structure(self.tree)
+        self.tree.nodes.clear()
+        importer = JSONImporter(structure)
+        importer.import_into_tree(self.tree, print_log=False)
+        self.assertFalse(importer.has_fails, importer.fail_massage)
+        restored = self.tree.nodes[name]
+        self.assertEqual(restored.backend, 'AUTO')
+        self.assertEqual(restored.connectivity, 'EDGE')
+        self.assertTrue(restored.numpy_output)
+        self.assertFalse(restored.include_isolated)
+        self.assertTrue(restored.group_by_mesh)
+        self.assertEqual([s.name for s in restored.inputs],
+                         ['Vertices', 'Edges', 'Polygons'])
+        self.assertEqual([s.name for s in restored.outputs],
+                         ['Vertices', 'Edges', 'Polygons', 'Vertex Indices',
+                          'Edge Indices', 'Polygon Indices', 'Mesh Index',
+                          'Vertex Component ID', 'Part Count'])
+        self.assertTrue(all(s.is_linked for s in restored.inputs))
+        self.assertTrue(restored.outputs['Vertex Component ID'].is_linked)
+        self.assertTrue(restored.outputs['Part Count'].is_linked)
+
+    def test_migrated_examples_restore_complete_socket_schema(self):
+        self.tree.sv_process = False
+        root = Path(sverchok.__file__).resolve().parent / 'json_examples'
+        paths = ('CNC/CNC_CUTHOLES_RESIZE.json', 'CNC/CNC_PUZZLES.zip',
+                 'Shapes/rope_generator.json')
+        for relative in paths:
+            with self.subTest(example=relative):
+                self.tree.nodes.clear()
+                importer = JSONImporter.init_from_path(str(root / relative))
+                importer.import_into_tree(self.tree, print_log=False)
+                self.assertFalse(importer.has_fails, importer.fail_massage)
+                nodes = [n for n in self.tree.nodes if n.bl_idname == 'SvSeparateMeshNodeMk2']
+                self.assertTrue(nodes)
+                for node in nodes:
+                    self.assertEqual([s.name for s in node.inputs],
+                                     ['Vertices', 'Edges', 'Polygons'])
+                    self.assertEqual([s.name for s in node.outputs],
+                                     ['Vertices', 'Edges', 'Polygons', 'Vertex Indices',
+                                      'Edge Indices', 'Polygon Indices', 'Mesh Index',
+                                      'Vertex Component ID', 'Part Count'])
+                    self.assertTrue(node.inputs['Vertices'].is_linked)
+                    self.assertTrue(node.inputs['Edges'].is_linked)
+
+    def test_shipped_mk2_examples_evaluate_with_scheduler(self):
+        self.tree.sv_process = False
+        root = Path(sverchok.__file__).resolve().parent / 'json_examples' / 'Separate Loose Parts'
+        examples = (('01 Mixed geometry.json', 3, [0, 0, 0, 1, 1, 2]),
+                    ('02 Shared edges.json', 2, [-2, 0, 0, 1, 1]))
+        texts_before = set(bpy.data.texts.keys())
+        try:
+            for filename, count, ids in examples:
+                with self.subTest(example=filename):
+                    self.tree.nodes.clear()
+                    importer = JSONImporter.init_from_path(str(root / filename))
+                    importer.import_into_tree(self.tree, print_log=False)
+                    self.assertFalse(importer.has_fails, importer.fail_massage)
+                    node = self.tree.nodes['Separate Loose Parts']
+                    for backend in ('PYTHON', 'NUMPY', 'NUMBA', 'AUTO'):
+                        node.backend = backend
+                        UpdateTree.reset_tree(self.tree)
+                        list(UpdateTree.main_update(self.tree))
+                        self.assertFalse([(n.name, n.get('US_error')) for n in self.tree.nodes
+                                          if n.get('US_error')])
+                        self.assertEqual(node.outputs['Part Count'].sv_get(), [[count]])
+                        self.assertEqual(node.outputs['Vertex Component ID'].sv_get(), [ids])
+                        self.assertEqual(len(node.outputs['Vertices'].sv_get()), count)
+        finally:
+            self.tree.nodes.clear()
+            for name in set(bpy.data.texts.keys()) - texts_before:
+                bpy.data.texts.remove(bpy.data.texts[name])

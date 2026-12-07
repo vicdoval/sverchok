@@ -122,6 +122,16 @@ provided because the old socket may contain edges, faces or both.
 Examples
 --------
 
+Two editable node trees are included in the **Separate Loose Parts** category
+of the Sverchok examples menu:
+
+* **01 Mixed geometry** separates a triangle, a disconnected edge, and an
+  isolated vertex. Part Count is 3. Disable Include Isolated Vertices to
+  obtain 2 parts.
+* **02 Shared edges** separates two triangles touching at one vertex.
+  Part Count is 2 in Shared Edges mode and 1 in Shared Vertices mode.
+  The shared vertex has Vertex Component ID -2 in Shared Edges mode.
+
 The following legacy screenshots illustrate the same operation. In the new
 node, connect edges and polygons to their respective sockets.
 

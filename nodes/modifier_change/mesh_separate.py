@@ -58,14 +58,30 @@ class SvSeparateMeshNodeMk2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
                ('EDGE', 'Shared Edges', 'Faces must share a boundary edge; free wires connect separately')],
         default='VERTEX', update=updateNode)
 
+    def _ensure_sockets(self):
+        # The JSON importer recreates sockets from the saved schema. Early
+        # migrated examples have only Vertices/Edges and need the remaining
+        # static sockets restored before the importer reconnects links.
+        geometry = (('SvVerticesSocket', 'Vertices'),
+                    ('SvStringsSocket', 'Edges'),
+                    ('SvStringsSocket', 'Polygons'))
+        analysis = tuple(('SvStringsSocket', name) for name in (
+            'Vertex Indices', 'Edge Indices', 'Polygon Indices', 'Mesh Index',
+            'Vertex Component ID', 'Part Count'))
+        for sockets, schema in ((self.inputs, geometry),
+                                (self.outputs, geometry + analysis)):
+            for position, (socket_type, name) in enumerate(schema):
+                if name not in sockets:
+                    sockets.new(socket_type, name)
+                current = list(sockets.keys()).index(name)
+                if current != position:
+                    sockets.move(current, position)
+
     def sv_init(self, context):
-        for sockets in (self.inputs, self.outputs):
-            sockets.new('SvVerticesSocket', 'Vertices')
-            sockets.new('SvStringsSocket', 'Edges')
-            sockets.new('SvStringsSocket', 'Polygons')
-        for name in ('Vertex Indices', 'Edge Indices', 'Polygon Indices', 'Mesh Index',
-                     'Vertex Component ID', 'Part Count'):
-            self.outputs.new('SvStringsSocket', name)
+        self._ensure_sockets()
+
+    def load_from_json(self, node_data, import_version):
+        self._ensure_sockets()
 
     def draw_buttons(self, context, layout):
         layout.prop(self, 'connectivity', text='')
