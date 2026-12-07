@@ -18,6 +18,7 @@
 
 
 import bpy
+import numpy as np
 from bpy.props import BoolProperty, FloatProperty, IntProperty, EnumProperty
 from mathutils import Vector
 
@@ -45,13 +46,16 @@ class SvInsetSpecialMk2(
     implentation_items = [
         ('mathutils', 'Mathutils (Legacy)', 'Slower (Legacy. Face order may differ with new implementation)', 0),
         ('numpy', 'Numpy', 'Faster (Face order may differ of Mathutils mode implementation)', 1),
-        ('numba', 'Numba (Experimental)', 'Compiled Center and Fan; NumPy fallback for other modes or missing Numba', 2)]
+        ('numba', 'Numba (Experimental)', 'Compiled Center, Fan, Sides and Matrix; NumPy fallback if Numba is unavailable', 2)]
     implementation: bpy.props.EnumProperty(
         name='Implementation',
         items=implentation_items,
         default='numpy',
         update=updateNode
     )
+    output_numpy_vertices: BoolProperty(
+        name='NumPy Vertices', description='Return vertices as a contiguous NumPy array',
+        default=False, update=updateNode)
     inset: FloatProperty(
         name='Inset',
         description='Inset amount',
@@ -151,6 +155,8 @@ class SvInsetSpecialMk2(
         layout.prop(self, "list_match")
         layout.prop(self, "zero_mode")
         layout.prop(self, "implementation")
+        if self.implementation != "mathutils":
+            layout.prop(self, "output_numpy_vertices")
         layout.prop(self, "concave_support")
 
     def process_data(self, params):
@@ -196,8 +202,11 @@ class SvInsetSpecialMk2(
                     'output_pols_groups':output_pols_groups,
                     'output_new_verts_mask':output_new_verts_mask
                 }
-                res = inset_special_np(use_numba=self.implementation == 'numba', **func_args)
+                res = inset_special_np(use_numba=self.implementation == 'numba',
+                                       output_numpy_vertices=self.output_numpy_vertices, **func_args)
             if not res:
+                if self.output_numpy_vertices and self.implementation != 'mathutils':
+                    verts = np.array(verts, dtype=float, copy=True, order='C').reshape(-1, 3)
                 res = verts, pols, [], [], [], [], [], []
 
             for sub_res, socket in zip(res, output):
