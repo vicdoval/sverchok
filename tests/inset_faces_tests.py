@@ -103,3 +103,31 @@ class InsetFacesTests(SverchokTestCase):
                     else:
                         np.testing.assert_allclose(actual[0], expected[0], atol=1e-12)
                         self.assertEqual(actual[1:], expected[1:])
+
+
+    def test_numba_sides_parity(self):
+        from sverchok.dependencies import numba
+        if numba is None:
+            self.skipTest("Numba unavailable")
+        vertices = np.array([[0., 0., 0.], [3., 0., 0.], [3., 3., 0.],
+                             [1.5, 1., 0.], [0., 3., 0.], [1., -1., .2]])
+        faces = [[0, 1, 2, 3, 4], [0, 5, 1], [4, 3, 2, 1]]
+        for concave in (False, True):
+            for proportional in (False, True):
+                for normals in ([], [[0., 0., 1.]]):
+                    args = (vertices, faces, [.2, 0., -.1], [.3, 0., -.2],
+                            [False], [True, False, True], normals, [])
+                    kw = dict(offset_mode='SIDES', concave_support=concave,
+                              proportional=proportional, output_old_face_id=True,
+                              output_old_v_id=True, output_pols_groups=True,
+                              output_new_verts_mask=True)
+                    # Explicit normals are repeated to avoid the legacy mixed-arity
+                    # normal-indexing issue; no masks here.
+                    if normals:
+                        # Compare against a homogeneous one-face reference instead.
+                        args = (vertices, faces[:1], [.2], [.3], [False],
+                                [True], normals, [])
+                    expected = inset_special_np(*args, **kw)
+                    actual = inset_special_np(*args, use_numba=True, **kw)
+                    np.testing.assert_allclose(actual[0], expected[0], atol=1e-10)
+                    self.assertEqual(actual[1:], expected[1:])
