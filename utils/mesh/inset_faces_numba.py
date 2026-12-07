@@ -123,7 +123,7 @@ def side_offset(v, nxt, prev, cx, cy, cz, nx, ny, nz, rate,
 @njit(cache=True, error_model='numpy')
 def packed_center_geometry(vertices, indices, offsets, order, rates, distances,
                            normals, make_inners, regular_count, sides_mode=False,
-                           concave=True, proportional=False, matrices=None):
+                           concave=True, proportional=False, matrices=None, old_vertex=False):
     """Single pass over sorted face IDs, with flat input and output buffers."""
     n = len(order)
     v_offsets = np.zeros(n + 1, dtype=np.int64)
@@ -141,6 +141,7 @@ def packed_center_geometry(vertices, indices, offsets, order, rates, distances,
     quads = np.empty((regular_sides, 4), dtype=np.int64)
     triangles = np.empty((side_offsets[-1]-regular_sides, 3), dtype=np.int64)
     inner = np.empty(inner_offsets[-1], dtype=np.int64)
+    origins = np.empty(v_offsets[-1] if old_vertex else 0, dtype=np.int64)
     for i in range(n):
         face = order[i]
         begin, end = offsets[face], offsets[face+1]
@@ -195,6 +196,8 @@ def packed_center_geometry(vertices, indices, offsets, order, rates, distances,
         start = v_offsets[i]
         base = len(vertices)+start
         if fan:
+            if old_vertex:
+                origins[start] = indices[begin]
             points[start, 0] = cx+dx
             points[start, 1] = cy+dy
             points[start, 2] = cz+dz
@@ -207,6 +210,8 @@ def packed_center_geometry(vertices, indices, offsets, order, rates, distances,
                 triangles[row, 1] = indices[begin+k]
                 triangles[row, 2] = base
             else:
+                if old_vertex:
+                    origins[start+j] = indices[begin+j]
                 v = vertices[indices[begin+j]]
                 rate = rates[face]
                 if matrices is not None:
@@ -242,7 +247,7 @@ def packed_center_geometry(vertices, indices, offsets, order, rates, distances,
                 quads[row, 3] = base+j
                 if make_inners[face]:
                     inner[inner_offsets[i]+j] = base+j
-    return points, quads, triangles, inner, v_offsets, side_offsets, inner_offsets
+    return points, quads, triangles, inner, v_offsets, side_offsets, inner_offsets, origins
 
 
 def pack_faces(faces):
@@ -263,7 +268,8 @@ def pack_faces(faces):
 
 def inset_center_packed(vertices, faces, rates, distances, ignores, make_inners,
                         normals, zero_mode, old_face, old_vertex, groups, new_mask,
-                        sides_mode=False, concave=True, proportional=False, matrices=None):
+                        sides_mode=False, concave=True, proportional=False, matrices=None,
+                        output_numpy_vertices=False):
     """Produce the legacy eight outputs without materializing polygon groups.
 
     Inputs per face have already been repeat-matched. Ordering is stable by
@@ -289,14 +295,18 @@ def inset_center_packed(vertices, faces, rates, distances, ignores, make_inners,
     fan = fan[np.argsort(lengths[fan], kind="stable")]
     order = np.concatenate((regular, fan))
     n_regular = len(regular)
-    points, quads, triangles, inner, vo, so, io = packed_center_geometry(
+    points, quads, triangles, inner, vo, so, io, origins = packed_center_geometry(
         vertices, indices, offsets, order, rates, distances, normals, make_inners,
-        n_regular, sides_mode, concave, proportional, matrices)
-    new_vertices = vertices.tolist()
-    new_vertices.extend(points.tolist())
+        n_regular, sides_mode, concave, proportional, matrices, old_vertex)
+    if output_numpy_vertices:
+        new_vertices = np.concatenate((vertices, points), axis=0)
+    else:
+        new_vertices = vertices.tolist()
+        new_vertices.extend(points.tolist())
     new_faces, new_insets, vertex_ids, face_ids, pol_groups = [], [], [], [], []
     if old_vertex:
         vertex_ids = list(range(len(vertices)))
+        vertex_ids.extend(origins.tolist())
     # Convert fixed-width output slices to lists in bulk. No regrouping
     # or copying the input polygons; only boundaries for legacy face order.
     arities = lengths[order]
@@ -313,9 +323,6 @@ def inset_center_packed(vertices, faces, rates, distances, ignores, make_inners,
             new_faces.extend(side_faces)
             new_faces.extend(inset_faces)
             new_insets.extend(inset_faces)
-            if old_vertex:
-                # The origin map is necessarily ragged; gather by face ID.
-                vertex_ids.extend(j for i in ids for j in faces[i])
             if old_face:
                 face_ids.extend(np.repeat(ids, sides).tolist())
                 face_ids.extend(ids[make_inners[ids]].tolist())
@@ -326,8 +333,6 @@ def inset_center_packed(vertices, faces, rates, distances, ignores, make_inners,
             start = so[n_regular]
             fan_faces = triangles[so[a]-start:so[b]-start].tolist()
             new_faces.extend(fan_faces)
-            if old_vertex:
-                vertex_ids.extend(indices[offsets[ids]].tolist())
             if old_face:
                 # Historical Fan metadata is nested, unlike regular faces.
                 face_ids.extend(np.repeat(ids[:, None], sides, axis=1).tolist())
