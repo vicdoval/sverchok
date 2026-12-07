@@ -29,6 +29,13 @@ INVERSE_IDENTITY_MATRIX = np.array([[-1, 0,  0, 0],
 def vector_length(arr):
     return np.sqrt(arr[:, 0]**2 + arr[:, 1]**2 + arr[:, 2]**2)
 
+def dense_polygon_output(faces):
+    """Return an independent dense array for uniform faces, otherwise lists."""
+    if len(faces) and all(len(p) == len(faces[0]) for p in faces):
+        return np.array(faces, dtype=np.int64, copy=True, order='C')
+    return [list(p) for p in faces]
+
+
 def select_inset_backend(active_faces, threads, numba_available=True):
     """Conservative Auto policy for warm, complete mesh processing.
 
@@ -47,7 +54,7 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
                      zero_mode="SKIP", offset_mode='CENTER', proportional=False, concave_support=True,
                      output_old_face_id=False, output_old_v_id=False,
                      output_pols_groups=False, output_new_verts_mask=False, use_numba=False,
-                     output_numpy_vertices=False):
+                     output_numpy_vertices=False, output_numpy_polygons=False):
 
     # The grouped backend is retained only for same-runner performance comparisons.
     grouped_numba = use_numba == 'grouped'
@@ -101,7 +108,8 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
             output_old_face_id, output_old_v_id, output_pols_groups,
             output_new_verts_mask, sides_mode=offset_mode == 'SIDES',
             concave=concave_support, proportional=proportional, matrices=packed_matrices,
-            output_numpy_vertices=output_numpy_vertices, parallel=parallel_numba)
+            output_numpy_vertices=output_numpy_vertices, parallel=parallel_numba,
+            output_numpy_polygons=output_numpy_polygons)
 
     np_faces = np_array(faces, dtype=object)
     np_faces_id = np.arange(len(faces)) if output_old_face_id else []
@@ -274,8 +282,13 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
 
     if output_numpy_vertices:
         new_verts = np.asarray(new_verts, dtype=float).reshape(-1, 3)
+    all_faces = new_faces + new_ignores
+    if output_numpy_polygons:
+        all_faces = dense_polygon_output(all_faces)
+        new_ignores = dense_polygon_output(new_ignores)
+        new_insets = dense_polygon_output(new_insets)
     return (new_verts,
-            new_faces + new_ignores,
+            all_faces,
             new_ignores,
             new_insets,
             original_vertex_id,
