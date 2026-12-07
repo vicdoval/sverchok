@@ -1,0 +1,87 @@
+name: Inset Numba CI
+
+on:
+  push:
+    branches: ['feat/inset_numba']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: inset-numba-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  OPENBLAS_NUM_THREADS: '1'
+  OMP_NUM_THREADS: '1'
+  NUMBA_NUM_THREADS: '4'
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install Blender Python and Numba
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1 libx11-6 libxi6 libxrender1 libxkbcommon0 libsm6 libxxf86vm1
+          python -m pip install 'bpy==4.5.0' 'numpy==1.26.4' 'numba==0.61.2'
+      - name: Regression tests and benchmark
+        timeout-minutes: 4
+        run: python -u tests/benchmark_inset_numba.py inset-results/benchmark.csv --bpy-worker
+      - name: Publish summary
+        run: |
+          python - <<'PY'
+          import csv, os
+          with open('inset-results/benchmark.csv') as f:
+              rows = list(csv.DictReader(f))
+          assert len(rows) == 40
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
+              f.write('| Faces | Mixed | Mode | Metadata | NumPy ms | Numba ms | Speedup | Array ms | Array/list speedup | Parallel ms | Parallel array ms | Parallel speedup | Parallel array speedup | NumPy full array ms | NumPy list/full array | Numba full array ms | NumPy/Numba full array |\n|---:|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n')
+              for r in rows:
+                  f.write('| ' + ' | '.join(r.values()) + ' |\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: inset-numba-benchmark
+          path: inset-results/
+          if-no-files-found: warn
+
+
+  scaling:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install 'numpy==1.26.4' 'numba==0.61.2'
+      - name: Benchmark scaling and check deterministic geometry
+        timeout-minutes: 8
+        run: python -u tests/benchmark_inset_scaling.py scaling-results/scaling.csv
+      - name: Summarize large meshes
+        run: |
+          python - <<'PY'
+          import csv, os
+          with open('scaling-results/scaling.csv') as f:
+              rows = list(csv.DictReader(f))
+          assert len(rows) == 260, len(rows)
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
+              f.write('| Stage | Faces | Mixed | Mode | Output | Backend | ms | Speedup |\n|---|---:|---|---|---|---|---:|---:|\n')
+              for r in rows:
+                  if int(r['faces']) >= 100000:
+                      f.write('| ' + ' | '.join(r.values()) + ' |\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: inset-numba-scaling
+          path: scaling-results/
+          if-no-files-found: warn

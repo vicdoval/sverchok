@@ -29,10 +29,49 @@ INVERSE_IDENTITY_MATRIX = np.array([[-1, 0,  0, 0],
 def vector_length(arr):
     return np.sqrt(arr[:, 0]**2 + arr[:, 1]**2 + arr[:, 2]**2)
 
+def dense_polygon_output(faces):
+    """Return an independent dense array for uniform faces, otherwise lists."""
+    if len(faces) and all(len(p) == len(faces[0]) for p in faces):
+        return np.array(faces, dtype=np.int64, copy=True, order='C')
+    return [list(p) for p in faces]
+
+
+def dense_polygon_blocks(blocks):
+    """Assemble dense face blocks without a round trip through Python lists."""
+    blocks = [block for block in blocks if len(block)]
+    if not blocks:
+        return []
+    width = blocks[0].shape[1]
+    if all(block.shape[1] == width for block in blocks):
+        return np.concatenate(blocks, axis=0, dtype=np.int64)
+    return [face for block in blocks for face in block.tolist()]
+
+
+def select_inset_backend(active_faces, threads, numba_available=True):
+    """Conservative Auto policy for warm, complete mesh processing.
+
+    The crossover is deliberately above 10k faces: parallel geometry is fast
+    sooner, but list conversion dominates end-to-end performance. Scale the
+    threshold on machines with many threads to avoid overscheduling.
+    """
+    if not numba_available:
+        return False
+    if threads > 1 and active_faces >= max(20000, 5000 * threads):
+        return 'parallel'
+    return True
+
+
 def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inners, custom_normals, matrices,
                      zero_mode="SKIP", offset_mode='CENTER', proportional=False, concave_support=True,
                      output_old_face_id=False, output_old_v_id=False,
-                     output_pols_groups=False, output_new_verts_mask=False):
+                     output_pols_groups=False, output_new_verts_mask=False, use_numba=False,
+                     output_numpy_vertices=False, output_numpy_polygons=False):
+
+    parallel_numba = use_numba == 'parallel'
+    auto_numba = use_numba == 'auto'
+    if use_numba:
+        from sverchok.dependencies import numba
+        use_numba = numba is not None and offset_mode in ('CENTER', 'SIDES', 'MATRIX')
 
     if not has_element(faces):
         return
@@ -46,10 +85,44 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
     invert_face_mask = numpy_full_list(np_array(ignores, dtype=bool), len(faces))
     np_faces_mask = np.invert(invert_face_mask)
 
-    if not any(np_faces_mask):
+    if not np.any(np_faces_mask):
         return
 
-    np_faces = np_array(faces, dtype=object)
+    if auto_numba and use_numba:
+        active = int(np.count_nonzero(np_faces_mask))
+        if offset_mode == 'CENTER' and zero_mode == 'SKIP':
+            active = int(np.count_nonzero(np_faces_mask & (numpy_full_list(inset_rates, len(faces)) != 0)))
+        parallel_numba = select_inset_backend(active, numba.get_num_threads()) == 'parallel'
+
+    if use_numba:
+        from sverchok.utils.mesh.inset_faces_numba import inset_center_packed
+        count = len(faces)
+        normals = (numpy_full_list(custom_normals, count) if has_element(custom_normals)
+                   else np.empty((0, 3), dtype=float))
+        matrix_mode = offset_mode == 'MATRIX'
+        packed_matrices = None
+        if matrix_mode:
+            if len(matrices) == count:
+                packed_matrices = np.asarray(matrices, dtype=float)
+            else:
+                packed_matrices = np.zeros((count, 4, 4), dtype=float)
+                packed_matrices[np_faces_mask] = numpy_full_list(matrices, int(np_faces_mask.sum()))
+        return inset_center_packed(
+            np_verts, faces,
+            np.zeros(count) if matrix_mode else numpy_full_list(inset_rates, count).astype(float),
+            np.zeros(count) if matrix_mode else numpy_full_list(distances, count).astype(float),
+            invert_face_mask, numpy_full_list(make_inners, count).astype(bool),
+            np.ascontiguousarray(normals, dtype=float), zero_mode,
+            output_old_face_id, output_old_v_id, output_pols_groups,
+            output_new_verts_mask, sides_mode=offset_mode == 'SIDES',
+            concave=concave_support, proportional=proportional, matrices=packed_matrices,
+            output_numpy_vertices=output_numpy_vertices, parallel=parallel_numba,
+            output_numpy_polygons=output_numpy_polygons)
+
+    # A homogeneous integer matrix already has the desired representation.
+    # Keep the existing ragged/object path for all other inputs.
+    np_faces = (faces if isinstance(faces, np.ndarray) and faces.ndim == 2
+                and np.issubdtype(faces.dtype, np.integer) else np_array(faces, dtype=object))
     np_faces_id = np.arange(len(faces)) if output_old_face_id else []
     np_inset_rate = numpy_full_list(inset_rates, len(faces))
     if has_element(custom_normals):
@@ -116,20 +189,28 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
 
 
 
+    if use_custom_normals:
+        inset_custom_normals = np_custom_normals[np_faces_mask]
+        if offset_mode == 'CENTER' and zero_mode == 'FAN':
+            fan_custom_normals = np_custom_normals[zero_inset]
+
     common_args = {
         'use_custom_normals': use_custom_normals,
         'output_old_v_id': output_old_v_id,
         'output_old_face_id': output_old_face_id,
-        'output_pols_groups': output_pols_groups
+        'output_pols_groups': output_pols_groups,
+        'output_numpy_vertices': output_numpy_vertices,
+        'output_numpy_polygons': output_numpy_polygons
     }
-    new_verts = np_verts.tolist()
+    new_verts = np_verts.tolist() if not output_numpy_vertices else None
+    vertex_blocks = [np_verts] if output_numpy_vertices else []
+    face_blocks, inset_blocks = [], []
     if output_old_v_id:
         original_vertex_id = list(range(len(vertices)))
     if output_new_verts_mask:
-        new_verts_mask.extend([0]*len(new_verts))
+        new_verts_mask.extend([0]*len(np_verts))
 
     variable_pols = inset_pols.dtype == 'object'
-    np_len = np_vectorize(len)
     index_offset = 0
 
     if len(inset_pols) > 0:
@@ -150,7 +231,7 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
                                          np_inset_rate[mask] if offset_mode != 'MATRIX' else [],
                                          np_make_inners[mask],
                                          inset_faces_id[mask] if output_old_face_id else [],
-                                         np_custom_normals[mask] if use_custom_normals else [],
+                                         inset_custom_normals[mask] if use_custom_normals else [],
                                          np_matrices[mask] if offset_mode == 'MATRIX' else [],
                                          offset_mode=offset_mode, proportional=proportional,
                                          concave_support=concave_support,
@@ -163,16 +244,23 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
                                          np_inset_rate,
                                          np_make_inners,
                                          inset_faces_id if output_old_face_id else [],
-                                         np_custom_normals if use_custom_normals else [],
+                                         inset_custom_normals if use_custom_normals else [],
                                          np_matrices,
                                          offset_mode=offset_mode, proportional=proportional,
                                          concave_support=concave_support,
                                          index_offset=index_offset,
                                          **common_args)
             index_offset += len(res[0])
-            new_verts.extend(res[0])
-            new_faces.extend(res[1])
-            new_insets.extend(res[2])
+            if output_numpy_vertices:
+                vertex_blocks.append(res[0])
+            else:
+                new_verts.extend(res[0])
+            if output_numpy_polygons:
+                face_blocks.extend(res[1])
+                inset_blocks.append(res[2])
+            else:
+                new_faces.extend(res[1])
+                new_insets.extend(res[2])
             original_vertex_id.extend(res[3])
             original_face_ids.extend(res[4])
             new_pols_groups.extend(res[5])
@@ -181,7 +269,7 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
 
     if zero_mode == 'FAN' and len(fan_faces) > 0:
         if variable_pols:
-            lens = np_len(fan_faces)
+            lens = np.array([len(p) for p in fan_faces])
             pol_types = np.unique(lens)
         else:
             pol_types = [inset_pols.shape[1]]
@@ -192,29 +280,52 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
                 res = fan_regular_pols(
                     np_verts, pols_group, fan_distances[mask],
                     fan_faces_id[mask] if output_old_face_id else [],
-                    np_custom_normals[mask] if use_custom_normals else [],
+                    fan_custom_normals[mask] if use_custom_normals else [],
                     index_offset=index_offset,
                     **common_args)
             else:
                 res = fan_regular_pols(
                     np_verts, fan_faces, fan_distances,
                     fan_faces_id if output_old_face_id else [],
-                    np_custom_normals if use_custom_normals else [],
+                    fan_custom_normals if use_custom_normals else [],
                     index_offset=index_offset,
                     **common_args)
 
 
             index_offset += len(res[0])
-            new_verts.extend(res[0])
-            new_faces.extend(res[1])
+            if output_numpy_vertices:
+                vertex_blocks.append(res[0])
+            else:
+                new_verts.extend(res[0])
+            if output_numpy_polygons:
+                face_blocks.extend(res[1])
+            else:
+                new_faces.extend(res[1])
             original_vertex_id.extend(res[2])
             original_face_ids.extend(res[3])
             new_pols_groups.extend(res[4])
             if output_new_verts_mask:
                 new_verts_mask.extend([1]*len(res[0]))
 
+    if output_numpy_vertices:
+        new_verts = np.concatenate(vertex_blocks, axis=0, dtype=float).reshape(-1, 3)
+    if output_numpy_polygons:
+        new_faces = dense_polygon_blocks(face_blocks)
+        new_insets = dense_polygon_blocks(inset_blocks)
+        new_ignores = dense_polygon_output(new_ignores)
+        if not len(new_ignores):
+            all_faces = new_faces
+        elif not len(new_faces):
+            all_faces = new_ignores.copy()
+        elif (isinstance(new_faces, np.ndarray) and isinstance(new_ignores, np.ndarray)
+              and new_faces.shape[1] == new_ignores.shape[1]):
+            all_faces = np.concatenate((new_faces, new_ignores), axis=0)
+        else:
+            all_faces = (new_faces.tolist() if isinstance(new_faces, np.ndarray) else new_faces) + (new_ignores.tolist() if isinstance(new_ignores, np.ndarray) else new_ignores)
+    else:
+        all_faces = new_faces + new_ignores
     return (new_verts,
-            new_faces + new_ignores,
+            all_faces,
             new_ignores,
             new_insets,
             original_vertex_id,
@@ -275,7 +386,7 @@ def sides_mode_inset(v_pols, np_inset_rate, np_distances,
 
 def apply_matrices_to_v_pols(verts, matrices):
 
-    verts_co_4d = np.ones(shape=(verts.shape[0], verts.shape[1], 4), dtype=np.float)
+    verts_co_4d = np.ones(shape=(verts.shape[0], verts.shape[1], 4), dtype=float)
     verts_co_4d[:, :, :-1] = verts  # cos v (x,y,z,1) - point,   v(x,y,z,0)- vector
     return np.einsum('aij,akj->aki', matrices, verts_co_4d)[:, :, :-1]
 
@@ -326,11 +437,12 @@ def inset_regular_pols(np_verts, np_pols,
                        use_custom_normals=False,
                        output_old_face_id=True,
                        output_old_v_id=True,
-                       output_pols_groups=True):
+                       output_pols_groups=True,
+                       output_numpy_vertices=False, output_numpy_polygons=False):
 
     pols_number = np_pols.shape[0]
     pol_sides = np_pols.shape[1]
-    v_pols = np_verts[np_pols] #shape [num_pols, num_corners, 3]
+    v_pols = np_verts[np_pols]
     if offset_mode == 'SIDES':
         inner_points = sides_mode_inset(v_pols, np_inset_rate, np_distances,
                                         concave_support, proportional,
@@ -360,12 +472,13 @@ def inset_regular_pols(np_verts, np_pols,
     side_pols[:, :, 1] = np_roll(np_pols, -1, axis=1)
     side_pols[:, :, 2] = np_roll(new_v_idx, -1, axis=1)
     side_pols[:, :, 3] = new_v_idx
-
     side_faces = side_pols.reshape(-1, 4)
 
     new_insets = new_v_idx[np_make_inners]
 
-    if pol_sides == 4:
+    if output_numpy_polygons:
+        new_faces = (side_faces, new_insets)
+    elif pol_sides == 4:
         new_faces = np_concatenate([side_faces, new_insets]).tolist()
     else:
         new_faces = side_faces.tolist() + new_insets.tolist()
@@ -383,9 +496,10 @@ def inset_regular_pols(np_verts, np_pols,
     else:
         pols_groups = []
 
-    return (inner_points.reshape(-1, 3).tolist(),
+    points = inner_points.reshape(-1, 3)
+    return (points if output_numpy_vertices else points.tolist(),
             new_faces,
-            new_insets.tolist(),
+            new_insets if output_numpy_polygons else new_insets.tolist(),
             old_v_id,
             old_face_id,
             pols_groups
@@ -398,7 +512,8 @@ def fan_regular_pols(np_verts, np_pols,
                      use_custom_normals=False,
                      output_old_v_id=True,
                      output_old_face_id=True,
-                     output_pols_groups=True):
+                     output_pols_groups=True,
+                     output_numpy_vertices=False, output_numpy_polygons=False):
 
     pols_number = np_pols.shape[0]
     pol_sides = np_pols.shape[1]
@@ -435,8 +550,9 @@ def fan_regular_pols(np_verts, np_pols,
     else:
         pols_groups = []
 
-    return (average.tolist(),
-            new_pols.reshape(-1, 3).tolist(),
+    triangles = new_pols.reshape(-1, 3)
+    return (average if output_numpy_vertices else average.tolist(),
+            (triangles,) if output_numpy_polygons else triangles.tolist(),
             old_vert_id,
             old_face_id,
             pols_groups,

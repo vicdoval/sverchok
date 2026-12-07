@@ -18,13 +18,14 @@
 
 
 import bpy
+import numpy as np
 from bpy.props import BoolProperty, FloatProperty, IntProperty, EnumProperty
 from mathutils import Vector
 
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import (
     updateNode, zip_long_repeat, make_repeaters)
-from sverchok.utils.mesh.inset_faces import inset_special_np, inset_special_mathutils
+from sverchok.utils.mesh.inset_faces import inset_special_np, inset_special_mathutils, dense_polygon_output
 from sverchok.utils.nodes_mixins.recursive_nodes import SvRecursiveNode
 from sverchok.utils.nodes_mixins.sockets_config import ModifierLiteNode
 
@@ -44,13 +45,22 @@ class SvInsetSpecialMk2(
 
     implentation_items = [
         ('mathutils', 'Mathutils (Legacy)', 'Slower (Legacy. Face order may differ with new implementation)', 0),
-        ('numpy', 'Numpy', 'Faster (Face order may differ of Mathutils mode implementation)', 1)]
+        ('numpy', 'Numpy', 'Faster (Face order may differ of Mathutils mode implementation)', 1),
+        ('numba', 'Numba (Experimental)', 'Compiled Center, Fan, Sides and Matrix; NumPy fallback if Numba is unavailable', 2),
+        ('numba_parallel', 'Numba Parallel (Experimental)', 'Multithreaded face processing; NumPy fallback if Numba is unavailable', 3),
+        ('auto', 'Auto', 'Choose serial or parallel Numba by active face count; NumPy fallback', 4)]
     implementation: bpy.props.EnumProperty(
         name='Implementation',
         items=implentation_items,
         default='numpy',
         update=updateNode
     )
+    output_numpy_vertices: BoolProperty(
+        name='NumPy Vertices', description='Return vertices as a contiguous NumPy array',
+        default=False, update=updateNode)
+    output_numpy_polygons: BoolProperty(
+        name='NumPy Polygons', description='Return dense integer arrays for uniform polygon sizes; mixed sizes remain lists',
+        default=False, update=updateNode)
     inset: FloatProperty(
         name='Inset',
         description='Inset amount',
@@ -150,6 +160,9 @@ class SvInsetSpecialMk2(
         layout.prop(self, "list_match")
         layout.prop(self, "zero_mode")
         layout.prop(self, "implementation")
+        if self.implementation != "mathutils":
+            layout.prop(self, "output_numpy_vertices")
+            layout.prop(self, "output_numpy_polygons")
         layout.prop(self, "concave_support")
 
     def process_data(self, params):
@@ -195,8 +208,15 @@ class SvInsetSpecialMk2(
                     'output_pols_groups':output_pols_groups,
                     'output_new_verts_mask':output_new_verts_mask
                 }
-                res = inset_special_np(**func_args)
+                backend = {'numba': True, 'numba_parallel': 'parallel', 'auto': 'auto'}.get(self.implementation, False)
+                res = inset_special_np(use_numba=backend,
+                                       output_numpy_vertices=self.output_numpy_vertices,
+                                       output_numpy_polygons=self.output_numpy_polygons, **func_args)
             if not res:
+                if self.output_numpy_vertices and self.implementation != 'mathutils':
+                    verts = np.array(verts, dtype=float, copy=True, order='C').reshape(-1, 3)
+                if self.output_numpy_polygons and self.implementation != 'mathutils':
+                    pols = dense_polygon_output(pols)
                 res = verts, pols, [], [], [], [], [], []
 
             for sub_res, socket in zip(res, output):
