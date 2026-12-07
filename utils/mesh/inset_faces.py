@@ -36,6 +36,17 @@ def dense_polygon_output(faces):
     return [list(p) for p in faces]
 
 
+def dense_polygon_blocks(blocks):
+    """Assemble dense face blocks without a round trip through Python lists."""
+    blocks = [block for block in blocks if len(block)]
+    if not blocks:
+        return []
+    width = blocks[0].shape[1]
+    if all(block.shape[1] == width for block in blocks):
+        return np.concatenate(blocks, axis=0, dtype=np.int64)
+    return [face for block in blocks for face in block.tolist()]
+
+
 def select_inset_backend(active_faces, threads, numba_available=True):
     """Conservative Auto policy for warm, complete mesh processing.
 
@@ -188,13 +199,17 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
         'output_old_v_id': output_old_v_id,
         'output_old_face_id': output_old_face_id,
         'output_pols_groups': output_pols_groups,
-        'use_numba': use_numba
+        'use_numba': use_numba,
+        'output_numpy_vertices': output_numpy_vertices,
+        'output_numpy_polygons': output_numpy_polygons
     }
-    new_verts = np_verts.tolist()
+    new_verts = np_verts.tolist() if not output_numpy_vertices else None
+    vertex_blocks = [np_verts] if output_numpy_vertices else []
+    face_blocks, inset_blocks = [], []
     if output_old_v_id:
         original_vertex_id = list(range(len(vertices)))
     if output_new_verts_mask:
-        new_verts_mask.extend([0]*len(new_verts))
+        new_verts_mask.extend([0]*len(np_verts))
 
     variable_pols = inset_pols.dtype == 'object'
     index_offset = 0
@@ -237,9 +252,16 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
                                          index_offset=index_offset,
                                          **common_args)
             index_offset += len(res[0])
-            new_verts.extend(res[0])
-            new_faces.extend(res[1])
-            new_insets.extend(res[2])
+            if output_numpy_vertices:
+                vertex_blocks.append(res[0])
+            else:
+                new_verts.extend(res[0])
+            if output_numpy_polygons:
+                face_blocks.extend(res[1])
+                inset_blocks.append(res[2])
+            else:
+                new_faces.extend(res[1])
+                new_insets.extend(res[2])
             original_vertex_id.extend(res[3])
             original_face_ids.extend(res[4])
             new_pols_groups.extend(res[5])
@@ -272,8 +294,14 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
 
 
             index_offset += len(res[0])
-            new_verts.extend(res[0])
-            new_faces.extend(res[1])
+            if output_numpy_vertices:
+                vertex_blocks.append(res[0])
+            else:
+                new_verts.extend(res[0])
+            if output_numpy_polygons:
+                face_blocks.extend(res[1])
+            else:
+                new_faces.extend(res[1])
             original_vertex_id.extend(res[2])
             original_face_ids.extend(res[3])
             new_pols_groups.extend(res[4])
@@ -281,12 +309,22 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
                 new_verts_mask.extend([1]*len(res[0]))
 
     if output_numpy_vertices:
-        new_verts = np.asarray(new_verts, dtype=float).reshape(-1, 3)
-    all_faces = new_faces + new_ignores
+        new_verts = np.concatenate(vertex_blocks, axis=0, dtype=float).reshape(-1, 3)
     if output_numpy_polygons:
-        all_faces = dense_polygon_output(all_faces)
+        new_faces = dense_polygon_blocks(face_blocks)
+        new_insets = dense_polygon_blocks(inset_blocks)
         new_ignores = dense_polygon_output(new_ignores)
-        new_insets = dense_polygon_output(new_insets)
+        if not len(new_ignores):
+            all_faces = new_faces
+        elif not len(new_faces):
+            all_faces = new_ignores.copy()
+        elif (isinstance(new_faces, np.ndarray) and isinstance(new_ignores, np.ndarray)
+              and new_faces.shape[1] == new_ignores.shape[1]):
+            all_faces = np.concatenate((new_faces, new_ignores), axis=0)
+        else:
+            all_faces = (new_faces.tolist() if isinstance(new_faces, np.ndarray) else new_faces) + (new_ignores.tolist() if isinstance(new_ignores, np.ndarray) else new_ignores)
+    else:
+        all_faces = new_faces + new_ignores
     return (new_verts,
             all_faces,
             new_ignores,
@@ -400,7 +438,8 @@ def inset_regular_pols(np_verts, np_pols,
                        use_custom_normals=False,
                        output_old_face_id=True,
                        output_old_v_id=True,
-                       output_pols_groups=True, use_numba=False):
+                       output_pols_groups=True, use_numba=False,
+                       output_numpy_vertices=False, output_numpy_polygons=False):
 
     pols_number = np_pols.shape[0]
     pol_sides = np_pols.shape[1]
@@ -447,7 +486,9 @@ def inset_regular_pols(np_verts, np_pols,
 
     new_insets = new_v_idx[np_make_inners]
 
-    if pol_sides == 4:
+    if output_numpy_polygons:
+        new_faces = (side_faces, new_insets)
+    elif pol_sides == 4:
         new_faces = np_concatenate([side_faces, new_insets]).tolist()
     else:
         new_faces = side_faces.tolist() + new_insets.tolist()
@@ -465,9 +506,10 @@ def inset_regular_pols(np_verts, np_pols,
     else:
         pols_groups = []
 
-    return (inner_points.reshape(-1, 3).tolist(),
+    points = inner_points.reshape(-1, 3)
+    return (points if output_numpy_vertices else points.tolist(),
             new_faces,
-            new_insets.tolist(),
+            new_insets if output_numpy_polygons else new_insets.tolist(),
             old_v_id,
             old_face_id,
             pols_groups
@@ -480,7 +522,8 @@ def fan_regular_pols(np_verts, np_pols,
                      use_custom_normals=False,
                      output_old_v_id=True,
                      output_old_face_id=True,
-                     output_pols_groups=True, use_numba=False):
+                     output_pols_groups=True, use_numba=False,
+                     output_numpy_vertices=False, output_numpy_polygons=False):
 
     pols_number = np_pols.shape[0]
     pol_sides = np_pols.shape[1]
@@ -524,8 +567,9 @@ def fan_regular_pols(np_verts, np_pols,
     else:
         pols_groups = []
 
-    return (average.tolist(),
-            new_pols.reshape(-1, 3).tolist(),
+    triangles = new_pols.reshape(-1, 3)
+    return (average if output_numpy_vertices else average.tolist(),
+            (triangles,) if output_numpy_polygons else triangles.tolist(),
             old_vert_id,
             old_face_id,
             pols_groups,
