@@ -83,6 +83,15 @@ jobs:
       env:
         BLENDER: ./installation/blender/blender-softwaregl
 
+    - name: Mesh deformation benchmark
+      run: ./installation/blender/blender-softwaregl -b --addons sverchok --python-exit-code 1 --python tests/benchmark_mesh_deformations.py
+    - name: Upload benchmark CSV
+      uses: actions/upload-artifact@v4
+      with:
+        name: mesh-deformation-benchmark
+        path: mesh_deformation_benchmark.csv
+        if-no-files-found: error
+
     - name: Pulga optional dependency routes (fresh Blender processes)
       run: |
         for mode in neither scipy numba both jit-off; do
