@@ -92,8 +92,15 @@ Parameters
   through Replace Node initially selects BMesh.
 * **Topology Inputs:** Edges + Polygons (default) or Combined.
 * **Plane Input:** Matrix (default) or Point + Normal. Both are supported
-  by both engines. Inactive plane sockets keep their connections.
-* **Inner / Outer:** control which half-spaces are removed.
+  by both engines. Inactive plane sockets keep their connections and are
+  ignored; Blender may keep a linked inactive socket visible.
+* **Operation:** Independent (default) or Split. Split ignores Inner/Outer
+  and emits the positive then negative half as separately indexed meshes
+  for each plane. Fill closes each half independently; both halves retain
+  original coplanar geometry. NumPy shares plane classification and, when
+  encounter order matches, intersection coordinates; BMesh performs two
+  independent cuts. Both preserve their respective half-space algorithms.
+* **Inner / Outer:** control which half-spaces are removed in Independent mode.
 * **Fill:** cap closed section loops when exactly one side is removed.
   Nested contours preserve holes using triangulated caps; simple isolated
   contours remain n-gons.
@@ -129,6 +136,14 @@ Examples
 corresponding inputs. Connect a Matrix In node to **cut_matrix**, with translation
 Z = 0 and identity rotation. Leave Inner, Outer and Fill disabled to split
 the box while retaining both halves in the same mesh.
+
+**Split into two pieces:** choose Split and enable Fill. Each plane yields
+a positive piece followed by a negative piece. Flat and Per Object return
+both as separate objects; None groups all pieces by input mesh; Join combines
+them without welding. Clean Output discards empty pieces, so a missed plane
+can yield only one piece. Leave Clean Output disabled to preserve pairs.
+All masks and source indices refer to the associated half of the same
+original mesh. The outputs own independent geometry buffers.
 
 **Closed half-box:** enable Inner and Fill. With a box spanning -1 to 1
 along Z, the identity cutting matrix produces a closed upper half.

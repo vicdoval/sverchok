@@ -233,7 +233,9 @@ try:
         for engine in ('NUMPY','BMESH'):
             candidate.implementation = engine
             candidate.plane_mode = 'POINT_NORMAL'
-            assert candidate.inputs['cut_matrix'].hide
+            # Blender does not hide connected sockets. The inactive link is
+            # preserved and ignored rather than destroyed.
+            assert candidate.inputs['cut_matrix'].is_linked
             assert not candidate.inputs['Point'].hide and not candidate.inputs['Normal'].hide
             assert not candidate.inputs['Threshold'].hide
             for z in (0.,.137,.9):
@@ -249,11 +251,12 @@ try:
         candidate.plane_mode='POINT_NORMAL'
         candidate.plane_point=(0,0,0)
         candidate.plane_normal=(0,0,2)
+        matrix.location_=(0,0,.8)
         graph=SearchTree(tree)
         for node in graph.sort_nodes([box,matrix,candidate]):
             graph.update_node(node,suppress=False)
         assert len(candidate.outputs['vertices'].sv_get()[0])==8
-        assert np.all(np.asarray(candidate.outputs['vertices'].sv_get()[0])[:,2]>=-1e-5)
+        assert np.isclose(np.min(np.asarray(candidate.outputs['vertices'].sv_get()[0])[:,2]),0.)
         # Multiple linked points and tolerances in the actual graph; the
         # unlinked normal remains a constant even under Shortest matching.
         heights=tree.nodes.new('SvGenNumberRange')
@@ -303,10 +306,55 @@ try:
             assert copied.plane_mode=='POINT_NORMAL'
             assert tuple(copied.plane_normal)==tuple(candidate.plane_normal)
             assert copied.inputs['Point'].is_linked and copied.inputs['Threshold'].is_linked
-            assert copied.inputs['cut_matrix'].hide
+            assert copied.inputs['cut_matrix'].is_linked
         finally:
             bpy.data.node_groups.remove(restored)
-        print('BLENDER BISECT NODE SMOKE: OK (legacy, metadata, topology, plane inputs and tolerance)')
+        # Split returns positive then negative, independent of Remove flags.
+        for link in list(tree.links):
+            tree.links.remove(link)
+        candidate.correct_output='FLAT'
+        candidate.slice_mode=False
+        candidate.remove_empty=False
+        candidate.fill=True
+        for engine in ('NUMPY','BMESH'):
+            candidate.implementation=engine
+            candidate.operation='INDEPENDENT'
+            candidate.inner,candidate.outer=True,False
+            cut=PlaneCut((0,0,0),(0,0,1),1e-5)
+            params=[[V],[[]],[F],[[cut]]]
+            pos=geometry(candidate,params)
+            candidate.inner,candidate.outer=False,True
+            neg=geometry(candidate,params)
+            candidate.operation='SPLIT'
+            actual=geometry(candidate,params)
+            assert actual==tuple(a+b for a,b in zip(pos,neg))
+            assert len(actual[0])==2
+        candidate.implementation='NUMPY'
+        tree.links.new(candidate.outputs['Cap Faces Mask'],sink.inputs['Edges'])
+        tree.links.new(candidate.outputs['Original Vertex Index'],sink.inputs['Vertices'])
+        cuts=[PlaneCut((0,0,z),(0,0,1),1e-5) for z in (0.,.5,2.)]
+        params=[[V],[[]],[F],[cuts]]
+        flat=candidate.process_data(params)
+        assert len(flat[0])==6 and not flat[0][4] and len(flat[0][5])==8
+        assert [sum(g) for g in flat[6]]==[1,1,1,1,0,0]
+        candidate.remove_empty=True
+        flat=candidate.process_data(params)
+        assert len(flat[0])==5
+        candidate.correct_output='NONE'
+        assert candidate.process_data(params)==tuple([g] for g in flat)
+        candidate.correct_output='JOIN'
+        joined=candidate.process_data(params)
+        assert len(joined[0])==1
+        for i in range(3,12):
+            assert joined[i]==[[x for group in flat[i] for x in group]]
+        candidate.correct_output='FLAT'
+        candidate.slice_mode=True
+        assert candidate.process_data([[V],[[]],[F],cuts[:1]])==tuple(g[:2] for g in flat)
+        candidate.out_np=(True,True)
+        v,e,f=geometry(candidate,[[V],[[]],[F],cuts[:1]])
+        assert all(isinstance(a,np.ndarray) for a in v+e)
+        assert not np.shares_memory(v[0],v[1])
+        print('BLENDER BISECT NODE SMOKE: OK (legacy, metadata, topology, plane inputs, tolerance, split)')
     finally:
         bpy.data.node_groups.remove(tree)
 finally:

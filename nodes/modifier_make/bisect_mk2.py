@@ -87,6 +87,12 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
             self.implementation = 'BMESH'
             self.input_mode = 'LEGACY'
 
+    operation: EnumProperty(
+        name='Operation',
+        items=[('INDEPENDENT','Independent','Cut each original mesh independently'),
+               ('SPLIT','Split','Return positive and negative pieces per plane')],
+        default='INDEPENDENT', update=updateNode)
+
     inner: BoolProperty(
         name='Inner', description='Remove the negative side of the cutting plane',
         default=False, update=updateNode)
@@ -135,14 +141,16 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
             socket = self.inputs.get(name)
             if socket is not None:
                 # Do not destroy links when the user changes modes.
-                socket.hide = (self.input_mode != 'LEGACY' if name == 'edg_pol'
-                               else self.input_mode == 'LEGACY')
+                inactive = (self.input_mode != 'LEGACY' if name == 'edg_pol'
+                            else self.input_mode == 'LEGACY')
+                socket.hide = inactive and not socket.is_linked
 
         for name in ('cut_matrix','Point','Normal'):
             socket = self.inputs.get(name)
             if socket is not None:
-                socket.hide = (self.plane_mode != 'MATRIX' if name == 'cut_matrix'
-                               else self.plane_mode == 'MATRIX')
+                inactive = (self.plane_mode != 'MATRIX' if name == 'cut_matrix'
+                            else self.plane_mode == 'MATRIX')
+                socket.hide = inactive and not socket.is_linked
 
     def _ensure_plane_sockets(self):
         for name, kind, prop in (
@@ -191,11 +199,13 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
         layout.prop(self, 'implementation', text='')
         layout.prop(self, 'input_mode', text='')
         layout.prop(self, 'plane_mode', text='')
-        col = layout.column(align=True)
-        col.label(text='Remove:')
-        row = col.row(align=True)
-        row.prop(self, 'inner', text='Inner', toggle=True)
-        row.prop(self, 'outer', text='Outer', toggle=True)
+        layout.prop(self, 'operation', text='')
+        if self.operation == 'INDEPENDENT':
+            col = layout.column(align=True)
+            col.label(text='Remove:')
+            row = col.row(align=True)
+            row.prop(self, 'inner', text='Inner', toggle=True)
+            row.prop(self, 'outer', text='Outer', toggle=True)
         row = layout.row(align=True)
         row.prop(self, 'fill', text='Fill', toggle=True)
         row.prop(self, 'slice_mode', text='Per Object', toggle=True)
@@ -305,14 +315,17 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
         return vertices, edges, result.faces
 
     def _bisect(self, vertices, edge_pol, cut_mat, prepared=None,
-                with_masks=False, with_provenance=False, edges=None):
+                with_masks=False, with_provenance=False, edges=None,
+                clear_inner=None, clear_outer=None):
         if isinstance(cut_mat, PlaneCut):
             pp,pno,threshold = cut_mat.point,cut_mat.normal,cut_mat.threshold
         else:
             pp = cut_mat.to_translation()
             pno = Vector((0.0, 0.0, 1.0)) @ cut_mat.to_3x3().transposed()
             threshold = self.threshold
-        options = dict(clear_inner=self.inner, clear_outer=self.outer,
+        inner = self.inner if clear_inner is None else clear_inner
+        outer = self.outer if clear_outer is None else clear_outer
+        options = dict(clear_inner=inner, clear_outer=outer,
                        fill=self.fill, threshold=threshold, with_masks=with_masks,
                        with_provenance=with_provenance)
         if self.implementation == 'BMESH':
@@ -333,8 +346,8 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
             bm = bmesh_from_pydata(vertices, wire_edges, faces)
             try:
                 # The original node runs bisect on a BMesh copy.
-                v, e, f = bisect_bmesh(bm.copy(), Vector(pp), Vector(pno), self.outer,
-                                       self.inner, self.fill, threshold)
+                v, e, f = bisect_bmesh(bm.copy(), Vector(pp), Vector(pno), outer,
+                                       inner, self.fill, threshold)
             finally:
                 bm.free()
             return BisectResult(np.asarray(v, dtype=np.float64).reshape(-1, 3),
@@ -342,6 +355,27 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
         if prepared is not None:
             return prepared.bisect(pp, pno, **options)
         return bisect_mesh(vertices, edge_pol, pp, pno, edges=edges, **options)
+
+    def _cut_results(self, vertices, edge_pol, cut_mat, prepared=None,
+                     with_masks=False, with_provenance=False, edges=None):
+        if self.operation == 'INDEPENDENT':
+            return (self._bisect(vertices, edge_pol, cut_mat, prepared,
+                                 with_masks, with_provenance, edges=edges),)
+        if self.implementation == 'BMESH':
+            return tuple(self._bisect(vertices, edge_pol, cut_mat, None,
+                                      with_masks, with_provenance, edges=edges,
+                                      clear_inner=inner, clear_outer=outer)
+                         for inner,outer in ((True,False),(False,True)))
+        if isinstance(cut_mat, PlaneCut):
+            pp,pno,threshold = cut_mat.point,cut_mat.normal,cut_mat.threshold
+        else:
+            pp = cut_mat.to_translation()
+            pno = Vector((0.,0.,1.)) @ cut_mat.to_3x3().transposed()
+            threshold = self.threshold
+        if prepared is None:
+            prepared = PreparedBisectMesh(vertices, edge_pol, edges=edges)
+        return prepared.split(pp,pno,fill=self.fill,threshold=threshold,
+                              with_masks=with_masks,with_provenance=with_provenance)
 
     def process_data(self, params):
         if not params:
@@ -370,15 +404,16 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
 
         if self.slice_mode:
             for vertices, edge_pol, mat, edges in zip(verts_s, edge_pol_s, cut_mats_s, edges_s):
-                result = self._bisect(vertices, edge_pol, mat, with_masks=with_masks,
-                                      with_provenance=with_provenance, edges=edges)
-                if self.remove_empty and not len(result.vertices):
-                    continue
-                v, e, f = self._output(result)
-                verts_out.append(v)
-                edges_out.append(e)
-                polys_out.append(f)
-                append_metadata(result, metadata_out)
+                for result in self._cut_results(
+                        vertices, edge_pol, mat, with_masks=with_masks,
+                        with_provenance=with_provenance, edges=edges):
+                    if self.remove_empty and not len(result.vertices):
+                        continue
+                    v, e, f = self._output(result)
+                    verts_out.append(v)
+                    edges_out.append(e)
+                    polys_out.append(f)
+                    append_metadata(result, metadata_out)
         else:
             for vertices, edge_pol, cut_mats, edges in zip(verts_s, edge_pol_s, cut_mats_s, edges_s):
                 vs, es, ps = [], [], []
@@ -389,24 +424,25 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
                             if self.implementation == 'NUMPY' and len(cut_mats) > 1
                             else None)
                 for mat in cut_mats:
-                    result = self._bisect(vertices, edge_pol, mat, prepared,
-                                          with_masks, with_provenance, edges=edges)
-                    if self.remove_empty and not len(result.vertices):
-                        continue
-                    if self.correct_output == 'JOIN':
-                        v, e, f = result.vertices.tolist(), result.edges.tolist(), result.faces
-                    else:
-                        v, e, f = self._output(result)
-                    if self.correct_output == 'FLAT':
-                        verts_out.append(v)
-                        edges_out.append(e)
-                        polys_out.append(f)
-                        append_metadata(result, metadata_out)
-                    else:
-                        vs.append(v)
-                        es.append(e)
-                        ps.append(f)
-                        append_metadata(result, local_metadata)
+                    for result in self._cut_results(
+                            vertices, edge_pol, mat, prepared,
+                            with_masks, with_provenance, edges=edges):
+                        if self.remove_empty and not len(result.vertices):
+                            continue
+                        if self.correct_output == 'JOIN':
+                            v, e, f = result.vertices.tolist(), result.edges.tolist(), result.faces
+                        else:
+                            v, e, f = self._output(result)
+                        if self.correct_output == 'FLAT':
+                            verts_out.append(v)
+                            edges_out.append(e)
+                            polys_out.append(f)
+                            append_metadata(result, metadata_out)
+                        else:
+                            vs.append(v)
+                            es.append(e)
+                            ps.append(f)
+                            append_metadata(result, local_metadata)
                 if self.correct_output == 'NONE':
                     verts_out.append(vs)
                     edges_out.append(es)

@@ -715,6 +715,27 @@ def _validated_vertices(vertices):
     return xyz
 
 
+class _SplitWork:
+    """Transient, private plane data shared by exactly two half-space cuts."""
+
+    def __init__(self, xyz, point, normal, threshold):
+        self.signed = (xyz - point) @ normal
+        self.sides = np.where(self.signed > threshold, 1,
+                              np.where(self.signed < -threshold, -1, 0))
+        self.face_flags = None
+        self.pairs = None
+        self.coords = None
+
+    def intersection_coordinates(self, xyz, point, normal, pairs):
+        # Preserve the exact encounter order of each ordinary half-space
+        # operation. Reuse coordinates only when that order is identical.
+        if self.pairs != pairs:
+            self.coords = _intersection_coordinates(
+                xyz, self.signed, point, normal, pairs)
+            self.pairs = pairs.copy()
+        return self.coords
+
+
 class PreparedBisectMesh:
     """Snapshot of one mesh for independent cuts with multiple planes.
 
@@ -752,6 +773,43 @@ class PreparedBisectMesh:
         result.faces = [face.copy() for face in result.faces]
         return result
 
+    def split(self, plane_point, plane_normal, *, fill=False, threshold=1e-5,
+              with_masks=False, with_provenance=False):
+        """Return (positive, negative), each with independent output storage.
+
+        Share plane classification and intersection coordinates, but retain
+        the ordinary half-space clipping, cap and topology order. Work is
+        scoped to this call, never cached across different cuts.
+        """
+        if self._topology is None:
+            return tuple(_empty(with_masks, with_provenance) for _ in range(2))
+        point, normal, threshold = _plane_parameters(
+            plane_point, plane_normal, threshold)
+        work = _SplitWork(self._xyz, point, normal, threshold)
+        results = []
+        for inner, outer in ((True,False),(False,True)):
+            result = _bisect_prepared(
+                self._xyz, *self._topology, point, normal, threshold,
+                inner, outer, fill, unchanged_cache=self._edge_cache,
+                classification_cache=self._classification_cache,
+                with_masks=with_masks, with_provenance=with_provenance,
+                split_work=work)
+            result.faces = [face.copy() for face in result.faces]
+            results.append(result)
+        positive, negative = results
+        if np.shares_memory(positive.vertices, negative.vertices):
+            negative.vertices = negative.vertices.copy()
+        return positive, negative
+
+
+def split_mesh(vertices, edge_pol, plane_point, plane_normal, *,
+               fill=False, threshold=1e-5, with_masks=False,
+               with_provenance=False, edges=None):
+    """Split a mesh into independently indexed positive and negative pieces."""
+    return PreparedBisectMesh(vertices, edge_pol, edges=edges).split(
+        plane_point, plane_normal, fill=fill, threshold=threshold,
+        with_masks=with_masks, with_provenance=with_provenance)
+
 
 def bisect_mesh(vertices, edge_pol, plane_point, plane_normal, *,
                 clear_inner=False, clear_outer=False, fill=False, threshold=1e-5,
@@ -785,9 +843,12 @@ def bisect_mesh(vertices, edge_pol, plane_point, plane_normal, *,
 def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
                      point, normal, threshold, clear_inner, clear_outer, fill,
                      *, unchanged_cache=None, classification_cache=None,
-                     with_masks=False, with_provenance=False):
-    signed = (xyz - point) @ normal
-    sides = np.where(signed > threshold, 1, np.where(signed < -threshold, -1, 0))
+                     with_masks=False, with_provenance=False, split_work=None):
+    if split_work is None:
+        signed = (xyz - point) @ normal
+        sides = np.where(signed > threshold, 1, np.where(signed < -threshold, -1, 0))
+    else:
+        signed, sides = split_work.signed, split_work.sides
     # A bisect that leaves all mesh geometry unchanged is by far the common
     # fast path when slicing objects with a list of matrices.
     keep_both = not clear_inner and not clear_outer
@@ -832,26 +893,31 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
 
     # Classify all equally sized faces in one NumPy operation. Delayed until
     # after the unchanged-mesh fast path to avoid unnecessary allocations.
-    quad_concave_flags = None
-    if is_faces and geometries_array is not None and len(polys) >= 32:
-        positive_flags, negative_flags = _dense_face_flags(sides, geometries_array)
-        if geometries_array.shape[1] == 4 and len(polys) >= 64:
-            crossing = positive_flags & negative_flags
-            quad_concave_flags = np.zeros(len(polys), dtype=np.bool_)
-            if np.any(crossing):
-                quad_concave_flags[crossing] = _cached_quad_concavity(
-                    xyz, geometries_array[crossing], np.flatnonzero(crossing),
-                    len(polys), threshold, classification_cache)
-    elif is_faces and len(polys) >= 64:
-        if classification_cache is None:
-            positive_flags, negative_flags, quad_concave_flags = \
-                _batch_face_flags_and_concavity(xyz, sides, polys, threshold)
-        else:
-            positive_flags, negative_flags, quad_concave_flags = \
-                _batch_face_flags_and_concavity(
-                    xyz, sides, polys, threshold, cache=classification_cache)
+    if split_work is not None and split_work.face_flags is not None:
+        positive_flags, negative_flags, quad_concave_flags = split_work.face_flags
     else:
-        positive_flags = negative_flags = None
+        quad_concave_flags = None
+        if is_faces and geometries_array is not None and len(polys) >= 32:
+            positive_flags, negative_flags = _dense_face_flags(sides, geometries_array)
+            if geometries_array.shape[1] == 4 and len(polys) >= 64:
+                crossing = positive_flags & negative_flags
+                quad_concave_flags = np.zeros(len(polys), dtype=np.bool_)
+                if np.any(crossing):
+                    quad_concave_flags[crossing] = _cached_quad_concavity(
+                        xyz, geometries_array[crossing], np.flatnonzero(crossing),
+                        len(polys), threshold, classification_cache)
+        elif is_faces and len(polys) >= 64:
+            if classification_cache is None:
+                positive_flags, negative_flags, quad_concave_flags = \
+                    _batch_face_flags_and_concavity(xyz, sides, polys, threshold)
+            else:
+                positive_flags, negative_flags, quad_concave_flags = \
+                    _batch_face_flags_and_concavity(
+                        xyz, sides, polys, threshold, cache=classification_cache)
+        else:
+            positive_flags = negative_flags = None
+        if split_work is not None:
+            split_work.face_flags = (positive_flags, negative_flags, quad_concave_flags)
 
     n = len(xyz)
     cut_pairs = []
@@ -1045,7 +1111,10 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
              (not clear_outer or (ia <= 0 and ib <= 0)):
             edges_set.add(_edge(a, b))
 
-    coords = _intersection_coordinates(xyz, signed, point, normal, cut_pairs)
+    if split_work is None:
+        coords = _intersection_coordinates(xyz, signed, point, normal, cut_pairs)
+    else:
+        coords = split_work.intersection_coordinates(xyz, point, normal, cut_pairs)
 
     cap_count = 0
     section_before_fill = None

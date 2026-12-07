@@ -50,12 +50,16 @@ jobs:
         run: |
           mkdir -p bisect-results
           python tests/benchmark_mesh_bisect_prepared.py bisect-results/prepared.csv
-      - name: Paired geometry and timing check against MK2 before separate topology
+      - name: Paired geometry and timing check against MK2 before split
         if: github.event_name == 'push' && github.ref == 'refs/heads/feat/bisect_numpy'
         run: |
-          git fetch --no-tags --depth=1 origin 08a02b2b21cbdddac870440e978b2db3aebfe794
-          git show 08a02b2b21cbdddac870440e978b2db3aebfe794:utils/mesh/mesh_bisect_numpy.py > "$RUNNER_TEMP/mk2_baseline.py"
-          python tests/benchmark_mesh_bisect_revision.py "$RUNNER_TEMP/mk2_baseline.py" bisect-results/topology-revision.csv
+          git fetch --no-tags --depth=1 origin b3db44cc57d644ffdf0f9343740d435ab3847665
+          git show b3db44cc57d644ffdf0f9343740d435ab3847665:utils/mesh/mesh_bisect_numpy.py > "$RUNNER_TEMP/mk2_baseline.py"
+          python tests/benchmark_mesh_bisect_revision.py "$RUNNER_TEMP/mk2_baseline.py" bisect-results/split-revision.csv
+      - name: Benchmark split against two independent half-space cuts
+        run: |
+          mkdir -p bisect-results
+          python tests/benchmark_mesh_bisect_split.py bisect-results/split.csv
       - uses: actions/upload-artifact@v4
         if: always()
         with:
