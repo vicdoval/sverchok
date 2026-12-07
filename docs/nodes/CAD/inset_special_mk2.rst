@@ -54,8 +54,45 @@ Options
   Fan: Merge the inset vertices into a single vertex
 
 - **Implementation** - How inset is calculated.
-  Numpy: Faster
-  Mathutils: Slower (Legacy. Face order may differ with new implementation) 'Custom normals' and the last 4 outputs wont work
+
+  - **NumPy**: Default; vectorized implementation without extra dependencies.
+  - **Numba**: Optional compiled backend for Center (including Fan), Sides
+    and Matrix. The first call can include compilation time.
+  - **Numba Parallel**: Processes independent faces using multiple threads.
+    Most useful for larger meshes; small meshes may be slower.
+  - **Auto**: Selects serial or parallel Numba according to the number of
+    active faces and available Numba threads. Falls back to NumPy if Numba
+    is not installed. The parallel threshold is a heuristic, not a guarantee
+    of faster processing.
+  - **Mathutils (Legacy)**: Slower; face order may differ. Custom normals
+    and the last four outputs are not supported.
+
+- **NumPy Vertices** - Return coordinates as a contiguous float64 array
+  of shape (number of vertices, 3) instead of nested lists.
+
+- **NumPy Polygons** - Return Polygons, Ignored and Inset as contiguous
+  integer arrays when each output contains only one polygon size. Outputs
+  with mixed polygon sizes remain lists, as do empty outputs.
+
+Both NumPy output options are disabled by default and are independent of
+the selected implementation (except Mathutils). Enable them when downstream
+nodes accept NumPy arrays. They avoid constructing Python coordinate and
+polygon lists for homogeneous meshes.
+
+Performance notes
+-----------------
+
+Numba is an optional dependency. If it is unavailable, the compiled
+implementations use NumPy instead. Timings after compilation depend on
+mesh size, polygon sizes, connected metadata outputs and output formats.
+For repeated operations on large uniform meshes, using both NumPy output
+options can be more beneficial than using additional threads alone.
+
+The compiled backends retain NumPy face ordering: processed faces are
+grouped by polygon size, followed by Fan faces and finally ignored faces.
+Fan retains the existing nested Original Face Idx representation. Sides
+uses the existing concavity heuristic and does not resolve self-intersections
+or guarantee a valid inset for arbitrary concave or degenerate polygons.
 
 
 Outputs
