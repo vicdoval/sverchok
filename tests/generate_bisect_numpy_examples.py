@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT.parent))
 import sverchok
 from sverchok.utils.sv_json_export import JSONExporter
 from sverchok.utils.sv_json_import import JSONImporter
+from sverchok.core.update_system import SearchTree
 
 
 def add(tree, kind, name, xy, **props):
@@ -73,13 +74,13 @@ def build(tree, case):
 
 
 def evaluate(tree, case):
-    # Process the actual connected sockets in dependency order. This avoids
-    # dependence on GUI timer scheduling in background Blender.
-    for name in ('Box','Closed torus','Five heights','Z locations','Cut plane',
-                 'Bisect (NumPy)'):
-        node = tree.nodes.get(name)
-        if node is not None:
-            node.process()
+    # Use Sverchok's actual socket-transfer and implicit-conversion machinery.
+    # Calling process() directly leaves linked input sockets without data.
+    # A synchronous traversal avoids dependency on GUI timers in background
+    # Blender; errors must propagate rather than being logged and suppressed.
+    graph = SearchTree(tree)
+    for node in graph.sort_nodes(list(tree.nodes)):
+        graph.update_node(node, suppress=False)
     viewer = tree.nodes['Result']
     v,e,f = [viewer.inputs[name].sv_get(deepcopy=True)
              for name in ('Vertices','Edges','Polygons')]
@@ -122,12 +123,14 @@ def main():
             original = bpy.data.node_groups.new(case,'SverchCustomTreeType')
             imported = bpy.data.node_groups.new(case+' imported','SverchCustomTreeType')
             try:
+                print(f'Building and evaluating example: {case}',flush=True)
                 build(original,case)
                 expected = evaluate(original,case)
                 data = JSONExporter.get_tree_structure(original)
                 path = directory / (case+'.json')
                 path.write_text(json.dumps(data,indent=2,ensure_ascii=False)+'\n',
                                 encoding='utf-8')
+                print(f'Reimporting example: {case}',flush=True)
                 importer = JSONImporter.init_from_path(str(path))
                 importer.import_into_tree(imported)
                 assert not importer.has_fails, importer.fail_massage
