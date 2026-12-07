@@ -107,3 +107,29 @@ for name, (v, e, p) in [('grid-small', grid(16)), ('grid-large', grid(160)),
             v, e, p, backend=backend, numpy_output=True))
         assert normalized(native) == normalized(reference)
         print(f'SEPARATE_LOOSE_BENCHMARK {name} {backend}-native {len(v)} {len(e)} {len(p)} {len(reference[0])} {first:.3f} {warm:.3f}', flush=True)
+
+
+# Scale tests focus on connectivity and geometry output without the
+# quadratic MK1 path. Avoid holding several million Python coordinate rows.
+for side in (512, 1024):
+    n = side * side
+    # Generate a dense regular grid directly as arrays.
+    ids = np.arange(n, dtype=np.intp).reshape(side, side)
+    p = np.stack((ids[:-1, :-1], ids[:-1, 1:], ids[1:, 1:],
+                  ids[1:, :-1]), axis=-1).reshape(-1, 4)
+    v = np.zeros((n, 3), dtype=np.float64)
+    e = np.empty((0, 2), dtype=np.intp)
+    for backend in ('NUMPY', 'NUMBA', 'AUTO'):
+        for mode, mask in [('count', (False,)*6),
+                           ('native-geometry', (True, True, True, False, False, False))]:
+            result, first, warm = timed(lambda: separate_mesh_selected(
+                v, e, p, backend=backend, outputs=mask, numpy_output=True))
+            data, count = result
+            assert count == 1
+            if mask[0]:
+                assert data[0][0].shape == v.shape
+                assert data[1][0].shape == (0, 2)
+                assert np.array_equal(data[2][0], p)
+                assert not np.shares_memory(data[0][0], v)
+                assert not np.shares_memory(data[2][0], p)
+            print(f'SEPARATE_LOOSE_BENCHMARK grid-{side}-array {backend}-{mode} {n} 0 {len(p)} {count} {first:.3f} {warm:.3f}', flush=True)

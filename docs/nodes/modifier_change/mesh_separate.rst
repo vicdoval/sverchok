@@ -6,7 +6,7 @@ Functionality
 
 Split a mesh into connected components using both explicit edges and polygon
 vertex incidence. Coincident coordinates alone do not connect vertices.
-Every isolated vertex becomes a separate part. Empty geometry yields no parts.
+By default every isolated vertex becomes a separate part. Empty geometry yields no parts.
 
 Inputs
 ------
@@ -44,6 +44,8 @@ vectorized connectivity; Numba compiles the union/find kernel when installed
 and JIT is enabled. Missing optional dependencies fall back to Python.
 All backends have the same ordering and output contract. Numba compilation
 adds a cost to the first call; backend performance depends on mesh structure.
+Auto uses Python for very small list inputs and NumPy otherwise. It deliberately
+avoids JIT compilation; select Numba explicitly when desired.
 
 Output format
 -------------
@@ -54,6 +56,19 @@ are also arrays; parts with mixed polygon sizes retain lists of rows.
 Empty edge arrays have shape (0, 2), empty polygon arrays (0, 0), and index
 arrays are one-dimensional. Mesh Index retains its list representation.
 The default output format remains Python lists, independently of the backend.
+
+Additional options
+------------------
+
+* **Include Isolated Vertices** (enabled by default): disable to discard
+  vertices not referenced by any edge or polygon. Self-loops and degenerate
+  polygons still count as topology.
+* **Group by Mesh** (disabled by default): add one outer list per matched
+  input mesh to every connected output, including Mesh Index. Empty meshes
+  and meshes with no remaining parts contribute an empty group. For example,
+  if two input meshes yield two and three parts, the flat output has five
+  parts, while the grouped output has two groups containing two and three
+  parts respectively. Original indices remain local to each input mesh.
 
 Compatibility
 -------------

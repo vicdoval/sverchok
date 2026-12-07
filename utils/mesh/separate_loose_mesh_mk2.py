@@ -131,10 +131,18 @@ def _numba_kernel():
     return numba.njit(_union_pairs)
 
 
-def resolve_backend(backend):
+def resolve_backend(backend, vertices=None, edges=(), polygons=()):
     """Report the effective backend, without making Numba mandatory."""
     if backend == 'PYTHON':
         return backend
+    if backend == 'AUTO':
+        # No automatic JIT compilation: the warm Numba advantage measured
+        # so far is small compared with its first-call cost.
+        if (vertices is not None and len(vertices) < 64
+                and len(edges) + len(polygons) < 64
+                and not any(hasattr(x, 'dtype') for x in (vertices, edges, polygons))):
+            return 'PYTHON'
+        backend = 'NUMPY'
     if backend not in ('NUMPY', 'NUMBA'):
         raise ValueError('Unknown separate-loose backend: ' + str(backend))
     try:
@@ -180,7 +188,8 @@ def _labels(count, edges, polygons, backend):
     return _numpy_labels(parent, pairs, np)
 
 
-def separate_mesh(vertices, edges=(), polygons=(), *, backend='PYTHON', numpy_output=False):
+def separate_mesh(vertices, edges=(), polygons=(), *, backend='PYTHON',
+                  numpy_output=False, include_isolated=True):
     """Return all six aligned lists: V, E, P and their original indices.
 
     Explicit edges and polygon incidence jointly define connectivity.
@@ -189,7 +198,8 @@ def separate_mesh(vertices, edges=(), polygons=(), *, backend='PYTHON', numpy_ou
     rows preserve input order, duplicates and winding. Inputs are not mutated.
     """
     result, _ = separate_mesh_selected(vertices, edges, polygons, backend=backend,
-                                       numpy_output=numpy_output)
+                                       numpy_output=numpy_output,
+                                       include_isolated=include_isolated)
     return result
 
 
@@ -272,30 +282,84 @@ def _native_topology(rows, part_of, local_of, count, want_t, want_i,
     return topology, indices
 
 
-def _native_result(vertices, edges, polygons, labels, outputs, backend):
+def _native_single_topology(rows, np, is_edges):
+    """Identity reindexing with a single independent output buffer."""
+    if not isinstance(rows, list):
+        return rows.copy()
+    if not rows:
+        return np.empty((0, 2 if is_edges else 0), dtype=np.intp)
+    data = [row for _, row in rows]
+    if all(len(row) == len(data[0]) for row in data):
+        return np.asarray(data, dtype=np.intp)
+    return data
+
+
+def _used_roots(labels, edges, polygons):
+    """A root is retained if any nonempty topology row belongs to it.
+
+    This also retains a one-vertex component with a self-loop or a
+    degenerate face, unlike filtering by component size.
+    """
+    if isinstance(labels, list):
+        keep = [False] * len(labels)
+        for rows in (edges, polygons):
+            for _, start in _row_starts(rows):
+                keep[labels[start]] = True
+        return keep
+    import numpy as np
+    keep = np.zeros(len(labels), dtype=bool)
+    for rows in (edges, polygons):
+        if isinstance(rows, list):
+            starts = np.fromiter((row[0] for _, row in rows),
+                                 dtype=np.intp, count=len(rows))
+        else:
+            starts = rows[:, 0]
+        keep[labels[starts]] = True
+    return keep
+
+
+def _native_result(vertices, edges, polygons, labels, outputs, backend, keep):
     import numpy as np
     want_v, want_e, want_p, want_vi, want_ei, want_pi = outputs
     labels = np.asarray(labels, dtype=np.intp)
     n = len(labels)
-    roots = np.flatnonzero(labels == np.arange(n, dtype=np.intp))
+    root_mask = labels == np.arange(n, dtype=np.intp)
+    if keep is not None:
+        root_mask &= keep
+    roots = np.flatnonzero(root_mask)
     count = len(roots)
-    if not any(outputs):
+    if not count or not any(outputs):
         return ([], [], [], [], [], []), count
+    if count == 1 and not labels.any():
+        return (
+            [np.array(vertices, copy=True)] if want_v else [],
+            [_native_single_topology(edges, np, True)] if want_e else [],
+            [_native_single_topology(polygons, np, False)] if want_p else [],
+            [np.arange(n, dtype=np.intp)] if want_vi else [],
+            [np.asarray(_row_indices(edges), dtype=np.intp)] if want_ei else [],
+            [np.asarray(_row_indices(polygons), dtype=np.intp)] if want_pi else [],
+        ), 1
     # Map minimum original vertex IDs to consecutive component IDs.
-    root_to_part = np.empty(n, dtype=np.intp)
+    root_to_part = (np.empty(n, dtype=np.intp) if keep is None
+                    else np.full(n, -1, dtype=np.intp))
     root_to_part[roots] = np.arange(count, dtype=np.intp)
     part_of = root_to_part[labels]
     vs, vi = [], []
     local_of = None
     if want_v or want_vi or want_e or want_p:
-        order, offsets = _group_order(part_of, count, backend, np)
+        if keep is None:
+            order, offsets = _group_order(part_of, count, backend, np)
+        else:
+            active = np.flatnonzero(part_of >= 0)
+            order, offsets = _group_order(part_of[active], count, backend, np)
+            order = active[order]
         if want_v:
             vs = _split_copies(np.asarray(vertices)[order], offsets)
         if want_vi:
             vi = _split_copies(order, offsets)
         if want_e or want_p:
             local_of = np.empty(n, dtype=np.intp)
-            local_of[order] = np.arange(n, dtype=np.intp) - np.repeat(
+            local_of[order] = np.arange(len(order), dtype=np.intp) - np.repeat(
                 offsets[:-1], np.diff(offsets))
     es, ei = _native_topology(edges, part_of, local_of, count, want_e, want_ei,
                               backend, np, True)
@@ -305,7 +369,8 @@ def _native_result(vertices, edges, polygons, labels, outputs, backend):
 
 
 def separate_mesh_selected(vertices, edges=(), polygons=(), *, backend='PYTHON',
-                           outputs=(True,)*6, numpy_output=False):
+                           outputs=(True,)*6, numpy_output=False,
+                           include_isolated=True):
     """Return (six outputs, part count); unrequested outputs are empty lists.
 
     Connectivity and validation always use both types of topology. Only
@@ -314,14 +379,25 @@ def separate_mesh_selected(vertices, edges=(), polygons=(), *, backend='PYTHON',
     """
     want_v, want_e, want_p, want_vi, want_ei, want_pi = outputs
     count = len(vertices)
-    backend = resolve_backend(backend)
+    backend = resolve_backend(backend, vertices, edges, polygons)
+    if numpy_output:
+        try:
+            import numpy
+        except ImportError:
+            numpy_output = False
     edges = _prepare_rows(edges, count, 2, 2, backend)
     polygons = _prepare_rows(polygons, count, 3, None, backend)
-    labels = _labels(count, edges, polygons, backend)
-    if not count:
+    if not count or (not include_isolated and not len(edges) and not len(polygons)):
         return ([], [], [], [], [], []), 0
+    if not any(outputs) and not len(edges) and not len(polygons):
+        return ([], [], [], [], [], []), count
+    labels = _labels(count, edges, polygons, backend)
+    keep = None if include_isolated else _used_roots(labels, edges, polygons)
+    if not any(outputs) and keep is not None:
+        parts = sum(keep) if isinstance(keep, list) else keep.sum()
+        return ([], [], [], [], [], []), int(parts)
     if numpy_output:
-        return _native_result(vertices, edges, polygons, labels, outputs, backend)
+        return _native_result(vertices, edges, polygons, labels, outputs, backend, keep)
     if not any(outputs):
         if isinstance(labels, list):
             parts = sum(i == root for i, root in enumerate(labels))
@@ -365,6 +441,8 @@ def separate_mesh_selected(vertices, edges=(), polygons=(), *, backend='PYTHON',
     selected = tuple(out for out, want in zip((vs, es, ps, vi, ei, pi), outputs)
                      if want)
     for i, root in enumerate(labels):
+        if keep is not None and not keep[root]:
+            continue
         part = part_by_root.get(root)
         if part is None:
             part = len(part_by_root)

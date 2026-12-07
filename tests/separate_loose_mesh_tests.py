@@ -144,6 +144,52 @@ class SeparateLooseMeshTests(unittest.TestCase):
                             part[0, 0] = -100
                     np.testing.assert_array_equal(e, before)
 
+    def test_auto_selection(self):
+        self.assertEqual(kernel.resolve_backend('AUTO', vertices(3), [[0, 1]]),
+                         'PYTHON')
+        self.assertEqual(kernel.resolve_backend('AUTO', vertices(1000), []),
+                         kernel.resolve_backend('NUMPY'))
+        v = vertices(1000)
+        e = [[0, 1], [6, 9]]
+        self.assertEqual(kernel.separate_mesh(v, e, backend='AUTO'),
+                         kernel.separate_mesh(v, e, backend='PYTHON'))
+
+    def test_exclude_isolated_all_output_masks(self):
+        has_numpy = importlib.util.find_spec('numpy') is not None
+        cases = [
+            (vertices(10), [[8, 2], [], [4, 4], [6, 0]],
+             [[8, 2, 8], [5, 5, 5], [], [6, 0, 6, 0]]),
+            (vertices(4), [], []), ([], [], []),
+            (vertices(3), [[0, 1], [1, 2]], [[2, 1, 0]]),
+            (vertices(4), [[1, 2]], []),
+        ]
+        if has_numpy:
+            import numpy as np
+            cases.append((np.asarray(vertices(10)),
+                          np.asarray([[8, 2], [4, 4], [6, 0]]),
+                          np.asarray([[8, 2, 8], [5, 5, 5]])))
+
+        def normalize(outputs):
+            return tuple([part.tolist() if hasattr(part, 'tolist')
+                          else [list(v) if isinstance(v, tuple) else v for v in part]
+                          for part in output] for output in outputs)
+
+        for v, e, p in cases:
+            full = kernel.separate_mesh(v, e, p)
+            # Retain exactly parts referenced by a topology row, including
+            # degenerate single-vertex edges/faces.
+            keep = [i for i in range(len(full[0])) if full[1][i] or full[2][i]]
+            expected = normalize(tuple([out[i] for i in keep] for out in full))
+            for backend in self.backends() + ['AUTO']:
+                for native in ((False, True) if has_numpy else (False,)):
+                    for mask in product((False, True), repeat=6):
+                        selected, count = kernel.separate_mesh_selected(
+                            v, e, p, backend=backend, outputs=mask,
+                            numpy_output=native, include_isolated=False)
+                        self.assertEqual(count, len(keep))
+                        self.assertEqual(normalize(selected), tuple(
+                            x if want else [] for x, want in zip(expected, mask)))
+
     def test_duplicates_degenerate_and_order(self):
         v = vertices(5)
         e = [[4, 4], [2, 0], [2, 0], [0, 2]]

@@ -36,11 +36,20 @@ class SvSeparateMeshNodeMk2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         name='Backend',
         items=[('PYTHON', 'Python', 'Union/find without optional dependencies'),
                ('NUMPY', 'NumPy', 'Vectorized connected components'),
-               ('NUMBA', 'Numba', 'Compiled union/find, Python fallback if unavailable')],
+               ('NUMBA', 'Numba', 'Compiled union/find, Python fallback if unavailable'),
+               ('AUTO', 'Auto', 'Python for very small lists, NumPy otherwise; no JIT startup cost')],
         default='NUMPY', update=updateNode)
 
     numpy_output: BoolProperty(
         name='NumPy Output', description='Output independent NumPy arrays for geometry and indices; ragged polygons remain lists',
+        default=False, update=updateNode)
+
+    include_isolated: BoolProperty(
+        name='Include Isolated Vertices', description='Keep vertices not referenced by any edge or polygon as singleton parts',
+        default=True, update=updateNode)
+
+    group_by_mesh: BoolProperty(
+        name='Group by Mesh', description='Keep the parts of each matched input mesh in a separate list',
         default=False, update=updateNode)
 
     def sv_init(self, context):
@@ -53,11 +62,13 @@ class SvSeparateMeshNodeMk2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
 
     def draw_buttons(self, context, layout):
         layout.prop(self, 'backend', text='')
-        if self.backend != 'PYTHON' and resolve_backend(self.backend) != self.backend:
+        if self.backend not in ('PYTHON', 'AUTO') and resolve_backend(self.backend) != self.backend:
             layout.label(text='Using Python fallback')
 
     def draw_buttons_ext(self, context, layout):
         layout.prop(self, 'numpy_output')
+        layout.prop(self, 'include_isolated')
+        layout.prop(self, 'group_by_mesh')
 
     def process(self):
         linked = tuple(s.is_linked for s in self.outputs)
@@ -68,17 +79,25 @@ class SvSeparateMeshNodeMk2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         polygons = self.inputs['Polygons'].sv_get(deepcopy=False, default=[[]])
         result = [[] for _ in self.outputs]
         if len(vertices):
-            backend = resolve_backend(self.backend)
             for mesh_index, (v, e, p) in enumerate(zip_long_repeat(
                     vertices, edges if len(edges) else [[]],
                     polygons if len(polygons) else [[]])):
                 parts, count = separate_mesh_selected(
-                    v, e, p, backend=backend, outputs=linked[:6],
-                    numpy_output=self.numpy_output)
-                for out, data in zip(result, parts):
-                    out.extend(data)
+                    v, e, p, backend=self.backend, outputs=linked[:6],
+                    numpy_output=self.numpy_output,
+                    include_isolated=self.include_isolated)
+                for out, data, want in zip(result, parts, linked):
+                    if want:
+                        if self.group_by_mesh:
+                            out.append(data)
+                        else:
+                            out.extend(data)
                 if linked[-1]:
-                    result[-1].extend([[mesh_index] for _ in range(count)])
+                    indices = [[mesh_index] for _ in range(count)]
+                    if self.group_by_mesh:
+                        result[-1].append(indices)
+                    else:
+                        result[-1].extend(indices)
         for socket, data in zip(self.outputs, result):
             if socket.is_linked:
                 socket.sv_set(data)

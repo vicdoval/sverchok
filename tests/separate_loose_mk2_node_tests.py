@@ -110,3 +110,35 @@ class SeparateLooseNodeTests(EmptyTreeTestCase):
                 self.assertEqual(node.outputs['Polygons'].sv_get()[0].shape, (0, 0))
             else:
                 self.assertEqual(parts[0], v[[0, 2]].tolist())
+
+    def test_group_by_mesh_and_isolated_options(self):
+        source, node, sink, index_sink = [
+            self.tree.nodes.new('SvSeparateMeshNodeMk2') for _ in range(4)]
+        self.assertFalse(node.group_by_mesh)
+        self.assertTrue(node.include_isolated)
+        for name in ('Vertices', 'Edges', 'Polygons'):
+            self.tree.links.new(source.outputs[name], node.inputs[name])
+            self.tree.links.new(node.outputs[name], sink.inputs[name])
+        self.tree.links.new(node.outputs['Vertex Indices'], index_sink.inputs['Edges'])
+        self.tree.links.new(node.outputs['Mesh Index'], index_sink.inputs['Polygons'])
+        v = [(i, 0, 0) for i in range(4)]
+        for backend in ('PYTHON', 'NUMPY', 'NUMBA', 'AUTO'):
+            node.backend = backend
+            node.group_by_mesh = True
+            node.include_isolated = False
+            for name, value in zip(('Vertices', 'Edges', 'Polygons'),
+                                   ([v, v, []], [[[1, 3]], [], []], [[], [], []])):
+                sv_set_socket(node.inputs[name], value)
+            node.process()
+            self.assertEqual(node.outputs['Vertices'].sv_get(), [[[v[1], v[3]]], [], []])
+            self.assertEqual(node.outputs['Edges'].sv_get(), [[[[0, 1]]], [], []])
+            self.assertEqual(node.outputs['Polygons'].sv_get(), [[[]], [], []])
+            self.assertEqual(node.outputs['Vertex Indices'].sv_get(), [[[1, 3]], [], []])
+            self.assertEqual(node.outputs['Mesh Index'].sv_get(), [[[0]], [], []])
+        node.group_by_mesh = False
+        for name, value in zip(('Vertices', 'Edges', 'Polygons'),
+                               ([v, v, []], [[[1, 3]], [], []], [[], [], []])):
+            sv_set_socket(node.inputs[name], value)
+        node.process()
+        self.assertEqual(node.outputs['Vertex Indices'].sv_get(), [[1, 3]])
+        self.assertEqual(node.outputs['Mesh Index'].sv_get(), [[0]])
