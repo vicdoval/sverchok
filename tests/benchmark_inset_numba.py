@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """End-to-end Inset Special utility benchmark; run inside Blender or bpy Python."""
 import csv
+import gc
 import argparse
 import faulthandler
 import os
@@ -55,38 +56,60 @@ def main():
     opts = parser.parse_args(argv)
     path = Path(opts.csv)
     path.parent.mkdir(parents=True, exist_ok=True)
-    fields = ['faces', 'mixed', 'fan', 'metadata', 'numpy_ms', 'numba_ms', 'speedup']
+    fields = ['faces', 'mixed', 'mode', 'metadata', 'numpy_ms', 'numba_ms',
+              'grouped_ms', 'speedup', 'packed_over_grouped']
     with path.open('w', newline='') as f:
         csv.DictWriter(f, fieldnames=fields).writeheader()
     for n in ((1000, 10000, 100000) if opts.full else (1000, 10000)):
         for mixed in (False, True):
             vertices, faces = mesh(n, mixed)
-            for fan in (False, True):
-                rates = np.full(n, .6)
-                if fan:
+            for mode in ('CENTER', 'FAN', 'SIDES', 'SIDES_PROP', 'MATRIX'):
+                rates = np.full(n, .6 if mode in ('CENTER', 'FAN') else .1)
+                if mode == 'FAN':
                     rates[::3] = 0.
                 for metadata in (False, True):
-                    args = (vertices, faces, rates, [.3], [False], [True], [], [])
-                    kw = dict(zero_mode="FAN" if fan else "SKIP",
+                    matrices = [np.diag([.8, .7, 1., 1.])] if mode == 'MATRIX' else []
+                    args = (vertices, faces, rates, [.3], [False], [True], [], matrices)
+                    kw = dict(zero_mode="FAN" if mode == 'FAN' else "SKIP",
+                              offset_mode='CENTER' if mode == 'FAN' else
+                              'SIDES' if mode == 'SIDES_PROP' else mode,
+                              proportional=mode == 'SIDES_PROP',
                               output_old_face_id=metadata, output_old_v_id=metadata,
                               output_pols_groups=metadata, output_new_verts_mask=metadata)
-                    print(f'Case: {n} faces, mixed={mixed}, fan={fan}, metadata={metadata}', flush=True)
+                    print(f'Case: {n} faces, mixed={mixed}, mode={mode}, metadata={metadata}', flush=True)
                     expected = inset_special_np(*args, **kw)
-                    actual = inset_special_np(*args, use_numba=True, **kw)
-                    np.testing.assert_allclose(actual[0], expected[0], atol=1e-10)
-                    assert actual[1:] == expected[1:]
-                    del expected, actual
-                    times = {False: [], True: []}
-                    for i in range(5 if opts.full else 3):
-                        for backend in (bool(i%2), not bool(i%2)):
-                            start = time.perf_counter()
-                            out = inset_special_np(*args, use_numba=backend, **kw)
-                            times[backend].append((time.perf_counter()-start)*1000)
-                            del out
+                    backends = [False, True]
+                    if mode in ('CENTER', 'FAN'):
+                        backends.append('grouped')
+                    for backend in backends[1:]:
+                        actual = inset_special_np(*args, use_numba=backend, **kw)
+                        np.testing.assert_allclose(actual[0], expected[0], atol=1e-10)
+                        assert actual[1:] == expected[1:]
+                        del actual
+                    del expected
+                    times = {key: [] for key in backends}
+                    # Disable cyclic GC only during timings. The outputs are
+                    # acyclic lists, and are released after each measurement.
+                    gc.collect()
+                    enabled = gc.isenabled()
+                    gc.disable()
+                    try:
+                        for i in range(7 if opts.full else 5):
+                            for backend in backends[i%len(backends):]+backends[:i%len(backends)]:
+                                start = time.perf_counter()
+                                out = inset_special_np(*args, use_numba=backend, **kw)
+                                times[backend].append((time.perf_counter()-start)*1000)
+                                del out
+                    finally:
+                        if enabled:
+                            gc.enable()
                     a, b = (statistics.median(times[k]) for k in (False, True))
-                    row = dict(faces=n, mixed=mixed, fan=fan, metadata=metadata,
+                    g = statistics.median(times['grouped']) if 'grouped' in times else None
+                    row = dict(faces=n, mixed=mixed, mode=mode, metadata=metadata,
                                numpy_ms=round(a, 3), numba_ms=round(b, 3),
-                               speedup=round(a/b, 3))
+                               grouped_ms=round(g, 3) if g else '',
+                               speedup=round(a/b, 3),
+                               packed_over_grouped=round(b/g, 3) if g else '')
                     with path.open('a', newline='') as f:
                         csv.DictWriter(f, fieldnames=fields).writerow(row)
                     print(row, flush=True)
