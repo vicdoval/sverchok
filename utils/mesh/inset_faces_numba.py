@@ -5,7 +5,7 @@ The packed path preserves the established output ordering by sorting face IDs.
 No Blender dependencies; the optional Numba import is only needed by this backend.
 """
 import numpy as np
-from numba import njit
+from numba import njit, prange
 
 
 @njit(cache=True)
@@ -120,15 +120,16 @@ def side_offset(v, nxt, prev, cx, cy, cz, nx, ny, nz, rate,
     return x*perimeter, y*perimeter, z*perimeter
 
 
-@njit(cache=True, error_model='numpy')
-def packed_center_geometry(vertices, indices, offsets, order, rates, distances,
+def _packed_center_geometry(vertices, indices, offsets, order, rates, distances,
                            normals, make_inners, regular_count, sides_mode=False,
                            concave=True, proportional=False, matrices=None, old_vertex=False):
     """Single pass over sorted face IDs, with flat input and output buffers."""
     n = len(order)
-    v_offsets = np.zeros(n + 1, dtype=np.int64)
-    side_offsets = np.zeros(n + 1, dtype=np.int64)
-    inner_offsets = np.zeros(n + 1, dtype=np.int64)
+    # Prefix sums must remain serial. Every subsequent face owns disjoint slices.
+    v_offsets = np.empty(n + 1, dtype=np.int64)
+    side_offsets = np.empty(n + 1, dtype=np.int64)
+    inner_offsets = np.empty(n + 1, dtype=np.int64)
+    v_offsets[0] = side_offsets[0] = inner_offsets[0] = 0
     for i in range(n):
         face = order[i]
         sides = offsets[face+1] - offsets[face]
@@ -142,7 +143,7 @@ def packed_center_geometry(vertices, indices, offsets, order, rates, distances,
     triangles = np.empty((side_offsets[-1]-regular_sides, 3), dtype=np.int64)
     inner = np.empty(inner_offsets[-1], dtype=np.int64)
     origins = np.empty(v_offsets[-1] if old_vertex else 0, dtype=np.int64)
-    for i in range(n):
+    for i in prange(n):
         face = order[i]
         begin, end = offsets[face], offsets[face+1]
         sides = end-begin
@@ -180,6 +181,9 @@ def packed_center_geometry(vertices, indices, offsets, order, rates, distances,
                 b = vertices[indices[begin+(j+1)%sides]]
                 ex, ey, ez = b[0]-a[0], b[1]-a[1], b[2]-a[2]
                 perimeter += np.sqrt(ex*ex+ey*ey+ez*ez)
+        # Initialize frame locals explicitly for the parallel compiler.
+        ax = ay = az = bx = by = bz = 0.0
+        aa = bb = nn = 1.0
         if matrices is not None:
             # Same (not necessarily unit) orthogonal basis as matrix_mode_inset.
             if nx == 0.0 and ny == 0.0:
@@ -250,6 +254,12 @@ def packed_center_geometry(vertices, indices, offsets, order, rates, distances,
     return points, quads, triangles, inner, v_offsets, side_offsets, inner_offsets, origins
 
 
+# prange behaves like range in the serial specialization. Compile the exact
+# same algorithm twice; avoid sharing disk-cache entries across target options.
+packed_center_geometry = njit(cache=True, error_model='numpy')(_packed_center_geometry)
+packed_parallel_geometry = njit(parallel=True, error_model='numpy')(_packed_center_geometry)
+
+
 def pack_faces(faces):
     """CSR connectivity; avoid object arrays and repeated polygon gathers."""
     from itertools import chain
@@ -269,7 +279,7 @@ def pack_faces(faces):
 def inset_center_packed(vertices, faces, rates, distances, ignores, make_inners,
                         normals, zero_mode, old_face, old_vertex, groups, new_mask,
                         sides_mode=False, concave=True, proportional=False, matrices=None,
-                        output_numpy_vertices=False):
+                        output_numpy_vertices=False, parallel=False):
     """Produce the legacy eight outputs without materializing polygon groups.
 
     Inputs per face have already been repeat-matched. Ordering is stable by
@@ -295,7 +305,8 @@ def inset_center_packed(vertices, faces, rates, distances, ignores, make_inners,
     fan = fan[np.argsort(lengths[fan], kind="stable")]
     order = np.concatenate((regular, fan))
     n_regular = len(regular)
-    points, quads, triangles, inner, vo, so, io, origins = packed_center_geometry(
+    kernel = packed_parallel_geometry if parallel else packed_center_geometry
+    points, quads, triangles, inner, vo, so, io, origins = kernel(
         vertices, indices, offsets, order, rates, distances, normals, make_inners,
         n_regular, sides_mode, concave, proportional, matrices, old_vertex)
     if output_numpy_vertices:
