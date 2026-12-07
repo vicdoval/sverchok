@@ -97,8 +97,9 @@ Parameters
 * **Operation:** Independent (default) or Split. Split ignores Inner/Outer
   and emits the positive then negative half as separately indexed meshes
   for each plane. Fill closes each half independently; both halves retain
-  original coplanar geometry. NumPy shares plane classification and, when
-  encounter order matches, intersection coordinates; BMesh performs two
+  original coplanar geometry. NumPy shares plane classification, eligible
+  vectorized face clipping and, when encounter order matches, intersection
+  coordinates; BMesh performs two
   independent cuts. Both preserve their respective half-space algorithms.
 * **Inner / Outer:** control which half-spaces are removed in Independent mode.
 * **Fill:** cap closed section loops when exactly one side is removed.

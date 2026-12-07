@@ -43,6 +43,34 @@ class TestSplit(unittest.TestCase):
         v=np.vstack((v,[[500,0,-1],[500,0,1],[500,1,1]]))
         self.compare(v,f,edges=[[x,x+1],[x+1,x+2]],fill=True)
 
+    def test_shared_batch_clip_and_fallback(self):
+        v,f=prisms(128,4)
+        for fill in (False,True):
+            with patch.object(core,'_batch_clip_faces',
+                              wraps=core._batch_clip_faces) as call:
+                self.compare(v,f,fill=fill)
+                # Exactly one combined batch plus two independent references.
+                self.assertEqual(call.call_count,3)
+                self.assertEqual(call.call_args_list[0].args[-2:],(False,False))
+            # Compare the new combined batch with the scalar clipping route.
+            actual=core.split_mesh(v,f,(0,0,0),(0,0,1),fill=fill,
+                                   with_masks=True,with_provenance=True)
+            with patch.object(core,'_batch_clip_faces',return_value=None):
+                expected=core.split_mesh(v,f,(0,0,0),(0,0,1),fill=fill,
+                                         with_masks=True,with_provenance=True)
+            for a,b in zip(actual,expected):
+                np.testing.assert_array_equal(a.vertices,b.vertices)
+                np.testing.assert_array_equal(a.edges,b.edges)
+                self.assertEqual(a.faces,b.faces)
+                self.assertEqual(a.masks.as_lists(),b.masks.as_lists())
+                self.assertEqual(a.provenance.as_lists(),b.provenance.as_lists())
+        # Batch eligibility must not depend on both halves being requested.
+        v=list(v);v[0]=(*v[0][:2],0.)
+        with patch.object(core,'_batch_clip_faces',
+                          wraps=core._batch_clip_faces) as call:
+            self.compare(v,f)
+            self.assertEqual(call.call_count,3)
+
     def test_hollow_and_concave(self):
         self.compare(np.vstack((V,V*.4)),
                      F+[[i+8 for i in reversed(f)] for f in F],fill=True)

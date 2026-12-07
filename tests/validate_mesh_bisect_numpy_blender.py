@@ -17,12 +17,6 @@ from mathutils import Matrix
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT.parent))
-import sverchok
-from sverchok import old_nodes
-from sverchok.utils.sv_bmesh_utils import bmesh_from_pydata
-from sverchok.utils.sv_json_export import JSONExporter
-from sverchok.utils.sv_json_import import JSONImporter
-from sverchok.nodes.modifier_make.bisect_mk2 import METADATA_OUTPUTS, PlaneCut
 
 V = [(-1,-1,-1), (1,-1,-1), (1,1,-1), (-1,1,-1),
      (-1,-1,1), (1,-1,1), (1,1,1), (-1,1,1)]
@@ -37,6 +31,14 @@ def geometry(node, params):
 assert bpy.ops.preferences.addon_enable(module='sverchok') == {'FINISHED'}
 assert bpy.context.preferences.addons.get('sverchok') is not None
 try:
+    # Blender may reload addon modules during enable. Import classes only
+    # after registration so PlaneCut is the same class used by the node.
+    from sverchok import old_nodes
+    from sverchok.utils.sv_bmesh_utils import bmesh_from_pydata
+    from sverchok.utils.sv_json_export import JSONExporter
+    from sverchok.utils.sv_json_import import JSONImporter
+    from sverchok.nodes.modifier_make.bisect_mk2 import METADATA_OUTPUTS, PlaneCut
+
     tree = bpy.data.node_groups.new('Bisect NumPy smoke', 'SverchCustomTreeType')
     try:
         assert old_nodes.is_old('SvBisectNode')

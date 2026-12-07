@@ -55,3 +55,17 @@ cuts. The historical comparison scripts remain available for reproducing
 the earlier results with explicitly supplied baseline module files.
 Interactive visual inspection of the examples remains separate from
 background Blender validation.
+
+## MK2 Split initial benchmark
+
+Actions run 47857666286 passed 66/66 exact two-half comparisons. Median
+Split / two independent prepared NumPy cuts was 0.912 for crossing planes
+without Fill (21/22 faster), 0.948 with Fill (22/22), and 0.916 for misses
+(20/22). The ordinary cut path passed 198 exact historical comparisons;
+paired ratios were 0.999 small, 1.001 large, and 0.998 missing planes.
+The Blender BMesh comparison passed its geometry checks, with median
+NumPy/BMesh 0.683 single cut, 0.656 crossing planes, 0.503 mixed planes,
+0.117 misses, and 1.933 nested caps. The node smoke test failed because it
+imported the PlaneCut class before Blender reloaded the addon. This is
+corrected by importing addon classes after enabling it. Shared batch
+clipping for Split is evaluated in a separate paired revision benchmark.

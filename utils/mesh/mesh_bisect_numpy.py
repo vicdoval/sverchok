@@ -723,8 +723,35 @@ class _SplitWork:
         self.sides = np.where(self.signed > threshold, 1,
                               np.where(self.signed < -threshold, -1, 0))
         self.face_flags = None
+        self.batch_ready = False
+        self.batch_halves = None
         self.pairs = None
         self.coords = None
+
+    def clip_faces(self, polys, dense, positive, negative, concave,
+                   vertex_count, clear_inner):
+        """One vectorized clipping pass, preserving each half's face order."""
+        if not self.batch_ready:
+            combined = _batch_clip_faces(
+                polys, dense, self.sides, positive, negative, concave,
+                vertex_count, False, False)
+            if combined is not None:
+                faces, pairs = combined
+                crossing = positive & negative
+                # Both-sides clipping emits one face for untouched rings,
+                # and positive then negative for each strict crossing ring.
+                first = np.arange(len(polys)) + np.cumsum(crossing) - crossing
+                pos_ids = first[positive | ~negative]
+                neg_ids = (first + crossing)[negative | ~positive]
+                self.batch_halves = (
+                    ([faces[i] for i in pos_ids.tolist()], pairs),
+                    ([faces[i] for i in neg_ids.tolist()], pairs))
+            self.batch_ready = True
+        if self.batch_halves is None:
+            return None
+        faces, pairs = self.batch_halves[0 if clear_inner else 1]
+        # Each half may append loose-edge intersections and cap faces.
+        return faces, pairs.copy()
 
     def intersection_coordinates(self, xyz, point, normal, pairs):
         # Preserve the exact encounter order of each ordinary half-space
@@ -777,8 +804,9 @@ class PreparedBisectMesh:
               with_masks=False, with_provenance=False):
         """Return (positive, negative), each with independent output storage.
 
-        Share plane classification and intersection coordinates, but retain
-        the ordinary half-space clipping, cap and topology order. Work is
+        Share plane classification, eligible vectorized clipping and
+        intersection coordinates, retaining the ordinary half-space order.
+        Work is
         scoped to this call, never cached across different cuts.
         """
         if self._topology is None:
@@ -995,9 +1023,14 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
     section_edges = set()
     section_only = clear_inner and clear_outer
     section_has_on_plane = section_only and (0 in sides)
-    batch = _batch_clip_faces(polys, geometries_array, sides, positive_flags,
-                              negative_flags, quad_concave_flags, n,
-                              clear_inner, clear_outer)
+    if split_work is None:
+        batch = _batch_clip_faces(polys, geometries_array, sides, positive_flags,
+                                  negative_flags, quad_concave_flags, n,
+                                  clear_inner, clear_outer)
+    else:
+        batch = split_work.clip_faces(polys, geometries_array, positive_flags,
+                                      negative_flags, quad_concave_flags, n,
+                                      clear_inner)
     if batch is not None:
         faces, cut_pairs = batch
         if with_provenance:
