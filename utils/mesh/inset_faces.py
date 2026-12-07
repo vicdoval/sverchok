@@ -34,9 +34,12 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
                      output_old_face_id=False, output_old_v_id=False,
                      output_pols_groups=False, output_new_verts_mask=False, use_numba=False):
 
+    # The grouped backend is retained only for same-runner performance comparisons.
+    grouped_numba = use_numba == 'grouped'
     if use_numba:
         from sverchok.dependencies import numba
-        use_numba = numba is not None and offset_mode == 'CENTER'
+        use_numba = numba is not None and (offset_mode == 'CENTER' or
+                                            (offset_mode == 'SIDES' and not grouped_numba))
 
     if not has_element(faces):
         return
@@ -53,7 +56,7 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
     if not any(np_faces_mask):
         return
 
-    if use_numba:
+    if use_numba and not grouped_numba:
         from sverchok.utils.mesh.inset_faces_numba import inset_center_packed
         count = len(faces)
         normals = (numpy_full_list(custom_normals, count) if has_element(custom_normals)
@@ -65,7 +68,8 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
             invert_face_mask, numpy_full_list(make_inners, count).astype(bool),
             np.ascontiguousarray(normals, dtype=float), zero_mode,
             output_old_face_id, output_old_v_id, output_pols_groups,
-            output_new_verts_mask)
+            output_new_verts_mask, sides_mode=offset_mode == 'SIDES',
+            concave=concave_support, proportional=proportional)
 
     np_faces = np_array(faces, dtype=object)
     np_faces_id = np.arange(len(faces)) if output_old_face_id else []
