@@ -153,3 +153,24 @@ class InsetFacesTests(SverchokTestCase):
                 actual = inset_special_np(*args, use_numba=True, **kw)
                 np.testing.assert_allclose(actual[0], expected[0], atol=1e-10)
                 self.assertEqual(actual[1:], expected[1:])
+
+
+    def test_numpy_vertex_output(self):
+        vertices = np.array([[0., 0., 0.], [2., 0., 0.], [2., 2., 0.],
+                             [0., 2., 0.], [0., 1., 2.]])
+        faces = [[0, 1, 2, 3], [0, 1, 4], [3, 2, 1, 0]]
+        for mode in ('CENTER', 'SIDES', 'MATRIX'):
+            for backend in (False, True):
+                args = (vertices, faces, [.6, 0., .4], [.2], [False],
+                        [True, False, True], [], [np.eye(4)])
+                kw = dict(offset_mode=mode, zero_mode='FAN',
+                          output_old_face_id=True, output_old_v_id=True,
+                          output_pols_groups=True, output_new_verts_mask=True,
+                          use_numba=backend)
+                expected = inset_special_np(*args, **kw)
+                actual = inset_special_np(*args, output_numpy_vertices=True, **kw)
+                self.assertIsInstance(actual[0], np.ndarray)
+                self.assertTrue(actual[0].flags.c_contiguous)
+                self.assertFalse(np.shares_memory(actual[0], vertices))
+                np.testing.assert_allclose(actual[0], expected[0], atol=1e-12)
+                self.assertEqual(actual[1:], expected[1:])
