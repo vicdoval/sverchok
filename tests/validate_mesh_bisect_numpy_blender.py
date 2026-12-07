@@ -22,7 +22,7 @@ from sverchok import old_nodes
 from sverchok.utils.sv_bmesh_utils import bmesh_from_pydata
 from sverchok.utils.sv_json_export import JSONExporter
 from sverchok.utils.sv_json_import import JSONImporter
-from sverchok.nodes.modifier_make.bisect_mk2 import METADATA_OUTPUTS
+from sverchok.nodes.modifier_make.bisect_mk2 import METADATA_OUTPUTS, PlaneCut
 
 V = [(-1,-1,-1), (1,-1,-1), (1,1,-1), (-1,1,-1),
      (-1,-1,1), (1,-1,1), (1,1,1), (-1,1,1)]
@@ -81,7 +81,10 @@ try:
         candidate.implementation = 'NUMPY'
         candidate.inner = candidate.outer = candidate.fill = False
         for node in (legacy, candidate):
-            assert [sock.name for sock in node.inputs if not sock.hide] == ['vertices', 'edg_pol', 'cut_matrix']
+            expected_inputs = ['vertices', 'edg_pol', 'cut_matrix']
+            if node == candidate:
+                expected_inputs.append('Threshold')
+            assert [sock.name for sock in node.inputs if not sock.hide] == expected_inputs
             assert [sock.name for sock in node.outputs][:3] == ['vertices', 'edges', 'polygons']
         assert tuple(s.name for s in candidate.outputs[3:]) == METADATA_OUTPUTS
         assert candidate.bl_idname != legacy.bl_idname
@@ -225,7 +228,85 @@ try:
         candidate.input_mode='LEGACY'
         candidate.input_mode='SEPARATE'
         assert len(tree.links)==link_count
-        print('BLENDER BISECT NODE SMOKE: OK (legacy, masks, provenance, split topology inputs)')
+        # Direct point/normal agrees exactly with equivalent matrix for
+        # axis-aligned planes, and with arbitrary normalized directions.
+        for engine in ('NUMPY','BMESH'):
+            candidate.implementation = engine
+            candidate.plane_mode = 'POINT_NORMAL'
+            assert candidate.inputs['cut_matrix'].hide
+            assert not candidate.inputs['Point'].hide and not candidate.inputs['Normal'].hide
+            assert not candidate.inputs['Threshold'].hide
+            for z in (0.,.137,.9):
+                point=(0.,0.,z)
+                # Compare the same float32 point used by Matrix.
+                mat=Matrix.Translation(point)
+                cut=candidate._plane_cut({'Point':tuple(mat.to_translation()),'Normal':(0,0,3)})
+                expected=geometry(candidate,[[V],[[]],[F],[[mat]]])
+                actual=geometry(candidate,[[V],[[]],[F],[[cut]]])
+                assert actual==expected
+            candidate.plane_mode = 'MATRIX'
+        candidate.implementation='NUMPY'
+        candidate.plane_mode='POINT_NORMAL'
+        candidate.plane_point=(0,0,0)
+        candidate.plane_normal=(0,0,2)
+        graph=SearchTree(tree)
+        for node in graph.sort_nodes([box,matrix,candidate]):
+            graph.update_node(node,suppress=False)
+        assert len(candidate.outputs['vertices'].sv_get()[0])==8
+        assert np.all(np.asarray(candidate.outputs['vertices'].sv_get()[0])[:,2]>=-1e-5)
+        # Multiple linked points and tolerances in the actual graph; the
+        # unlinked normal remains a constant even under Shortest matching.
+        heights=tree.nodes.new('SvGenNumberRange')
+        heights.range_mode='RANGE_COUNT'
+        heights.start_float=-.5
+        heights.stop_float=.5
+        heights.count_=3
+        points=tree.nodes.new('GenVectorsNode')
+        tree.links.new(heights.outputs['Range'],points.inputs['Z'])
+        tree.links.new(points.outputs['Vectors'],candidate.inputs['Point'])
+        tolerances=tree.nodes.new('SvGenNumberRange')
+        tolerances.range_mode='RANGE_COUNT'
+        tolerances.start_float=1e-5
+        tolerances.stop_float=2e-5
+        tolerances.count_=3
+        tree.links.new(tolerances.outputs['Range'],candidate.inputs['Threshold'])
+        graph=SearchTree(tree)
+        for node in graph.sort_nodes([box,matrix,heights,points,tolerances,candidate]):
+            graph.update_node(node,suppress=False)
+        results=candidate.outputs['vertices'].sv_get()
+        assert len(results)==3
+        for vertices,z in zip(results,(-.5,0.,.5)):
+            assert np.isclose(np.min(np.asarray(vertices)[:,2]),z)
+        # A linked tolerance can preserve points that a smaller value removes.
+        candidate.fill=False
+        candidate.inner=True
+        v=[(0,0,-.01),(0,0,.01)]
+        cuts=[PlaneCut((0,0,0),(0,0,1),t) for t in (0.,.02)]
+        result=geometry(candidate,[[v],[[]],[[]],[cuts]])
+        assert [len(g) for g in result[0]]==[1,2]
+        for fields in ({'Normal':(0,0,0)},{'Threshold':-1},
+                       {'Point':(float('nan'),0,0)}):
+            try:
+                candidate._plane_cut(fields)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError('Invalid plane accepted')
+        # Round-trip the new settings and links as well as older examples.
+        data=JSONExporter.get_tree_structure(tree)
+        restored=bpy.data.node_groups.new('Bisect point normal','SverchCustomTreeType')
+        try:
+            importer=JSONImporter(data)
+            importer.import_into_tree(restored)
+            assert not importer.has_fails, importer.fail_massage
+            copied=restored.nodes[candidate.name]
+            assert copied.plane_mode=='POINT_NORMAL'
+            assert tuple(copied.plane_normal)==tuple(candidate.plane_normal)
+            assert copied.inputs['Point'].is_linked and copied.inputs['Threshold'].is_linked
+            assert copied.inputs['cut_matrix'].hide
+        finally:
+            bpy.data.node_groups.remove(restored)
+        print('BLENDER BISECT NODE SMOKE: OK (legacy, metadata, topology, plane inputs and tolerance)')
     finally:
         bpy.data.node_groups.remove(tree)
 finally:

@@ -1,18 +1,22 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Bisect MK2 with a NumPy default and explicit BMesh alternative."""
 
+from dataclasses import dataclass
+
 import bpy
 import numpy as np
-from bpy.props import BoolProperty, BoolVectorProperty, EnumProperty, FloatProperty
+from bpy.props import (BoolProperty, BoolVectorProperty, EnumProperty,
+                       FloatProperty, FloatVectorProperty)
 from mathutils import Vector, Matrix
 
 from sverchok.node_tree import SverchCustomTreeNode
-from sverchok.data_structure import updateNode, ensure_min_nesting
+from sverchok.data_structure import (updateNode, ensure_min_nesting,
+                                     get_data_nesting_level, list_match_func)
 from sverchok.utils.sv_itertools import process_matched
 from sverchok.utils.mesh_functions import mesh_join
 from sverchok.utils.nodes_mixins.recursive_nodes import SvRecursiveNode
 from sverchok.utils.mesh.mesh_bisect_numpy import (
-    bisect_mesh, PreparedBisectMesh, BisectResult)
+    bisect_mesh, PreparedBisectMesh, BisectResult, _plane_parameters)
 
 
 MASK_OUTPUTS = ('Cut Vertices Mask', 'Cut Edges Mask', 'New Vertices Mask',
@@ -20,6 +24,23 @@ MASK_OUTPUTS = ('Cut Vertices Mask', 'Cut Edges Mask', 'New Vertices Mask',
 PROVENANCE_OUTPUTS = ('Original Vertex Index', 'Vertex Sources',
                       'Vertex Factor', 'Original Face Index')
 METADATA_OUTPUTS = MASK_OUTPUTS + PROVENANCE_OUTPUTS
+
+
+@dataclass(frozen=True)
+class PlaneCut:
+    point: object
+    normal: object
+    threshold: float
+
+
+def _per_object_values(data, level):
+    """Accept a flat sequence or the usual one-group Sverchok socket data."""
+    if get_data_nesting_level(data) == level + 1:
+        if len(data) == 1:
+            return data[0]
+        if len(data) and all(len(group) == 1 for group in data):
+            return [group[0] for group in data]
+    return data
 
 
 class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
@@ -44,6 +65,16 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
         items=[('SEPARATE', 'Edges + Polygons', 'Separate sockets; loose edges are retained'),
                ('LEGACY', 'Combined', 'Original edges-or-polygons socket')],
         default='SEPARATE', update=update_input_mode)
+
+    plane_mode: EnumProperty(
+        name='Plane Input',
+        items=[('MATRIX', 'Matrix', 'Plane origin and local Z from matrix'),
+               ('POINT_NORMAL', 'Point + Normal', 'Explicit point and normal')],
+        default='MATRIX', update=update_input_mode)
+    plane_point: FloatVectorProperty(
+        name='Point', size=3, default=(0.,0.,0.), update=updateNode)
+    plane_normal: FloatVectorProperty(
+        name='Normal', size=3, default=(0.,0.,1.), update=updateNode)
 
     def migrate_props_pre_relink(self, old_node):
         if old_node.bl_idname == 'SvBisectNode':
@@ -93,6 +124,7 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
         self.inputs.new('SvStringsSocket', 'edg_pol')
         self.inputs.new('SvMatrixSocket', 'cut_matrix')
         self._ensure_topology_sockets()
+        self._ensure_plane_sockets()
         self.outputs.new('SvVerticesSocket', 'vertices')
         self.outputs.new('SvStringsSocket', 'edges')
         self.outputs.new('SvStringsSocket', 'polygons')
@@ -105,6 +137,23 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
                 # Do not destroy links when the user changes modes.
                 socket.hide = (self.input_mode != 'LEGACY' if name == 'edg_pol'
                                else self.input_mode == 'LEGACY')
+
+        for name in ('cut_matrix','Point','Normal'):
+            socket = self.inputs.get(name)
+            if socket is not None:
+                socket.hide = (self.plane_mode != 'MATRIX' if name == 'cut_matrix'
+                               else self.plane_mode == 'MATRIX')
+
+    def _ensure_plane_sockets(self):
+        for name, kind, prop in (
+                ('Point','SvVerticesSocket','plane_point'),
+                ('Normal','SvVerticesSocket','plane_normal'),
+                ('Threshold','SvStringsSocket','threshold')):
+            socket = self.inputs.get(name)
+            if socket is None:
+                socket = self.inputs.new(kind,name)
+            socket.prop_name = prop
+        self._sync_input_visibility()
 
     def _ensure_topology_sockets(self):
         for name in ('edges', 'polygons'):
@@ -127,6 +176,7 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
         if self.inputs.get('edges') is None and self.inputs.get('polygons') is None:
             self.input_mode = 'LEGACY'
         self._ensure_topology_sockets()
+        self._ensure_plane_sockets()
         self._ensure_metadata_sockets()
 
     @property
@@ -140,6 +190,7 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
     def draw_buttons(self, context, layout):
         layout.prop(self, 'implementation', text='')
         layout.prop(self, 'input_mode', text='')
+        layout.prop(self, 'plane_mode', text='')
         col = layout.column(align=True)
         col.label(text='Remove:')
         row = col.row(align=True)
@@ -154,7 +205,6 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
         self.draw_buttons(context, layout)
         layout.prop(self, 'correct_output')
         layout.prop(self, 'list_match')
-        layout.prop(self, 'threshold')
         layout.label(text='Output NumPy:')
         row = layout.row(align=True)
         row.prop(self, 'out_np', index=0, text='Vertices', toggle=True)
@@ -167,9 +217,25 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
         if not self.slice_mode:
             layout.prop_menu_enum(self, 'correct_output')
 
+    def _plane_cut(self, data):
+        threshold = float(data.get('Threshold', self.threshold))
+        if not np.isfinite(threshold) or threshold < 0:
+            raise ValueError('Threshold must be nonnegative and finite')
+        if self.plane_mode == 'MATRIX':
+            mat = data.get('cut_matrix')
+            if mat is None:
+                mat = Matrix.Identity(4)
+            pp = mat.to_translation()
+            pno = Vector((0.,0.,1.)) @ mat.to_3x3().transposed()
+        else:
+            pp, pno, threshold = _plane_parameters(
+                data.get('Point', self.plane_point[:]),
+                data.get('Normal', self.plane_normal[:]), threshold)
+        return PlaneCut(pp,pno,threshold)
+
     def process(self):
-        # Match only active/linked topology sockets. An unlinked optional
-        # socket must not truncate multiple meshes in Shortest mode.
+        # Match only active/linked sockets. Constants never truncate a
+        # list of objects or planes when using Shortest matching.
         if not self.inputs['vertices'].is_linked or not any(s.is_linked for s in self.outputs):
             return
         legacy = self.input_mode == 'LEGACY'
@@ -180,23 +246,53 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
             names.append('edg_pol')
         else:
             names.extend(name for name in ('edges','polygons') if self.inputs[name].is_linked)
-        names.append('cut_matrix')
-        nesting = [(1 if self.slice_mode else 2) if name == 'cut_matrix' else 3
-                   for name in names]
-        params = [ensure_min_nesting(
-            self.inputs[name].sv_get(deepcopy=False, default=[Matrix()] if name == 'cut_matrix' else [[]]),
-            level) for name,level in zip(names,nesting)]
+        plane_names = ['cut_matrix'] if self.plane_mode == 'MATRIX' else ['Point','Normal']
+        plane_names = [name for name in plane_names + ['Threshold']
+                       if self.inputs[name].is_linked]
+        names.extend(plane_names)
+        nesting = []
+        params = []
+        for name in names:
+            level = (2 if name in ('Point','Normal') else 1) if name in plane_names else 3
+            if name in plane_names and not self.slice_mode:
+                level += 1
+            data = self.inputs[name].sv_get(deepcopy=False)
+            if self.slice_mode and name in ('Point','Normal','Threshold'):
+                data = _per_object_values(data, level)
+            params.append(ensure_min_nesting(data, level))
+            nesting.append(level)
 
         def evaluate(matched):
             if not matched:
                 return tuple([] for _ in self.outputs)
-            if legacy:
-                return self.process_data(matched)
             data = dict(zip(names, matched))
             verts = data['vertices']
+            if self.plane_mode == 'MATRIX' and 'Threshold' not in plane_names:
+                # The original matrix-only path, including exact BMesh
+                # behavior. An unlinked identity matrix broadcasts.
+                mats = data.get('cut_matrix')
+                if mats is None:
+                    mats = ([Matrix.Identity(4) for _ in verts] if self.slice_mode
+                            else [[Matrix.Identity(4)] for _ in verts])
+            else:
+                mats = []
+                for i in range(len(verts)):
+                    fields = {name:data[name][i] for name in plane_names}
+                    if self.slice_mode:
+                        mats.append(self._plane_cut(fields))
+                    elif not fields:
+                        mats.append([self._plane_cut({})])
+                    elif any(len(values)==0 for values in fields.values()):
+                        mats.append([])
+                    else:
+                        groups = list_match_func[self.list_match](list(fields.values()))
+                        mats.append([self._plane_cut(dict(zip(fields,items)))
+                                     for items in zip(*groups)])
+            if legacy:
+                return self.process_data([verts,data['edg_pol'],mats])
             empty = [[] for _ in verts]
             return self.process_data([verts, data.get('edges',empty),
-                                      data.get('polygons',empty), data['cut_matrix']])
+                                      data.get('polygons',empty), mats])
 
         result = process_matched(params, evaluate, self.list_match, nesting, len(self.outputs))
         for socket, data in zip(self.outputs, result):
@@ -210,10 +306,14 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
 
     def _bisect(self, vertices, edge_pol, cut_mat, prepared=None,
                 with_masks=False, with_provenance=False, edges=None):
-        pp = cut_mat.to_translation()
-        pno = Vector((0.0, 0.0, 1.0)) @ cut_mat.to_3x3().transposed()
+        if isinstance(cut_mat, PlaneCut):
+            pp,pno,threshold = cut_mat.point,cut_mat.normal,cut_mat.threshold
+        else:
+            pp = cut_mat.to_translation()
+            pno = Vector((0.0, 0.0, 1.0)) @ cut_mat.to_3x3().transposed()
+            threshold = self.threshold
         options = dict(clear_inner=self.inner, clear_outer=self.outer,
-                       fill=self.fill, threshold=self.threshold, with_masks=with_masks,
+                       fill=self.fill, threshold=threshold, with_masks=with_masks,
                        with_provenance=with_provenance)
         if self.implementation == 'BMESH':
             # Keep the original clipping operation and index update order.
@@ -233,8 +333,8 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
             bm = bmesh_from_pydata(vertices, wire_edges, faces)
             try:
                 # The original node runs bisect on a BMesh copy.
-                v, e, f = bisect_bmesh(bm.copy(), pp, pno, self.outer,
-                                       self.inner, self.fill, self.threshold)
+                v, e, f = bisect_bmesh(bm.copy(), Vector(pp), Vector(pno), self.outer,
+                                       self.inner, self.fill, threshold)
             finally:
                 bm.free()
             return BisectResult(np.asarray(v, dtype=np.float64).reshape(-1, 3),

@@ -11,8 +11,8 @@ otherwise noted.
 Functionality
 -------------
 
-Bisect a mesh using the plane defined by the input matrix's translation and
-local Z direction. A single cut splits polygons along the plane without
+Bisect a mesh using a plane defined by a matrix's translation and
+local Z direction, or by an explicit point and normal. A single cut splits polygons along the plane without
 triangulating convex polygons. New intersection vertices are shared between
 adjacent faces. Concave polygons are triangulated locally when the plane
 actually crosses them.
@@ -27,7 +27,12 @@ Inputs
 * **vertices:** coordinates of the input mesh.
 * **edges:** optional mesh edges, including loose edges.
 * **polygons:** optional polygon faces.
-* **cut_matrix:** plane matrices, with a plane normal along local Z.
+* **cut_matrix:** plane matrices, with a plane normal along local Z
+  (Matrix mode, default identity if unconnected).
+* **Point / Normal:** plane origin and normal in Point + Normal mode.
+  Defaults to (0, 0, 0) and (0, 0, 1). The normal need not be unit length.
+* **Threshold:** nonnegative on-plane tolerance in mesh coordinate units,
+  default 0.00001. Can vary per cut in either plane mode.
 
 By default, the node accepts separate Edges and Polygons sockets. Connect
 either or both; edges bounding polygons are inferred automatically and
@@ -86,6 +91,8 @@ Parameters
   change element ordering, indices and topology. Replacing a legacy node
   through Replace Node initially selects BMesh.
 * **Topology Inputs:** Edges + Polygons (default) or Combined.
+* **Plane Input:** Matrix (default) or Point + Normal. Both are supported
+  by both engines. Inactive plane sockets keep their connections.
 * **Inner / Outer:** control which half-spaces are removed.
 * **Fill:** cap closed section loops when exactly one side is removed.
   Nested contours preserve holes using triangulated caps; simple isolated
@@ -95,7 +102,7 @@ Parameters
 * **Clean Output:** omit empty results.
 
 The node's N-panel contains **Simplify Output** (Flat / None / Join),
-**List Match**, **Threshold** (default ``1e-5``) and independent **Output NumPy**
+**List Match** and independent **Output NumPy**
 options for vertices and edges. The default outputs are Python lists, matching
 the legacy node for benchmarking.
 
@@ -142,7 +149,11 @@ None retains the extra matrix nesting; Join combines the results for each
 input mesh into one mesh without welding them. Enable Clean Output to
 skip cuts that remove the entire mesh. The planes act independently on the
 original mesh, not successively on the previous result. Input preparation
-is reused automatically within the evaluation.
+is reused automatically within the evaluation. In Point + Normal mode,
+points, normals and linked thresholds are matched per mesh, then per cut,
+using List Match. Unlinked values are constants and never shorten the
+matching. In Per Object mode, a single group of points, normals or
+thresholds (or singleton groups) can supply one value per object.
 
 **NumPy output:** enable the corresponding output toggle for vertices or
 edges when downstream nodes can consume NumPy arrays. Polygons remain
