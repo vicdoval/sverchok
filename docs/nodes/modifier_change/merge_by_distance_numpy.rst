@@ -204,3 +204,17 @@ names and ordering are those documented above**.
 
 .. image:: https://user-images.githubusercontent.com/14288520/199122167-9458221d-5946-443b-9801-095806253764.gif
    :target: https://user-images.githubusercontent.com/14288520/199122167-9458221d-5946-443b-9801-095806253764.gif
+
+
+Mesh Socket (experimental)
+--------------------------
+
+New nodes default to Mesh input and output on the development branch.
+Choose Components or Mesh for Geometry Input, and Components, Mesh or Both
+for Geometry Output. GRID uses the same kernel and list matching for both
+representations. Mesh forces computation of all geometry components, even
+when their sockets are not linked. Provenance, masks and arbitrary data
+remain separate sockets. BMesh (Legacy) retains its existing Components
+input contract; native Mesh input requires GRID because separate edges
+and polygons are not supported by the legacy backend. Components input
+can produce Mesh output with either backend.

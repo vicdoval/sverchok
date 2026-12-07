@@ -24,6 +24,8 @@ from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode, Vector_generate, repeat_last
 from sverchok.utils.sv_bmesh_utils import bmesh_from_pydata, pydata_from_bmesh
 from sverchok.utils.nodes_mixins.sockets_config import ModifierNode
+from sverchok.utils.nodes_mixins.mesh_socket import (
+    SvMeshSocketMixin, mesh_input_mode_property, mesh_output_mode_property)
 
 
 def wireframe(vertices, faces, t, self):
@@ -43,10 +45,12 @@ def wireframe(vertices, faces, t, self):
         use_even_offset=self.even_offset,
         use_relative_offset=self.relative_offset)
 
-    return pydata_from_bmesh(bm)
+    result = pydata_from_bmesh(bm)
+    bm.free()
+    return result
 
 
-class SvWireframeNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
+class SvWireframeNode(SvMeshSocketMixin, ModifierNode, SverchCustomTreeNode, bpy.types.Node):
     '''wf Wireframe Modif.'''
     bl_idname = 'SvWireframeNode'
     bl_label = 'Wireframe'
@@ -76,6 +80,16 @@ class SvWireframeNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         name='boundary', description='Creates wireframes on mesh island boundaries',
         default=True, update=updateNode)
 
+    mesh_component_inputs = ('vertices', 'polygons')
+    mesh_component_outputs = ('vertices', 'edges', 'polygons')
+    mesh_input_mode: mesh_input_mode_property()
+    mesh_output_mode: mesh_output_mode_property()
+
+    def sv_update(self):
+        self.sync_mesh_inputs()
+        self.sync_mesh_outputs()
+        super().sv_update()
+
     def sv_init(self, context):
         self.inputs.new('SvStringsSocket', 'thickness').prop_name = 'thickness'
         self.inputs.new('SvStringsSocket', 'Offset').prop_name = 'offset'
@@ -85,13 +99,16 @@ class SvWireframeNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         self.outputs.new('SvVerticesSocket', 'vertices')
         self.outputs.new('SvStringsSocket', 'edges')
         self.outputs.new('SvStringsSocket', 'polygons')
+        self.init_mesh_input()
+        self.init_mesh_output()
 
     @property
     def sv_internal_links(self):
-        return [
-            (self.inputs['vertices'], self.outputs[0]),
-            (self.inputs['polygons'], self.outputs[2]),
-        ]
+        links = [(self.inputs['vertices'], self.outputs[0]),
+                 (self.inputs['polygons'], self.outputs[2])]
+        if 'Mesh' in self.inputs and 'Mesh' in self.outputs:
+            links.append((self.inputs['Mesh'], self.outputs['Mesh']))
+        return links
 
     def draw_buttons(self, context, layout):
         layout.prop(self, 'boundary', text="Boundary")
@@ -99,20 +116,30 @@ class SvWireframeNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         layout.prop(self, 'relative_offset', text="Offset relative")
         layout.prop(self, 'replace', text="Replace")
 
+    def draw_buttons_ext(self, context, layout):
+        layout.prop(self, 'mesh_input_mode')
+        layout.prop(self, 'mesh_output_mode')
+
+    def rclick_menu(self, context, layout):
+        layout.prop_menu_enum(self, 'mesh_input_mode', text='Geometry Input')
+        layout.prop_menu_enum(self, 'mesh_output_mode', text='Geometry Output')
+
     def process(self):
         inputs, outputs = self.inputs, self.outputs
 
-        if not all(s.is_linked for s in [inputs['vertices'], inputs['polygons']]):
+        use_mesh = self.uses_mesh_input()
+        if not (use_mesh or all(inputs[name].is_linked for name in self.mesh_component_inputs)):
             return
-
         poly_or_edge_linked = (outputs['edges'].is_linked or outputs['polygons'].is_linked)
-        if not (outputs['vertices'].is_linked and poly_or_edge_linked):
-            # doesn't make a lot of sense to process or even
-            # output edges/polygons without the associated vertex locations
+        if not (self.mesh_output_linked() or (outputs['vertices'].is_linked and poly_or_edge_linked)):
             return
 
-        verts = Vector_generate(inputs['vertices'].sv_get())
-        polys = inputs['polygons'].sv_get()
+        if use_mesh:
+            vertices, _, polys = self.mesh_input_pydata()
+            verts = Vector_generate(vertices)
+        else:
+            verts = Vector_generate(inputs['vertices'].sv_get())
+            polys = inputs['polygons'].sv_get()
         thickness = inputs['thickness'].sv_get()[0]
 
         verts_out = []
@@ -121,15 +148,15 @@ class SvWireframeNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         for v, p, t in zip(verts, polys, repeat_last(thickness)):
             res = wireframe(v, p, t, self)
             if not res:
-                return
+                # The kernel is face-based; unsupported objects have no
+                # wireframe geometry. Keep object alignment in both modes.
+                res = ([], [], [])
 
             verts_out.append(res[0])
             edges_out.append(res[1])
             polys_out.append(res[2])
 
-        outputs['vertices'].sv_set(verts_out)
-        outputs['edges'].sv_set(edges_out)
-        outputs['polygons'].sv_set(polys_out)
+        self.write_geometry_components(verts_out, edges_out, polys_out)
 
 
 def register():

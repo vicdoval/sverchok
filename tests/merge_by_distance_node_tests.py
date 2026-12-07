@@ -32,6 +32,7 @@ class MergeByDistanceNodeTests(SverchokTestCase):
     def node(self):
         node = self.tree.nodes.new('SvMergeByDistanceNumpyNode')
         node.neighbor_backend = 'GRID_PY'
+        node.mesh_input_mode = node.mesh_output_mode = 'COMPONENTS'
         return node
 
     def run_node(self, inputs, output_names):
@@ -50,8 +51,8 @@ class MergeByDistanceNodeTests(SverchokTestCase):
 
     def test_compact_socket_order_and_toggle(self):
         node = self.node()
-        self.assertEqual([s.name for s in node.inputs], list(INPUT_ORDER))
-        self.assertEqual([s.name for s in node.outputs], list(OUTPUT_ORDER))
+        self.assertEqual([s.name for s in node.inputs], list(INPUT_ORDER) + ['Mesh'])
+        self.assertEqual([s.name for s in node.outputs], list(OUTPUT_ORDER) + ['Mesh'])
         self.assertFalse(node.mesh_data)
         self.assertTrue(all(not node.inputs[name].hide for name in INPUT_ORDER[:5]))
         self.assertTrue(all(node.inputs[name].hide for name in INPUT_ORDER[5:]))

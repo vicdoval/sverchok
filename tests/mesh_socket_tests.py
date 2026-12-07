@@ -713,6 +713,7 @@ class MeshSocketTests(EmptyTreeTestCase):
                      'SvTriangulateNode', 'SvDeleteLooseNode',
                      'SvRecalcNormalsNode', 'SvPokeFacesNode', 'SvSmoothNode',
                      'SvSolidifyNodeMk2', 'SvSubdivideNodeMK2', 'SvDualMeshNodeMK2',
+                     'SvMergeByDistanceNumpyNode', 'SvWireframeNode',
                      'SvMatrixApplyJoinNode', 'SvSeparateMeshNode',
                      'SvMeshViewer', 'SvViewerDrawMk5'):
             with self.subTest(kind=kind):
@@ -901,3 +902,81 @@ class MeshSocketTests(EmptyTreeTestCase):
                 self.transfer(box.outputs['Mesh'], native.inputs['Mesh'])
                 native.process()
                 self.assertEqual(native.outputs['Mesh'].sv_get(), [])
+
+    def test_merge_by_distance_mesh_with_provenance(self):
+        import numpy as np
+        self.tree.sv_process = False
+        box = self.box()
+        box.mesh_output_mode = 'BOTH'
+        source = SvMesh([[0,0,0],[0,0,0],[1,0,0],[0,1,0],[2,0,0]],
+                        [[0,2],[1,2],[2,4]], [[0,2,3],[1,2,3]])
+        original = source.to_pydata()
+        legacy, native = [self.create('SvMergeByDistanceNumpyNode') for _ in range(2)]
+        legacy.mesh_input_mode = 'COMPONENTS'
+        for node in (legacy, native):
+            node.neighbor_backend = 'GRID_PY'
+            node.mesh_data = True
+            node.mesh_output_mode = 'BOTH'
+            node.numpy_vertices = node.numpy_edges = True
+            viewer = self.create('SvMeshViewer')
+            viewer.is_active = False
+            self.tree.links.new(node.outputs['Mesh'], viewer.inputs['Mesh'])
+            for name in ('VertData', 'EdgeData', 'FaceData', 'Vert Init Index',
+                         'Edge Init Index', 'Face Init Index', 'Doubles'):
+                sink = self.create('NodeReroute')
+                self.tree.links.new(node.outputs[name], sink.inputs[0])
+        for src, dst, value in zip(('Vers','Edgs','Pols'), ('Vertices','Edges','Polygons'), original):
+            self.tree.links.new(box.outputs[src], legacy.inputs[dst])
+            box.outputs[src].sv_set([value])
+            self.transfer(box.outputs[src], legacy.inputs[dst])
+        self.tree.links.new(box.outputs['Mesh'], native.inputs['Mesh'])
+        box.outputs['Mesh'].sv_set([source])
+        self.transfer(box.outputs['Mesh'], native.inputs['Mesh'])
+        from sverchok.core.socket_data import sv_set_socket
+        for node in (legacy, native):
+            for name, data in (('VertData', [['a','b','c','d','e']]),
+                               ('EdgeData', [['a','b','c']]),
+                               ('FaceData', [['a','b']])):
+                reroute = self.create('NodeReroute')
+                self.tree.links.new(reroute.outputs[0], node.inputs[name])
+                sv_set_socket(node.inputs[name], data)
+            node.process()
+        a, b = [node.outputs['Mesh'].sv_get()[0] for node in (legacy,native)]
+        self.assertEqual(len(b.vertices), 4)
+        self.assertEqual(len(b.faces), 1)
+        self.assertEqual(a.to_pydata(), b.to_pydata())
+        for name in ('VertData','EdgeData','FaceData','Vert Init Index',
+                     'Edge Init Index','Face Init Index','Doubles'):
+            self.assertEqual(legacy.outputs[name].sv_get(), native.outputs[name].sv_get())
+        self.assertEqual(source.to_pydata(), original)
+
+    def test_wireframe_mesh_only_output(self):
+        import numpy as np
+        self.tree.sv_process = False
+        box = self.box()
+        box.mesh_output_mode = 'BOTH'
+        source = SvMesh([[0,0,0],[2,0,0],[2,2,0],[0,2,0]],
+                        [[0,1],[1,2],[2,3],[3,0]], [[0,1,2,3]])
+        original = source.to_pydata()
+        legacy, native = [self.create('SvWireframeNode') for _ in range(2)]
+        legacy.mesh_input_mode = 'COMPONENTS'
+        for node in (legacy, native):
+            viewer = self.create('SvMeshViewer')
+            viewer.is_active = False
+            self.tree.links.new(node.outputs['Mesh'], viewer.inputs['Mesh'])
+        for src, dst, data in (('Vers','vertices',original[0]),('Pols','polygons',original[2])):
+            self.tree.links.new(box.outputs[src], legacy.inputs[dst])
+            box.outputs[src].sv_set([data])
+            self.transfer(box.outputs[src], legacy.inputs[dst])
+        self.tree.links.new(box.outputs['Mesh'], native.inputs['Mesh'])
+        box.outputs['Mesh'].sv_set([source])
+        self.transfer(box.outputs['Mesh'], native.inputs['Mesh'])
+        for boundary in (True, False):
+            for node in (legacy, native):
+                node.boundary = boundary
+                node.process()
+            a, b = [node.outputs['Mesh'].sv_get()[0] for node in (legacy,native)]
+            np.testing.assert_allclose(a.vertices,b.vertices)
+            self.assertEqual(a.edges.tolist(),b.edges.tolist())
+            self.assertEqual(a.faces.to_list(),b.faces.to_list())
+        self.assertEqual(source.to_pydata(),original)
