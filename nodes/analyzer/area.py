@@ -24,13 +24,14 @@ import bpy
 from bpy.props import BoolProperty
 
 from sverchok.node_tree import SverchCustomTreeNode
+from sverchok.utils.nodes_mixins.mesh_socket import SvMeshSocketMixin, mesh_input_mode_property
 from sverchok.data_structure import updateNode
 
 from mathutils.geometry import area_tri as area
 from mathutils.geometry import tessellate_polygon as tessellate
 from sverchok.utils.modules.polygon_utils import areas_from_polygons
 
-class SvAreaNodeMK2(SverchCustomTreeNode, bpy.types.Node):
+class SvAreaNodeMK2(SvMeshSocketMixin, SverchCustomTreeNode, bpy.types.Node):
     ''' Area '''
     bl_idname = 'SvAreaNodeMK2'
     bl_label = 'Area'
@@ -38,6 +39,13 @@ class SvAreaNodeMK2(SverchCustomTreeNode, bpy.types.Node):
     sv_icon = 'SV_AREA'
 
     sum_faces: BoolProperty(name='sum faces', default=False, update=updateNode)
+
+    mesh_component_inputs = ('vertices', 'polygons')
+    mesh_input_mode: mesh_input_mode_property()
+
+    def sv_update(self):
+        self.sync_mesh_inputs()
+        super().sv_update()
 
     def sv_init(self, context):
         self.inputs.new('SvVerticesSocket', "vertices")
@@ -52,14 +60,25 @@ class SvAreaNodeMK2(SverchCustomTreeNode, bpy.types.Node):
         self.outputs.new('SvStringsSocket', "groups_id")
         self.outputs['area'].label = 'Area'
         self.outputs['groups_id'].label = 'Group By'
+        self.init_mesh_input()
 
     def draw_buttons(self, context, layout):
         layout.prop(self, "sum_faces", text="Sum Faces")
 
+    def draw_buttons_ext(self, context, layout):
+        layout.prop(self, 'mesh_input_mode')
+
     def process(self):
         inputs = self.inputs
-        objs_vertices = inputs["vertices"].sv_get(default=None)
-        objs_polygons = inputs["polygons"].sv_get(default=None)
+        if self.uses_mesh_input():
+            objs_vertices, _, objs_polygons = self.mesh_input_pydata()
+            if not objs_vertices:
+                for socket in self.outputs:
+                    socket.sv_set([])
+                return
+        else:
+            objs_vertices = inputs["vertices"].sv_get(default=None)
+            objs_polygons = inputs["polygons"].sv_get(default=None)
 
         outputs = self.outputs
         if not outputs['area'].is_linked or not all([objs_vertices, objs_polygons]):
