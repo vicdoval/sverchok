@@ -580,6 +580,12 @@ class MeshSocketTests(EmptyTreeTestCase):
         # Do not change the existing dynamic input layout, identifiers or
         # output collection. Mesh values cross the standard socket bridge.
         for node in (legacy, converted):
+            # Reproduce a saved pre-Mesh node, rather than a newly created
+            # hybrid node. Keep the original implicit-conversion coverage.
+            node.mesh_input_mode = node.mesh_output_mode = 'COMPONENTS'
+            node.inputs.remove(node.inputs['mesh0'])
+            node.outputs.remove(node.outputs['Mesh'])
+            node.sv_update()
             self.assertEqual([s.name for s in node.outputs], expected_outputs)
             self.assertEqual([s.name for s in node.inputs],
                              ['join_groups', 'vertices0', 'edges0', 'polygons0', 'matrices0'])

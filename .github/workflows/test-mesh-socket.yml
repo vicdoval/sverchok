@@ -5,7 +5,7 @@ name: Mesh Socket development CI
 
 on:
   push:
-    branches: [ 'feat/mesh-socket' ]
+    branches: [ 'feat/mesh-socket', 'mesh-socket/**' ]
   workflow_dispatch:
 
 jobs:
