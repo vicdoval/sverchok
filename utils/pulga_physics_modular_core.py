@@ -240,8 +240,92 @@ class SvAttractorsForce():
 
 
 
-class SvAttractorsLineForce():
-    def __init__(self, location, direction, strength, clamp, decay_power):
+def _accumulate_directed_attractors(verts, points, directions, strength,
+                                   inflow, forward, cutoffs, decays, mode, resultant):
+    # Each particle owns its output; no scatter or shared endpoint writes.
+    for i in range(len(verts)):
+        sx = sy = sz = 0.0
+        for j in range(len(points)):
+            nx, ny, nz = directions[j, 0], directions[j, 1], directions[j, 2]
+            x = verts[i, 0] - points[j, 0]
+            y = verts[i, 1] - points[j, 1]
+            z = verts[i, 2] - points[j, 2]
+            projection = x*nx + y*ny + z*nz
+            if mode == 1:  # plane
+                distance = abs(projection)
+                if distance > cutoffs[j] or distance == 0.0:
+                    continue
+                denominator = np.minimum(1e4, np.maximum(1e-2, distance ** decays[j]))
+                scale = -np.sign(projection) * strength[j] / denominator
+                fx, fy, fz = nx*scale, ny*scale, nz*scale
+            else:
+                dx = points[j, 0] + projection*nx - verts[i, 0]
+                dy = points[j, 1] + projection*ny - verts[i, 1]
+                dz = points[j, 2] + projection*nz - verts[i, 2]
+                distance = sqrt(dx*dx + dy*dy + dz*dz)
+                if mode == 2:  # vortex: strict cutoff
+                    if not distance < cutoffs[j]:
+                        continue
+                elif distance > cutoffs[j]:  # line: inclusive cutoff
+                    continue
+                denominator = np.minimum(1e4, np.maximum(1e-2, distance ** decays[j]))
+                if mode == 0:
+                    fx = dx * strength[j] / denominator
+                    fy = dy * strength[j] / denominator
+                    fz = dz * strength[j] / denominator
+                else:
+                    ux, uy, uz = dx/denominator, dy/denominator, dz/denominator
+                    fx = (uy*nz-uz*ny)*strength[j] + nx*forward[j]/denominator + ux*inflow[j]
+                    fy = (uz*nx-ux*nz)*strength[j] + ny*forward[j]/denominator + uy*inflow[j]
+                    fz = (ux*ny-uy*nx)*strength[j] + nz*forward[j]/denominator + uz*inflow[j]
+            sx += fx
+            sy += fy
+            sz += fz
+        resultant[i, 0] += sx
+        resultant[i, 1] += sy
+        resultant[i, 2] += sz
+
+
+_directed_attractors_numba = None
+if numba is not None and not numba.config.DISABLE_JIT:
+    _directed_attractors_numba = numba.njit(
+        cache=True, boundscheck=True, error_model="numpy")(_accumulate_directed_attractors)
+HAS_NUMBA_DIRECTED_ATTRACTORS = _directed_attractors_numba is not None
+
+
+class _DirectedAttractor:
+    def _setup_directed(self, direction, strength, inflow, forward, mode):
+        self._numba_ready = False
+        self._numba_parameters = None
+        if not self.use_numba or not HAS_NUMBA_DIRECTED_ATTRACTORS:
+            return
+        values = (self.points, direction, strength, inflow, forward, self.clamp, self.decay)
+        count = len(self.points)
+        if any(np.shape(v) != ((count, 3) if i < 2 else (count,))
+               or np.asarray(v).dtype.kind not in "bifu"
+               or not np.isfinite(v).all() for i, v in enumerate(values)):
+            return
+        self._numba_parameters = tuple(np.ascontiguousarray(v, dtype=np.float64)
+                                       for v in values) + (mode,)
+
+    def _add_directed(self, ps):
+        if (self._numba_parameters is None or ps.verts.shape != (ps.v_len, 3)
+                or ps.verts.dtype != np.float64 or ps.force_resultant.shape != ps.verts.shape
+                or ps.force_resultant.dtype != np.float64
+                or not ps.force_resultant.flags.writeable):
+            return False
+        arguments = (ps.verts, *self._numba_parameters, ps.force_resultant)
+        if not self._numba_ready:
+            self._numba_ready = _compile_numba(_directed_attractors_numba, arguments)
+            if not self._numba_ready:
+                self._numba_parameters = None
+                return False
+        _directed_attractors_numba(*arguments)
+        return True
+
+
+class SvAttractorsLineForce(_DirectedAttractor):
+    def __init__(self, location, direction, strength, clamp, decay_power, use_numba=True):
 
         np_location = np.array(location)
         np_direction = np.array(direction)
@@ -249,6 +333,7 @@ class SvAttractorsLineForce():
         np_clamp = np.array(clamp)
         np_decay_pow = np.array(decay_power)
         params = numpy_match_long_repeat([np_location, np_direction, np_strength, np_clamp, np_decay_pow])
+        self.use_numba = use_numba
         self.points = params[0]
         self.direction = params[1]/np.linalg.norm(params[1], axis=1)[:, np.newaxis]
         self.strength = params[2]
@@ -259,11 +344,14 @@ class SvAttractorsLineForce():
 
 
     def setup(self, ps):
-        pass
+        self._setup_directed(self.direction, self.strength,
+                             np.zeros_like(self.strength), np.zeros_like(self.strength), 0)
 
 
     def add(self, ps):
         if not self.use_attractors:
+            return
+        if self._add_directed(ps):
             return
         v_attract = ps.verts[np.newaxis, :, :] - self.points[:, np.newaxis, :]
         vect_proy = np_dot(v_attract, self.direction[:, np.newaxis, :], axis=2)
@@ -288,8 +376,8 @@ class SvAttractorsLineForce():
         ps.force_resultant += r_attract
 
 
-class SvAttractorsPlaneForce():
-    def __init__(self, location, normal, strength, clamp, decay_power):
+class SvAttractorsPlaneForce(_DirectedAttractor):
+    def __init__(self, location, normal, strength, clamp, decay_power, use_numba=True):
 
         np_location = np.array(location)
         np_normal = np.array(normal)
@@ -298,6 +386,7 @@ class SvAttractorsPlaneForce():
         np_decay_pow = np.array(decay_power)
         params = numpy_match_long_repeat([np_location, np_normal, np_strength, np_clamp, np_decay_pow])
 
+        self.use_numba = use_numba
         self.points = params[0]
         self.normal = params[1]/np.linalg.norm(params[1], axis=1)[:, np.newaxis]
         self.strength = params[2]
@@ -308,11 +397,14 @@ class SvAttractorsPlaneForce():
 
 
     def setup(self, ps):
-        pass
+        self._setup_directed(self.normal, self.strength,
+                             np.zeros_like(self.strength), np.zeros_like(self.strength), 1)
 
 
     def add(self, ps):
         if not self.use_attractors:
+            return
+        if self._add_directed(ps):
             return
 
         v_attract = ps.verts[np.newaxis, :, :] - self.points[:, np.newaxis, :]
@@ -331,9 +423,9 @@ class SvAttractorsPlaneForce():
         ps.force_resultant += r_attract
 
 
-class SvVortexForce():
+class SvVortexForce(_DirectedAttractor):
 
-    def __init__(self, location, direction, rot_strength, inflow_strength, forward_strength, clamp, decay_power):
+    def __init__(self, location, direction, rot_strength, inflow_strength, forward_strength, clamp, decay_power, use_numba=True):
 
 
         np_location = np.array(location)
@@ -344,6 +436,7 @@ class SvVortexForce():
         np_clamp = np.array(clamp)
         np_decay_pow = np.array(decay_power)
         params = numpy_match_long_repeat([np_location, np_direction, np_rot_strength, np_inflow_strength, np_forward_strength, np_clamp, np_decay_pow])
+        self.use_numba = use_numba
         self.points = params[0]
         self.direction = params[1]/np.linalg.norm(params[1], axis=1)[:, np.newaxis]
         self.rot_strength = params[2]
@@ -359,12 +452,15 @@ class SvVortexForce():
 
 
     def setup(self, ps):
-        pass
+        self._setup_directed(self.direction, self.rot_strength,
+                             self.inflow_strength, self.forward_strength, 2)
 
 
     def add(self, ps):
 
         if not self.use_vortex:
+            return
+        if self._add_directed(ps):
             return
 
         v_attract = ps.verts[np.newaxis, :, :] - self.points[:, np.newaxis, :]
