@@ -29,6 +29,14 @@ Outputs
 * **Vertex Indices**, **Edge Indices**, **Polygon Indices**: original indices
   in their respective input mesh lists, useful for transferring attributes.
 * **Mesh Index**: one original matched mesh index per part, wrapped in a list.
+* **Vertex Component ID**: one ID for each original vertex, in original vertex
+  order. IDs start at zero for every matched input mesh and follow the part
+  order. Excluded isolated vertices have ID -1.
+* **Part Count**: one number per matched input mesh, including zero for empty
+  meshes or meshes with no remaining parts.
+
+The last two sockets are aligned with input meshes, not output parts; they
+are unchanged by Group by Mesh. They can be used without reconstructing geometry.
 
 Input meshes retain their order; parts and vertices within each part are
 ordered by lowest original vertex index. Edge and polygon row order,
@@ -54,7 +62,8 @@ Enable **NumPy Output** in the node sidebar to return independent arrays
 for vertices, edges and the three original-index sockets. Regular polygons
 are also arrays; parts with mixed polygon sizes retain lists of rows.
 Empty edge arrays have shape (0, 2), empty polygon arrays (0, 0), and index
-arrays are one-dimensional. Mesh Index retains its list representation.
+arrays are one-dimensional. Vertex Component ID is also an integer array.
+Mesh Index and Part Count retain their list representation.
 The default output format remains Python lists, independently of the backend.
 
 Additional options
@@ -64,7 +73,7 @@ Additional options
   vertices not referenced by any edge or polygon. Self-loops and degenerate
   polygons still count as topology.
 * **Group by Mesh** (disabled by default): add one outer list per matched
-  input mesh to every connected output, including Mesh Index. Empty meshes
+  input mesh to each per-part output, including Mesh Index. Empty meshes
   and meshes with no remaining parts contribute an empty group. For example,
   if two input meshes yield two and three parts, the flat output has five
   parts, while the grouped output has two groups containing two and three

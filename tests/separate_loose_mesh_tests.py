@@ -190,6 +190,72 @@ class SeparateLooseMeshTests(unittest.TestCase):
                         self.assertEqual(normalize(selected), tuple(
                             x if want else [] for x, want in zip(expected, mask)))
 
+    def test_component_ids_and_counts(self):
+        cases = [
+            (vertices(10), [[8, 2], [], [4, 4], [6, 0]],
+             [[8, 2, 8], [5, 5, 5], [], [6, 0, 6, 0]]),
+            (vertices(4), [], []), ([], [], []),
+            (vertices(3), [[0, 1], [1, 2]], [[2, 1, 0]]),
+            (vertices(4), [[1, 2]], []),
+        ]
+        has_numpy = importlib.util.find_spec('numpy') is not None
+        if has_numpy:
+            import numpy as np
+            cases.append((np.asarray(vertices(10)),
+                          np.asarray([[8, 2], [4, 4], [6, 0]])[:, ::-1],
+                          np.asarray([[8, 2, 8], [5, 5, 5]])))
+        for v, e, p in cases:
+            for include in (False, True):
+                reference = kernel.separate_mesh(v, e, p, include_isolated=include)
+                expected = [-1]*len(v)
+                for part, indices in enumerate(reference[3]):
+                    for index in indices:
+                        expected[index] = part
+                for backend in self.backends() + ['AUTO']:
+                    for native in ((False, True) if has_numpy else (False,)):
+                        for mask in ((False,)*6, (True,)*6, (False, False, False, True, False, False)):
+                            data, count, ids = kernel.separate_mesh_with_analysis(
+                                v, e, p, backend=backend, outputs=mask,
+                                numpy_output=native, include_isolated=include,
+                                component_ids=True)
+                            self.assertEqual(count, len(reference[0]))
+                            if native:
+                                self.assertEqual(ids.dtype, np.dtype(np.intp))
+                                ids = ids.tolist()
+                            self.assertEqual(ids, expected)
+                            if mask[3]:
+                                self.assertEqual([x.tolist() if native else x for x in data[3]],
+                                                 reference[3])
+
+    def test_analysis_does_not_read_coordinates_or_recompute_connectivity(self):
+        class CountOnly:
+            def __len__(self):
+                return 4
+            def __getitem__(self, index):
+                raise AssertionError('Coordinates should not be read')
+        for backend in self.backends():
+            with patch.object(kernel, '_labels', wraps=kernel._labels) as labels:
+                data, count, ids = kernel.separate_mesh_with_analysis(
+                    CountOnly(), [[1, 3]], backend=backend, outputs=(False,)*6,
+                    component_ids=True, include_isolated=False)
+                self.assertEqual((data, count, ids),
+                                 (([],)*6, 1, [-1, 0, -1, 0]))
+                self.assertEqual(labels.call_count, 1)
+
+    @unittest.skipUnless(importlib.util.find_spec('numpy'), 'NumPy not installed')
+    def test_dense_numba_matches_ragged_reference(self):
+        if kernel.resolve_backend('NUMBA') != 'NUMBA':
+            self.skipTest('Numba unavailable')
+        import numpy as np
+        rng = random.Random(127)
+        for n in (3, 10, 100):
+            v = vertices(n)
+            e = np.array([rng.sample(range(n), 2) for _ in range(n)], dtype=np.intp)
+            p = np.array([rng.sample(range(n), 3) for _ in range(n//2)], dtype=np.intp)
+            for ee, pp in ((e, p), (e[:, ::-1], p[:, ::-1]), ([], p), (e, [])):
+                expected = kernel.separate_mesh(v, ee, pp)
+                self.assertEqual(kernel.separate_mesh(v, ee, pp, backend='NUMBA'), expected)
+
     def test_duplicates_degenerate_and_order(self):
         v = vertices(5)
         e = [[4, 4], [2, 0], [2, 0], [0, 2]]

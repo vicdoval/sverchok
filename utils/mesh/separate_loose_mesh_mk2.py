@@ -175,10 +175,47 @@ def _numpy_labels(parent, pairs, np):
             parent = compressed
 
 
+def _union_dense_rows(parent, edges, polygons):
+    """Union directly from dense topology, without materializing face spokes."""
+    for rows in (edges, polygons):
+        for row in rows:
+            a = row[0]
+            while parent[a] != a:
+                parent[a] = parent[parent[a]]
+                a = parent[a]
+            for j in range(1, len(row)):
+                b = row[j]
+                while parent[b] != b:
+                    parent[b] = parent[parent[b]]
+                    b = parent[b]
+                if a < b:
+                    parent[b] = a
+                elif b < a:
+                    parent[a] = b
+                    a = b
+    for i in range(len(parent)):
+        parent[i] = parent[parent[i]]
+    return parent
+
+
+@lru_cache(maxsize=1)
+def _numba_dense_kernel():
+    import numba
+    return numba.njit(_union_dense_rows)
+
+
 def _labels(count, edges, polygons, backend):
     if backend == 'PYTHON':
         return _union_pairs(list(range(count)), _pairs(edges, polygons))
     import numpy as np
+    # For dense topology Numba can read the original matrices directly.
+    # Empty lists are the only ragged inputs that need no conversion.
+    if (backend == 'NUMBA'
+            and (not isinstance(edges, list) or not edges)
+            and (not isinstance(polygons, list) or not polygons)):
+        e = np.empty((0, 2), dtype=np.intp) if isinstance(edges, list) else np.ascontiguousarray(edges)
+        p = np.empty((0, 3), dtype=np.intp) if isinstance(polygons, list) else np.ascontiguousarray(polygons)
+        return _numba_dense_kernel()(np.arange(count, dtype=np.intp), e, p)
     ep = _dense_pairs(edges, np)
     pp = _dense_pairs(polygons, np)
     pairs = np.concatenate((ep, pp)) if len(ep) and len(pp) else (ep if len(ep) else pp)
@@ -240,19 +277,23 @@ def _group_order(parts, count, backend, np):
 
 def _split_copies(data, offsets, empty_width=None):
     """Independent buffers for every component, never views into the input."""
-    result = []
-    for a, b in zip(offsets[:-1], offsets[1:]):
-        if a == b and empty_width is not None:
-            result.append(data[:0, :empty_width].copy())
-        else:
-            result.append(data[a:b].copy())
-    return result
+    bounds = offsets.tolist()
+    if empty_width is None:
+        return [data[a:b].copy() for a, b in zip(bounds, bounds[1:])]
+    return [data[:0, :empty_width].copy() if a == b else data[a:b].copy()
+            for a, b in zip(bounds, bounds[1:])]
 
 
 def _native_topology(rows, part_of, local_of, count, want_t, want_i,
                      backend, np, is_edges):
     if not (want_t or want_i):
         return [], []
+    if not len(rows):
+        topology = [np.empty((0, 2 if is_edges else 0), dtype=np.intp)
+                    for _ in range(count)] if want_t else []
+        indices = [np.empty(0, dtype=np.intp)
+                   for _ in range(count)] if want_i else []
+        return topology, indices
     if not isinstance(rows, list):
         source_ids = np.arange(len(rows), dtype=np.intp)
         parts = part_of[rows[:, 0]]
@@ -371,13 +412,46 @@ def _native_result(vertices, edges, polygons, labels, outputs, backend, keep):
 def separate_mesh_selected(vertices, edges=(), polygons=(), *, backend='PYTHON',
                            outputs=(True,)*6, numpy_output=False,
                            include_isolated=True):
-    """Return (six outputs, part count); unrequested outputs are empty lists.
+    """Return (six outputs, part count); unrequested outputs are empty lists."""
+    result, count, _ = separate_mesh_with_analysis(
+        vertices, edges, polygons, backend=backend, outputs=outputs,
+        numpy_output=numpy_output, include_isolated=include_isolated)
+    return result, count
 
-    Connectivity and validation always use both types of topology. Only
-    requested data is reconstructed, even when only the part count is needed.
-    NumPy output uses independent arrays; genuinely ragged polygons remain lists.
+
+def _component_ids(labels, keep, numpy_output):
+    """Compact IDs in exactly the same order as reconstructed parts."""
+    if isinstance(labels, list):
+        mapping = {}
+        ids = []
+        for root in labels:
+            if keep is not None and not keep[root]:
+                ids.append(-1)
+            else:
+                ids.append(mapping.setdefault(root, len(mapping)))
+        if numpy_output:
+            import numpy as np
+            return np.asarray(ids, dtype=np.intp)
+        return ids
+    import numpy as np
+    root_mask = labels == np.arange(len(labels), dtype=np.intp)
+    if keep is not None:
+        root_mask &= keep
+    roots = np.flatnonzero(root_mask)
+    mapping = np.full(len(labels), -1, dtype=np.intp)
+    mapping[roots] = np.arange(len(roots), dtype=np.intp)
+    ids = mapping[labels]
+    return ids if numpy_output else ids.tolist()
+
+
+def separate_mesh_with_analysis(vertices, edges=(), polygons=(), *, backend='PYTHON',
+                                outputs=(True,)*6, numpy_output=False,
+                                include_isolated=True, component_ids=False):
+    """Return (six outputs, count, vertex component IDs) in a single traversal.
+
+    IDs are aligned to original vertices, with -1 for excluded vertices.
+    Unrequested IDs are None. Geometry is reconstructed only as requested.
     """
-    want_v, want_e, want_p, want_vi, want_ei, want_pi = outputs
     count = len(vertices)
     backend = resolve_backend(backend, vertices, edges, polygons)
     if numpy_output:
@@ -387,25 +461,41 @@ def separate_mesh_selected(vertices, edges=(), polygons=(), *, backend='PYTHON',
             numpy_output = False
     edges = _prepare_rows(edges, count, 2, 2, backend)
     polygons = _prepare_rows(polygons, count, 3, None, backend)
-    if not count or (not include_isolated and not len(edges) and not len(polygons)):
-        return ([], [], [], [], [], []), 0
-    if not any(outputs) and not len(edges) and not len(polygons):
-        return ([], [], [], [], [], []), count
+    if not len(edges) and not len(polygons):
+        parts = count if include_isolated else 0
+        if not parts or not any(outputs):
+            ids = None
+            if component_ids:
+                if numpy_output:
+                    import numpy as np
+                    ids = (np.arange(count, dtype=np.intp) if include_isolated
+                           else np.full(count, -1, dtype=np.intp))
+                else:
+                    ids = list(range(count)) if include_isolated else [-1]*count
+            return ([], [], [], [], [], []), parts, ids
     labels = _labels(count, edges, polygons, backend)
     keep = None if include_isolated else _used_roots(labels, edges, polygons)
+    ids = _component_ids(labels, keep, numpy_output) if component_ids else None
     if not any(outputs) and keep is not None:
         parts = sum(keep) if isinstance(keep, list) else keep.sum()
-        return ([], [], [], [], [], []), int(parts)
-    if numpy_output:
-        return _native_result(vertices, edges, polygons, labels, outputs, backend, keep)
+        return ([], [], [], [], [], []), int(parts), ids
     if not any(outputs):
         if isinstance(labels, list):
             parts = sum(i == root for i, root in enumerate(labels))
         else:
             import numpy as np
             parts = np.count_nonzero(labels == np.arange(count, dtype=np.intp))
-        return ([], [], [], [], [], []), int(parts)
+        return ([], [], [], [], [], []), int(parts), ids
+    if numpy_output:
+        result, parts = _native_result(vertices, edges, polygons, labels, outputs, backend, keep)
+    else:
+        result, parts = _list_result(vertices, edges, polygons, labels, outputs, keep)
+    return result, parts, ids
 
+
+def _list_result(vertices, edges, polygons, labels, outputs, keep):
+    want_v, want_e, want_p, want_vi, want_ei, want_pi = outputs
+    count = len(labels)
     # Convert coordinate arrays in bulk, only when requested. The resulting
     # rows already belong to this call and do not alias upstream buffers.
     copied_vertices = None

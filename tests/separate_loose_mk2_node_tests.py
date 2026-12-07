@@ -52,10 +52,10 @@ class SeparateLooseNodeTests(EmptyTreeTestCase):
             sv_set_socket(node.inputs['Edges'], [[[0, 2], [4, 5]]])
             sv_set_socket(node.inputs['Polygons'], [[[2, 1, 0]], []])
             node.process()
-            self.assertEqual([s.sv_get(deepcopy=False) for s in node.outputs], expected)
+            self.assertEqual([s.sv_get(deepcopy=False) for s in list(node.outputs)[:7]], expected)
         sv_set_socket(node.inputs['Vertices'], [])
         node.process()
-        self.assertEqual([s.sv_get(deepcopy=False) for s in node.outputs], [[]]*7)
+        self.assertEqual([s.sv_get(deepcopy=False) for s in list(node.outputs)[:7]], [[]]*7)
 
     def test_unlinked_topology(self):
         source, node, sink = [
@@ -142,3 +142,29 @@ class SeparateLooseNodeTests(EmptyTreeTestCase):
         node.process()
         self.assertEqual(node.outputs['Vertex Indices'].sv_get(), [[1, 3]])
         self.assertEqual(node.outputs['Mesh Index'].sv_get(), [[0]])
+
+    def test_analysis_sockets(self):
+        import numpy as np
+        source, node, sink = [
+            self.tree.nodes.new('SvSeparateMeshNodeMk2') for _ in range(3)]
+        self.tree.links.new(source.outputs['Vertices'], node.inputs['Vertices'])
+        self.tree.links.new(source.outputs['Edges'], node.inputs['Edges'])
+        self.tree.links.new(node.outputs['Vertex Component ID'], sink.inputs['Edges'])
+        self.tree.links.new(node.outputs['Part Count'], sink.inputs['Polygons'])
+        v = [(i, 0, 0) for i in range(4)]
+        for backend in ('PYTHON', 'NUMPY', 'NUMBA', 'AUTO'):
+            for native in (False, True):
+                for grouped in (False, True):
+                    node.backend = backend
+                    node.numpy_output = native
+                    node.group_by_mesh = grouped
+                    node.include_isolated = False
+                    sv_set_socket(node.inputs['Vertices'], [v, v, []])
+                    sv_set_socket(node.inputs['Edges'], [[[1, 3]], [], []])
+                    node.process()
+                    ids = node.outputs['Vertex Component ID'].sv_get(deepcopy=False)
+                    if native:
+                        self.assertTrue(all(isinstance(x, np.ndarray) for x in ids))
+                        ids = [x.tolist() for x in ids]
+                    self.assertEqual(ids, [[-1, 0, -1, 0], [-1]*4, []])
+                    self.assertEqual(node.outputs['Part Count'].sv_get(), [[1], [0], [0]])

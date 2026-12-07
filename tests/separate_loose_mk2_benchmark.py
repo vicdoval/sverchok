@@ -8,7 +8,7 @@ from time import perf_counter
 import addon_utils
 addon_utils.enable('sverchok', default_set=True)
 from sverchok.utils.mesh.separate_loose_mesh import separate_loose_mesh
-from sverchok.utils.mesh.separate_loose_mesh_mk2 import separate_mesh, separate_mesh_selected, resolve_backend
+from sverchok.utils.mesh.separate_loose_mesh_mk2 import separate_mesh, separate_mesh_selected, separate_mesh_with_analysis, resolve_backend
 
 
 def grid(n):
@@ -133,3 +133,8 @@ for side in (512, 1024):
                 assert not np.shares_memory(data[0][0], v)
                 assert not np.shares_memory(data[2][0], p)
             print(f'SEPARATE_LOOSE_BENCHMARK grid-{side}-array {backend}-{mode} {n} 0 {len(p)} {count} {first:.3f} {warm:.3f}', flush=True)
+        data, first, warm = timed(lambda: separate_mesh_with_analysis(
+            v, e, p, backend=backend, outputs=(False,)*6,
+            numpy_output=True, component_ids=True))
+        assert data[1] == 1 and data[2].shape == (n,) and not data[2].any()
+        print(f'SEPARATE_LOOSE_BENCHMARK grid-{side}-array {backend}-component-id {n} 0 {len(p)} 1 {first:.3f} {warm:.3f}', flush=True)

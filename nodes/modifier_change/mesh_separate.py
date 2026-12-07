@@ -22,7 +22,7 @@ from bpy.props import EnumProperty, BoolProperty
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import zip_long_repeat, updateNode
 from sverchok.utils.nodes_mixins.sockets_config import ModifierNode
-from sverchok.utils.mesh.separate_loose_mesh_mk2 import separate_mesh_selected, resolve_backend
+from sverchok.utils.mesh.separate_loose_mesh_mk2 import separate_mesh_with_analysis, resolve_backend
 
 
 class SvSeparateMeshNodeMk2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
@@ -57,7 +57,8 @@ class SvSeparateMeshNodeMk2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
             sockets.new('SvVerticesSocket', 'Vertices')
             sockets.new('SvStringsSocket', 'Edges')
             sockets.new('SvStringsSocket', 'Polygons')
-        for name in ('Vertex Indices', 'Edge Indices', 'Polygon Indices', 'Mesh Index'):
+        for name in ('Vertex Indices', 'Edge Indices', 'Polygon Indices', 'Mesh Index',
+                     'Vertex Component ID', 'Part Count'):
             self.outputs.new('SvStringsSocket', name)
 
     def draw_buttons(self, context, layout):
@@ -82,22 +83,26 @@ class SvSeparateMeshNodeMk2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
             for mesh_index, (v, e, p) in enumerate(zip_long_repeat(
                     vertices, edges if len(edges) else [[]],
                     polygons if len(polygons) else [[]])):
-                parts, count = separate_mesh_selected(
+                parts, count, component_ids = separate_mesh_with_analysis(
                     v, e, p, backend=self.backend, outputs=linked[:6],
                     numpy_output=self.numpy_output,
-                    include_isolated=self.include_isolated)
+                    include_isolated=self.include_isolated, component_ids=linked[7])
                 for out, data, want in zip(result, parts, linked):
                     if want:
                         if self.group_by_mesh:
                             out.append(data)
                         else:
                             out.extend(data)
-                if linked[-1]:
+                if linked[6]:
                     indices = [[mesh_index] for _ in range(count)]
                     if self.group_by_mesh:
-                        result[-1].append(indices)
+                        result[6].append(indices)
                     else:
-                        result[-1].extend(indices)
+                        result[6].extend(indices)
+                if linked[7]:
+                    result[7].append(component_ids)
+                if linked[8]:
+                    result[8].append([count])
         for socket, data in zip(self.outputs, result):
             if socket.is_linked:
                 socket.sv_set(data)
