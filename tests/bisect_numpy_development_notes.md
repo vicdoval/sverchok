@@ -127,3 +127,16 @@ Split revision ratios were 1.001, 1.002, 1.002. NumPy/BMesh medians:
 0.667 single, 0.724 crossing, 0.508 mixed, 0.111 misses, 1.908 nested caps.
 The upstream comparison at the preceding commit reported 34 commits ahead
 and zero behind master (66e1ee97351925468554a0534a332548da65a840).
+
+## Pre-PR audit
+
+Actions 47889156326 passed both jobs: 136 standalone tests, 66 exact
+Split groups, connected legacy replacement, nine committed JSON imports,
+and all BMesh geometry checks. NumPy/BMesh medians 0.743 single,
+0.712 crossing, 0.501 mixed, 0.094 misses, 1.770 nested caps.
+Upstream master was unchanged (35 commits ahead, zero behind).
+The audit consolidates plane extraction, ensures temporary BMesh copies
+are freed on exceptions, and tests a vectorized explicit-edge filter for
+large uniform polygon meshes. The latter is benchmarked against the
+previous core in a separate same-runner comparison; it is not assumed to
+be faster until measured. No ordinary-cut output semantics are changed.

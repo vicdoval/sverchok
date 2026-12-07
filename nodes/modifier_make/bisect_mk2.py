@@ -135,8 +135,8 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
         size=2, default=(False, False), update=updateNode)
 
     def sv_init(self, context):
-        # Socket order and names intentionally match SvBisectNode for easy A/B
-        # node duplication and rerouting in an existing node tree.
+        # Preserve the three legacy input names and geometry output names
+        # for replacement and JSON import; new sockets are appended/reordered.
         self.inputs.new('SvVerticesSocket', 'vertices')
         self.inputs.new('SvStringsSocket', 'edg_pol')
         self.inputs.new('SvMatrixSocket', 'cut_matrix')
@@ -341,12 +341,7 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
     def _bisect(self, vertices, edge_pol, cut_mat, prepared=None,
                 with_masks=False, with_provenance=False, edges=None,
                 clear_inner=None, clear_outer=None):
-        if isinstance(cut_mat, PlaneCut):
-            pp,pno,threshold = cut_mat.point,cut_mat.normal,cut_mat.threshold
-        else:
-            pp = cut_mat.to_translation()
-            pno = Vector((0.0, 0.0, 1.0)) @ cut_mat.to_3x3().transposed()
-            threshold = self.threshold
+        pp,pno,threshold = self._plane_components(cut_mat)
         inner = self.inner if clear_inner is None else clear_inner
         outer = self.outer if clear_outer is None else clear_outer
         options = dict(clear_inner=inner, clear_outer=outer,
@@ -370,8 +365,15 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
             bm = bmesh_from_pydata(vertices, wire_edges, faces)
             try:
                 # The original node runs bisect on a BMesh copy.
-                v, e, f = bisect_bmesh(bm.copy(), Vector(pp), Vector(pno), outer,
-                                       inner, self.fill, threshold)
+                work = bm.copy()
+                try:
+                    v, e, f = bisect_bmesh(work, Vector(pp), Vector(pno), outer,
+                                           inner, self.fill, threshold)
+                finally:
+                    # The legacy helper frees its input on success, but an
+                    # exception before that point must not leak the copy.
+                    if work.is_valid:
+                        work.free()
             finally:
                 bm.free()
             return BisectResult(np.asarray(v, dtype=np.float64).reshape(-1, 3),
@@ -397,12 +399,7 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
                                       with_masks, with_provenance, edges=edges,
                                       clear_inner=inner, clear_outer=outer)
                          for inner,outer in ((True,False),(False,True)))
-        if isinstance(cut_mat, PlaneCut):
-            pp,pno,threshold = cut_mat.point,cut_mat.normal,cut_mat.threshold
-        else:
-            pp = cut_mat.to_translation()
-            pno = Vector((0.,0.,1.)) @ cut_mat.to_3x3().transposed()
-            threshold = self.threshold
+        pp,pno,threshold = self._plane_components(cut_mat)
         if prepared is None:
             prepared = PreparedBisectMesh(vertices, edge_pol, edges=edges)
         return prepared.split(pp,pno,fill=self.fill,threshold=threshold,

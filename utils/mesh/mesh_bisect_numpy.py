@@ -681,6 +681,30 @@ def _plane_parameters(plane_point, plane_normal, threshold):
     return point, normal, threshold
 
 
+def _loose_edges(polys, dense, explicit_edges, explicit_array, vertex_count):
+    """Filter polygon boundary edges, preserving explicit encounter order.
+
+    Packed keys avoid allocating a Python tuple/set entry for every corner
+    of large uniform face meshes. The scalar path remains for small or
+    mixed-degree inputs. Self edges are treated exactly like the scalar path.
+    """
+    if dense is not None and len(polys) >= 128 and vertex_count <= 3037000499:
+        a = dense.ravel()
+        b = np.roll(dense,-1,axis=1).ravel()
+        boundary = np.unique(np.minimum(a,b)*vertex_count+np.maximum(a,b))
+        e = (explicit_array if explicit_array is not None else
+             np.asarray(explicit_edges,dtype=np.int64))
+        a,b = e.T
+        keys = np.minimum(a,b)*vertex_count+np.maximum(a,b)
+        # Explicit sort-based membership avoids a table whose size depends
+        # on vertex_count squared. The mask retains the input order.
+        loose = ~np.isin(keys,boundary,kind='sort')
+        return [explicit_edges[i] for i in np.flatnonzero(loose).tolist()]
+    boundary = {_edge(a,b) for face in polys
+                for a,b in zip(face,face[1:]+face[:1])}
+    return [edge for edge in explicit_edges if _edge(*edge) not in boundary]
+
+
 def _prepare_topology(xyz, edge_pol, *, edges=None):
     # Regular triangles/quads support batch validation and classification;
     # mixed n-gons and one-shot iterators use the general Python path.
@@ -719,14 +743,12 @@ def _prepare_topology(xyz, edge_pol, *, edges=None):
         # path only, retaining the truly loose edges in encounter order.
         if wire_edges:
             raise ValueError('Polygons input requires faces with at least three indices')
-        _, extra_faces, explicit_edges, _ = _prepare_topology(xyz, edges)
+        explicit_array, extra_faces, explicit_edges, _ = _prepare_topology(xyz, edges)
         if extra_faces:
             raise ValueError('Edges input requires pairs of indices')
         if explicit_edges and polys:
-            boundary = {_edge(a,b) for face in polys
-                        for a,b in zip(face,face[1:]+face[:1])}
-            wire_edges = [edge for edge in explicit_edges
-                          if _edge(*edge) not in boundary]
+            wire_edges = _loose_edges(polys, geometries_array, explicit_edges,
+                                      explicit_array, len(xyz))
         else:
             wire_edges = explicit_edges
 

@@ -55,6 +55,12 @@ jobs:
         run: |
           mkdir -p bisect-results
           python tests/benchmark_mesh_bisect_split.py bisect-results/split.csv
+      - name: Paired explicit-topology benchmark against pre-audit MK2
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feat/bisect_numpy'
+        run: |
+          git fetch --no-tags --depth=1 origin cfdacb84fd88dd77385062e81d810bd96db25bfa
+          git show cfdacb84fd88dd77385062e81d810bd96db25bfa:utils/mesh/mesh_bisect_numpy.py > "$RUNNER_TEMP/mk2_baseline.py"
+          python tests/benchmark_mesh_bisect_explicit_edges.py "$RUNNER_TEMP/mk2_baseline.py" bisect-results/explicit-edges.csv
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -4,6 +4,8 @@ import unittest
 import numpy as np
 from test_mesh_bisect_numpy import V, F
 from test_mesh_bisect_batch_clip import prisms
+from test_mesh_bisect_batch_fastpath import cube_grid
+from unittest.mock import patch
 import mesh_bisect_numpy as core
 
 
@@ -75,6 +77,40 @@ class TestSplitTopology(unittest.TestCase):
         self.assertEqual(len(p.edges),0)
         self.equal(core.bisect_mesh(V,[[0,4]],(0,0,0),(0,0,1)),
                    core.bisect_mesh(V,[],(0,0,0),(0,0,1),edges=[[0,4]]))
+
+    def test_dense_loose_edge_filter_matches_scalar_and_preserves_order(self):
+        v,f=cube_grid(12)
+        n=len(v)
+        v=np.vstack((v,[[3,0,-1],[3,0,1],[3,1,1]]))
+        rng=np.random.default_rng(42)
+        edges=boundary(f)+[(n+1,n),(n+1,n+2),(n,n+1),(n+2,n+2)]
+        rng.shuffle(edges)
+        dense=np.asarray(f)
+        explicit=np.asarray(edges)
+        scalar=core._loose_edges(f,None,[list(e) for e in edges],None,len(v))
+        self.assertEqual(core._loose_edges(f,dense,[list(e) for e in edges],explicit,len(v)),
+                         scalar)
+        self.assertEqual(len(scalar),4)
+        for z in (0.,.137,3.):
+            for ci,co,fill in ((False,False,False),(True,False,True),
+                               (False,True,True),(True,True,False)):
+                kw=dict(edges=edges,clear_inner=ci,clear_outer=co,fill=fill,
+                        with_masks=True,with_provenance=True)
+                actual=core.bisect_mesh(v,f,(0,0,z),(0,0,1),**kw)
+                with patch.object(core,'_loose_edges',return_value=scalar):
+                    expected=core.bisect_mesh(v,f,(0,0,z),(0,0,1),**kw)
+                self.equal(actual,expected)
+        # Cached topology also snapshots explicit edges, not their backing
+        # array. Mutations of inputs and previous results cannot leak.
+        p=core.PreparedBisectMesh(v,f,edges=explicit)
+        expected=p.bisect((0,0,.137),(0,0,1),with_masks=True,with_provenance=True)
+        explicit[:]=0
+        changed=p.bisect((0,0,.137),(0,0,1),with_masks=True,with_provenance=True)
+        changed.vertices[:]=99
+        changed.edges[:]=0
+        changed.faces[0][:]=[]
+        changed.provenance.vertex_sources[:]=0
+        self.equal(expected,p.bisect((0,0,.137),(0,0,1),with_masks=True,with_provenance=True))
 
     def test_validation(self):
         for faces,edges in (([[0,1]],[]),(F,[[0,1,2]]),(F,[[0,99]])):

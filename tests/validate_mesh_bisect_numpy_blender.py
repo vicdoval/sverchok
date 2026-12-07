@@ -92,6 +92,24 @@ try:
         assert len(migration.links) == 6
         assert evaluate_migration() == expected
         print('CONNECTED LEGACY BISECT REPLACEMENT: OK',flush=True)
+        # Force an exception after allocating the temporary BMesh. Verify
+        # that the copy is freed, without changing the legacy helper.
+        from unittest.mock import patch
+        from sverchok.old_nodes import bisect as legacy_module
+        captured=[]
+        def fail(work,*args,**kwargs):
+            captured.append(work)
+            raise RuntimeError('intentional cut failure')
+        with patch.object(legacy_module,'bisect_bmesh',side_effect=fail):
+            try:
+                replacement._bisect(V,F,Matrix.Identity(4))
+            except RuntimeError as exc:
+                assert str(exc)=='intentional cut failure'
+            else:
+                raise AssertionError('Expected cut failure')
+        assert len(captured)==1 and not captured[0].is_valid
+        assert evaluate_migration()==expected
+        print('BMESH TEMPORARY CLEANUP: OK',flush=True)
     finally:
         bpy.data.node_groups.remove(migration)
 
