@@ -90,3 +90,14 @@ paired median ratios were 0.999 small, 1.000 large, 1.000 misses.
 Split paired ratios were 0.998 crossing, 1.001 fill, 0.999 misses
 relative to the preceding implementation. NumPy/BMesh medians were
 0.791 single, 0.790 crossing, 0.533 mixed, 0.104 miss, 1.962 nested caps.
+
+## Advanced caps validation
+
+Actions run 47869506565 passed Blender smoke (including new cap modes),
+all four JSON imports, 48 individual and 27 multi-plane BMesh groups,
+and 20/20 nested-cap geometry checks. Standalone failed the directed-edge
+check for cube_grid(4), whose faces are inward oriented; the strict test
+now asserts that input winding and reverses the fixture before cutting.
+Paired revision benchmarks did not run because of that test failure.
+NumPy/BMesh medians: 0.717 single, 0.823 crossing, 0.511 mixed,
+0.096 miss, 1.964 nested caps. The next run includes ordered contours.

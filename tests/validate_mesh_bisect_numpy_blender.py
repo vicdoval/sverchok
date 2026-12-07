@@ -159,7 +159,7 @@ try:
         candidate.fill = True
         flat = candidate.process_data([[V],[F],[mats]])
         assert [len(x) for x in flat[:12]] == [2]*12
-        assert flat[12:] == ([],[])
+        assert all(not g for g in flat[12:])
         for v,e,f,cv,ce,nv,cap,side,orig,pairs,factors,src in zip(*flat[:12]):
             assert [len(orig),len(pairs),len(factors),len(src)] == [len(v)]*3+[len(f)]
             assert [i == -1 for i in orig] == nv
@@ -456,6 +456,29 @@ try:
             assert copied.operation=='SECTION_SURFACE' and copied.cap_mode=='TRIANGLES'
         finally:
             bpy.data.node_groups.remove(restored)
+        # Ordered contour sockets: both cap diagonals and original mesh
+        # geometry away from the plane must be absent.
+        tree.links.new(candidate.outputs['Section Contours'],sink.inputs['Vertices'])
+        tree.links.new(candidate.outputs['Section Closed'],sink.inputs['Polygons'])
+        candidate.correct_output='FLAT'
+        section=candidate.process_data([[V],[[]],[F],[cuts]])
+        for i,z in enumerate((-.5,.5)):
+            xyz,uv,closed=(g[i] for g in section[-3:])
+            assert len(xyz)==len(uv)==1 and closed==[True]
+            assert len(xyz[0])==len(uv[0])==4
+            assert np.allclose(np.asarray(xyz[0])[:,2],z)
+        candidate.correct_output='NONE'
+        nested=candidate.process_data([[V],[[]],[F],[cuts]])
+        assert nested[-3:]==tuple([g] for g in section[-3:])
+        candidate.correct_output='JOIN'
+        joined=candidate.process_data([[V],[[]],[F],[cuts]])
+        assert joined[-3:]==tuple([[item for group in g for item in group]] for g in section[-3:])
+        candidate.operation='BETWEEN'
+        candidate.fill=True
+        slab=candidate.process_data([[V],[[]],[F],[cuts]])
+        assert slab[-1]==[[True]]
+        assert np.allclose(np.asarray(slab[-3][0][0])[:,2],.5)
+        candidate.operation='SECTION_SURFACE'
         candidate.implementation='BMESH'
         try:
             candidate.process_data(params)
@@ -463,7 +486,7 @@ try:
             assert 'NumPy' in str(exc)
         else:
             raise AssertionError('Unsupported BMesh section accepted')
-        print('BLENDER BISECT NODE SMOKE: OK (legacy, metadata, topology, plane inputs, tolerance, split, sequential, between, cap modes, section surface)')
+        print('BLENDER BISECT NODE SMOKE: OK (legacy, metadata, topology, plane inputs, tolerance, split, sequential, between, cap modes, section surface, contours)')
     finally:
         bpy.data.node_groups.remove(tree)
 finally:

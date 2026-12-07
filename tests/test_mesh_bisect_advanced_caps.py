@@ -32,6 +32,12 @@ class TestAdvancedCaps(unittest.TestCase):
     def test_cube_grid_hollow(self):
         self.compare_caps(V,F)
         v,f=cube_grid(4)
+        # cube_grid intentionally has inward winding. The cap algorithm
+        # produces outward caps, so use outward source faces for the strict
+        # directed-edge check instead of weakening the assertion.
+        self.assertAlmostEqual(volume(v,f),-8.)
+        f=[face[::-1] for face in f]
+        self.assertAlmostEqual(volume(v,f),8.)
         self.compare_caps(v,f,point=(0,0,.137))
         self.compare_caps(np.vstack((V,V*.4)),
                           F+[[i+8 for i in reversed(face)] for face in F])

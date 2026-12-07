@@ -79,6 +79,21 @@ Outputs
   cuts and Split. Successive cuts can have more than two sources;
   connecting Vertex Sources or Vertex Factor in that case raises an error
   instead of returning invalid pair indices.
+* **Section Contours:** ordered 3D polylines from the cut-edge mask.
+* **Section Contours 2D:** the same paths in a local orthonormal plane
+  coordinate system, with the cut point as origin. The basis is derived
+  from the normal using the least-aligned world axis, independent of
+  matrix scale and in-plane rotation.
+* **Section Closed:** one boolean per contour. Closed paths do not repeat
+  their first vertex. Open chains and isolated on-plane points are
+  retained; branches are split into maximal paths. Ordering is deterministic,
+  but loop winding is not an outer/hole classification.
+
+Contours are optional NumPy-only outputs. They are generated from retained
+section edges, excluding new cap diagonals. In Sequential and Between
+Planes they refer to the final plane only. Split returns contours for
+each half. Join concatenates contour lists without welding; local 2D
+coordinates remain relative to each cut's own frame.
 
 Masks and provenance are separate optional NumPy-engine metadata groups.
 Each group is evaluated only when at least one of its outputs is linked. Connecting them in BMesh mode produces an explicit
