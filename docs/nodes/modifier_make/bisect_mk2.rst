@@ -243,8 +243,15 @@ Open **Examples > Bisect MK2** in Sverchok, or import the four native
 JSON files from ``json_examples/Bisect MK2/``: Split box, Closed half box,
 Multiple sections, and Hollow torus.
 
-The example generator can recreate the four trees and import them into fresh
-trees to verify the connected socket results against the originals. The CI
+The example generator recreates these four compatibility trees and five
+additional MK2 examples: Split closed halves, Between parallel planes,
+Sequential perpendicular cuts (with weighted source metadata), Triangular
+section surface, and Hollow section contours (3D and 2D).
+The advanced examples are generated and validated in Blender before their
+native JSON exports are included in the repository.
+
+Each tree is imported into a fresh tree to verify the connected socket
+results, including linked metadata, against the originals. The CI
 also checks the committed example files, including node locations and links.
 Run it from the repository root with:
 
