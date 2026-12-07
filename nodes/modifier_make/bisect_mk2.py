@@ -16,14 +16,16 @@ from sverchok.utils.sv_itertools import process_matched
 from sverchok.utils.mesh_functions import mesh_join
 from sverchok.utils.nodes_mixins.recursive_nodes import SvRecursiveNode
 from sverchok.utils.mesh.mesh_bisect_numpy import (
-    bisect_mesh, PreparedBisectMesh, BisectResult, _plane_parameters)
+    bisect_mesh, PreparedBisectMesh, BisectResult, _plane_parameters,
+    bisect_sequence, between_plane_steps)
 
 
 MASK_OUTPUTS = ('Cut Vertices Mask', 'Cut Edges Mask', 'New Vertices Mask',
                 'Cap Faces Mask', 'Face Side')
 PROVENANCE_OUTPUTS = ('Original Vertex Index', 'Vertex Sources',
                       'Vertex Factor', 'Original Face Index')
-METADATA_OUTPUTS = MASK_OUTPUTS + PROVENANCE_OUTPUTS
+WEIGHT_OUTPUTS = ('Vertex Source Indices', 'Vertex Source Weights')
+METADATA_OUTPUTS = MASK_OUTPUTS + PROVENANCE_OUTPUTS + WEIGHT_OUTPUTS
 
 
 @dataclass(frozen=True)
@@ -90,7 +92,9 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
     operation: EnumProperty(
         name='Operation',
         items=[('INDEPENDENT','Independent','Cut each original mesh independently'),
-               ('SPLIT','Split','Return positive and negative pieces per plane')],
+               ('SPLIT','Split','Return positive and negative pieces per plane'),
+               ('SEQUENTIAL','Sequential','Apply every plane to the preceding result'),
+               ('BETWEEN','Between Planes','Keep the slab between two parallel planes')],
         default='INDEPENDENT', update=updateNode)
 
     inner: BoolProperty(
@@ -200,7 +204,7 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
         layout.prop(self, 'input_mode', text='')
         layout.prop(self, 'plane_mode', text='')
         layout.prop(self, 'operation', text='')
-        if self.operation == 'INDEPENDENT':
+        if self.operation in {'INDEPENDENT','SEQUENTIAL'}:
             col = layout.column(align=True)
             col.label(text='Remove:')
             row = col.row(align=True)
@@ -208,12 +212,14 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
             row.prop(self, 'outer', text='Outer', toggle=True)
         row = layout.row(align=True)
         row.prop(self, 'fill', text='Fill', toggle=True)
-        row.prop(self, 'slice_mode', text='Per Object', toggle=True)
+        if not self._successive:
+            row.prop(self, 'slice_mode', text='Per Object', toggle=True)
         layout.prop(self, 'remove_empty')
 
     def draw_buttons_ext(self, context, layout):
         self.draw_buttons(context, layout)
-        layout.prop(self, 'correct_output')
+        if not self._successive:
+            layout.prop(self, 'correct_output')
         layout.prop(self, 'list_match')
         layout.label(text='Output NumPy:')
         row = layout.row(align=True)
@@ -224,8 +230,16 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
     def rclick_menu(self, context, layout):
         layout.prop_menu_enum(self, 'implementation', text='Implementation')
         layout.prop_menu_enum(self, 'list_match', text='List Match')
-        if not self.slice_mode:
+        if not self.slice_mode and not self._successive:
             layout.prop_menu_enum(self, 'correct_output')
+
+    @property
+    def _successive(self):
+        return self.operation in {'SEQUENTIAL','BETWEEN'}
+
+    @property
+    def _per_object(self):
+        return self.slice_mode and not self._successive
 
     def _plane_cut(self, data):
         threshold = float(data.get('Threshold', self.threshold))
@@ -264,10 +278,10 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
         params = []
         for name in names:
             level = (2 if name in ('Point','Normal') else 1) if name in plane_names else 3
-            if name in plane_names and not self.slice_mode:
+            if name in plane_names and not self._per_object:
                 level += 1
             data = self.inputs[name].sv_get(deepcopy=False)
-            if self.slice_mode and name in ('Point','Normal','Threshold'):
+            if self._per_object and name in ('Point','Normal','Threshold'):
                 data = _per_object_values(data, level)
             params.append(ensure_min_nesting(data, level))
             nesting.append(level)
@@ -282,13 +296,13 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
                 # behavior. An unlinked identity matrix broadcasts.
                 mats = data.get('cut_matrix')
                 if mats is None:
-                    mats = ([Matrix.Identity(4) for _ in verts] if self.slice_mode
+                    mats = ([Matrix.Identity(4) for _ in verts] if self._per_object
                             else [[Matrix.Identity(4)] for _ in verts])
             else:
                 mats = []
                 for i in range(len(verts)):
                     fields = {name:data[name][i] for name in plane_names}
-                    if self.slice_mode:
+                    if self._per_object:
                         mats.append(self._plane_cut(fields))
                     elif not fields:
                         mats.append([self._plane_cut({})])
@@ -377,6 +391,33 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
         return prepared.split(pp,pno,fill=self.fill,threshold=threshold,
                               with_masks=with_masks,with_provenance=with_provenance)
 
+    def _plane_components(self, cut):
+        if isinstance(cut, PlaneCut):
+            return cut.point,cut.normal,cut.threshold
+        return (cut.to_translation(),
+                Vector((0.,0.,1.)) @ cut.to_3x3().transposed(),self.threshold)
+
+    def _cut_sequence(self, vertices, edge_pol, cuts, edges,
+                      with_masks, with_provenance):
+        planes = [self._plane_components(cut) for cut in cuts]
+        if self.operation == 'BETWEEN':
+            steps = between_plane_steps(planes)
+        else:
+            steps = [(*plane,self.inner,self.outer) for plane in planes]
+        if not steps:
+            raise ValueError('Sequential requires at least one plane')
+        if self.implementation == 'NUMPY':
+            return bisect_sequence(vertices,edge_pol,steps,edges=edges,
+                                   fill=self.fill,with_masks=with_masks,
+                                   with_provenance=with_provenance)
+        for point,normal,threshold,inner,outer in steps:
+            result = self._bisect(vertices,edge_pol,PlaneCut(point,normal,threshold),
+                                  edges=edges,clear_inner=inner,clear_outer=outer)
+            if not len(result.vertices):
+                break
+            vertices,edge_pol,edges = result.vertices,result.faces,result.edges
+        return result
+
     def process_data(self, params):
         if not params:
             return tuple([] for _ in range(3 + len(METADATA_OUTPUTS)))
@@ -388,7 +429,10 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
         verts_out, edges_out, polys_out = [], [], []
         metadata_out = [[] for _ in METADATA_OUTPUTS]
         with_masks = any(self.outputs[name].is_linked for name in MASK_OUTPUTS)
-        with_provenance = any(self.outputs[name].is_linked for name in PROVENANCE_OUTPUTS)
+        with_weights = any(self.outputs[name].is_linked for name in WEIGHT_OUTPUTS)
+        with_pairs = any(self.outputs[name].is_linked for name in ('Vertex Sources','Vertex Factor'))
+        with_provenance = with_weights or any(
+            self.outputs[name].is_linked for name in PROVENANCE_OUTPUTS)
         with_metadata = with_masks or with_provenance
         if with_metadata and self.implementation != 'NUMPY':
             raise ValueError('Topological metadata requires the NumPy implementation')
@@ -398,11 +442,29 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
                 for out, data in zip(destination[:len(MASK_OUTPUTS)], result.masks.as_lists()):
                     out.append(data)
             if with_provenance:
+                if with_pairs and np.any(result.provenance.vertex_sources < 0):
+                    raise ValueError('Successive cuts can have more than two vertex sources; '
+                                     'use Vertex Source Indices and Vertex Source Weights')
                 for out, data in zip(destination[len(MASK_OUTPUTS):],
                                      result.provenance.as_lists()):
                     out.append(data)
+            if with_weights:
+                for out,data in zip(destination[-len(WEIGHT_OUTPUTS):],
+                                    result.weighted_sources()):
+                    out.append(data)
 
-        if self.slice_mode:
+        if self._successive:
+            for vertices,edge_pol,cuts,edges in zip(verts_s,edge_pol_s,cut_mats_s,edges_s):
+                result = self._cut_sequence(vertices,edge_pol,cuts,edges,
+                                            with_masks,with_provenance)
+                if self.remove_empty and not len(result.vertices):
+                    continue
+                v,e,f = self._output(result)
+                verts_out.append(v)
+                edges_out.append(e)
+                polys_out.append(f)
+                append_metadata(result,metadata_out)
+        elif self._per_object:
             for vertices, edge_pol, mat, edges in zip(verts_s, edge_pol_s, cut_mats_s, edges_s):
                 for result in self._cut_results(
                         vertices, edge_pol, mat, with_masks=with_masks,

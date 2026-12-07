@@ -49,6 +49,32 @@ class BisectResult:
     faces: list[list[int]]
     masks: BisectMasks | None = None
     provenance: BisectProvenance | None = None
+    # Generalized interpolation for successive cuts.
+    lineage: list[dict[int, float]] | None = None
+
+    def weighted_sources(self):
+        """Return (indices, weights), one variable-length list per vertex."""
+        rows = _source_rows(self.provenance) if self.lineage is None else self.lineage
+        return ([list(row) for row in rows], [list(row.values()) for row in rows])
+
+
+def _source_rows(provenance, previous=None):
+    """Compose local edge interpolation with sparse original-vertex weights."""
+    rows = []
+    for (a,b),t in zip(provenance.vertex_sources.tolist(),
+                        provenance.vertex_factor.tolist()):
+        if a == b:
+            rows.append({a:1.} if previous is None else previous[a])
+            continue
+        row = {}
+        for index,scale in ((a,1.-t),(b,t)):
+            source = {index:1.} if previous is None else previous[index]
+            for i,w in source.items():
+                weight = scale*w
+                if weight:
+                    row[i] = row.get(i,0.) + weight
+        rows.append(row)
+    return rows
 
 
 def _attach_masks(result, sides, ids=None, cap_count=0, section_before_fill=None):
@@ -866,6 +892,89 @@ def bisect_mesh(vertices, edge_pol, plane_point, plane_normal, *,
         xyz, *_prepare_topology(xyz, edge_pol, edges=edges), point, normal, threshold,
         clear_inner, clear_outer, fill, with_masks=with_masks,
         with_provenance=with_provenance)
+
+
+def between_plane_steps(planes):
+    """Convert two parallel (point, normal, threshold) planes to slab cuts."""
+    planes = list(planes)
+    if len(planes) != 2:
+        raise ValueError('Between Planes requires exactly two planes per mesh')
+    p0,n0,t0 = _plane_parameters(*planes[0])
+    p1,n1,t1 = _plane_parameters(*planes[1])
+    if np.linalg.norm(np.cross(n0,n1)) > 1e-7:
+        raise ValueError('Between Planes requires parallel plane normals')
+    distance = float((p1-p0) @ n0)
+    if abs(distance) <= 1e-12:
+        raise ValueError('Between Planes requires distinct planes')
+    lower, upper = ((p0,t0),(p1,t1)) if distance > 0 else ((p1,t1),(p0,t0))
+    return [(lower[0],n0,lower[1],True,False),
+            (upper[0],n0,upper[1],False,True)]
+
+
+def bisect_sequence(vertices, edge_pol, steps, *, edges=None, fill=False,
+                    with_masks=False, with_provenance=False):
+    """Return only the final mesh after successive half-space cuts.
+
+    Steps are (point, normal, threshold, clear_inner, clear_outer).
+    Vertex and face origins refer to the first input mesh. New and cap
+    masks are cumulative; section masks and face side describe the last
+    plane. Multi-source weights are composed without a dense V-by-V matrix.
+    """
+    steps = list(steps)
+    if not steps:
+        raise ValueError('Sequential requires at least one plane')
+    if len(steps) == 1:
+        point,normal,threshold,inner,outer = steps[0]
+        return bisect_mesh(vertices,edge_pol,point,normal,edges=edges,
+                           fill=fill,threshold=threshold,clear_inner=inner,
+                           clear_outer=outer,with_masks=with_masks,
+                           with_provenance=with_provenance)
+    track_origins = with_masks or with_provenance
+    original_vertex = original_face = lineage = None
+    for i,(point,normal,threshold,inner,outer) in enumerate(steps):
+        result = bisect_mesh(vertices,edge_pol,point,normal,edges=edges,
+                             fill=fill,threshold=threshold,clear_inner=inner,
+                             clear_outer=outer,
+                             with_masks=with_masks and i == len(steps)-1,
+                             with_provenance=track_origins)
+        if track_origins:
+            local = result.provenance
+            if original_vertex is None:
+                original_vertex = local.original_vertex.copy()
+                original_face = local.original_face.copy()
+            else:
+                ov = local.original_vertex.copy()
+                of = local.original_face.copy()
+                kept = ov >= 0
+                ov[kept] = original_vertex[ov[kept]]
+                kept = of >= 0
+                of[kept] = original_face[of[kept]]
+                original_vertex,original_face = ov,of
+            if with_provenance:
+                lineage = _source_rows(local,lineage)
+        vertices,edge_pol,edges = result.vertices,result.faces,result.edges
+    if with_masks:
+        result.masks.new_vertices = original_vertex == -1
+        result.masks.cap_faces = original_face == -1
+    if with_provenance:
+        # Pair interpolation is not representable for more than two sources.
+        # The node rejects pair sockets in that case, rather than emit these
+        # internal sentinel values. weighted_sources remains lossless.
+        pairs = np.full((len(vertices),2),-1,dtype=np.int64)
+        factors = np.full(len(vertices),np.nan,dtype=np.float64)
+        for i,row in enumerate(lineage):
+            if len(row) == 1:
+                pairs[i] = next(iter(row))
+                factors[i] = 0.
+            elif len(row) == 2:
+                pairs[i] = list(row)
+                factors[i] = list(row.values())[1]
+        result.provenance = BisectProvenance(
+            original_vertex,pairs,factors,original_face)
+        result.lineage = lineage
+    else:
+        result.provenance = None
+    return result
 
 
 def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,

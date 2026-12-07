@@ -69,3 +69,14 @@ NumPy/BMesh 0.683 single cut, 0.656 crossing planes, 0.503 mixed planes,
 imported the PlaneCut class before Blender reloaded the addon. This is
 corrected by importing addon classes after enabling it. Shared batch
 clipping for Split is evaluated in a separate paired revision benchmark.
+
+## Shared batch Split validation
+
+Actions run 47860891150 passed both jobs, including 66/66 exact split
+comparisons, 198 exact ordinary comparisons, Blender node evaluation
+and the four committed JSON examples. Split / two independent prepared
+cuts was 0.887 (cross), 0.939 (fill), 0.955 (miss). Relative to the
+initial Split on the same runner, medians were 0.997, 1.000, 0.999:
+shared batch clipping offers little additional median benefit.
+Ordinary paired ratios were 0.996, 1.000, 0.999. BMesh comparisons were
+0.740 single, 0.721 crossing, 0.519 mixed, 0.123 miss, 1.948 nested caps.

@@ -158,8 +158,9 @@ try:
         candidate.outer = False
         candidate.fill = True
         flat = candidate.process_data([[V],[F],[mats]])
-        assert [len(x) for x in flat] == [2]*12
-        for v,e,f,cv,ce,nv,cap,side,orig,pairs,factors,src in zip(*flat):
+        assert [len(x) for x in flat[:12]] == [2]*12
+        assert flat[12:] == ([],[])
+        for v,e,f,cv,ce,nv,cap,side,orig,pairs,factors,src in zip(*flat[:12]):
             assert [len(orig),len(pairs),len(factors),len(src)] == [len(v)]*3+[len(f)]
             assert [i == -1 for i in orig] == nv
             assert [i == -1 for i in src] == cap
@@ -356,7 +357,64 @@ try:
         v,e,f=geometry(candidate,[[V],[[]],[F],cuts[:1]])
         assert all(isinstance(a,np.ndarray) for a in v+e)
         assert not np.shares_memory(v[0],v[1])
-        print('BLENDER BISECT NODE SMOKE: OK (legacy, metadata, topology, plane inputs, tolerance, split)')
+        # Successive cuts return one final mesh, even if Per Object was
+        # previously enabled. Two perpendicular cuts generate four-source
+        # intersections; the weighted sockets reconstruct their coordinates.
+        candidate.out_np=(False,False)
+        candidate.operation='SEQUENTIAL'
+        candidate.inner,candidate.outer=True,False
+        candidate.fill=True
+        cuts=[PlaneCut((0,0,0),normal,1e-5) for normal in ((0,0,1),(1,0,0))]
+        tree.links.new(candidate.outputs['Vertex Source Weights'],sink.inputs['Polygons'])
+        final=candidate.process_data([[V],[[]],[F],[cuts]])
+        assert len(final[0])==1 and len(final[0][0])==8
+        xyz=np.asarray(final[0][0])
+        assert np.all(xyz[:,[0,2]]>=-1e-5)
+        assert sum(final[6][0])==2
+        indices,weights=final[12][0],final[13][0]
+        assert max(map(len,indices))==4
+        np.testing.assert_allclose(xyz,[np.asarray(V)[ids].T@w
+                                        for ids,w in zip(indices,weights)],atol=1e-10)
+        link=tree.links.new(candidate.outputs['Vertex Factor'],sink.inputs['Edges'])
+        try:
+            candidate.process_data([[V],[[]],[F],[cuts]])
+        except ValueError as exc:
+            assert 'Vertex Source Weights' in str(exc)
+        else:
+            raise AssertionError('Ambiguous pair representation accepted')
+        tree.links.remove(link)
+        candidate.operation='BETWEEN'
+        cuts=[PlaneCut((0,0,.5),(0,0,-1),1e-5),
+              PlaneCut((0,0,-.5),(0,0,1),1e-5)]
+        final=candidate.process_data([[V],[[]],[F],[cuts]])
+        assert len(final[0])==1
+        assert np.allclose(np.min(final[0][0],axis=0),(-1,-1,-.5))
+        assert np.allclose(np.max(final[0][0],axis=0),(1,1,.5))
+        for link in list(tree.links):
+            tree.links.remove(link)
+        for engine in ('NUMPY','BMESH'):
+            candidate.implementation=engine
+            final=geometry(candidate,[[V],[[]],[F],[cuts]])
+            assert len(final[0])==1 and len(final[0][0])==8
+            assert np.allclose(np.min(final[0][0],axis=0),(-1,-1,-.5))
+            assert np.allclose(np.max(final[0][0],axis=0),(1,1,.5))
+        # Verify the linked plane-group path, not only process_data calls.
+        candidate.implementation='NUMPY'
+        candidate.operation='SEQUENTIAL'
+        candidate.plane_mode='POINT_NORMAL'
+        candidate.plane_normal=(0,0,1)
+        candidate.inner,candidate.outer=True,False
+        tree.links.new(box.outputs['Vers'],candidate.inputs['vertices'])
+        tree.links.new(box.outputs['Pols'],candidate.inputs['polygons'])
+        tree.links.new(heights.outputs['Range'],points.inputs['Z'])
+        tree.links.new(points.outputs['Vectors'],candidate.inputs['Point'])
+        tree.links.new(candidate.outputs['vertices'],sink.inputs['Vertices'])
+        graph=SearchTree(tree)
+        for node in graph.sort_nodes([box,heights,points,candidate]):
+            graph.update_node(node,suppress=False)
+        final=candidate.outputs['vertices'].sv_get()
+        assert len(final)==1 and np.isclose(np.min(np.asarray(final[0])[:,2]),.5)
+        print('BLENDER BISECT NODE SMOKE: OK (legacy, metadata, topology, plane inputs, tolerance, split, sequential, between)')
     finally:
         bpy.data.node_groups.remove(tree)
 finally:

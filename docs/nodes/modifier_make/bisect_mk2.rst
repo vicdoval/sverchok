@@ -72,6 +72,13 @@ Outputs
   intersections on internal diagonals, not only original mesh edges.
 * **Original Face Index:** input polygon index, or -1 for a generated cap.
   Clipped fragments and locally triangulated faces retain their source index.
+* **Vertex Source Indices / Vertex Source Weights:** variable-length lists
+  of original vertex indices and corresponding interpolation weights per
+  output vertex. Transfer a numeric attribute by summing the original
+  values multiplied by these weights. These outputs also work for single
+  cuts and Split. Successive cuts can have more than two sources;
+  connecting Vertex Sources or Vertex Factor in that case raises an error
+  instead of returning invalid pair indices.
 
 Masks and provenance are separate optional NumPy-engine metadata groups.
 Each group is evaluated only when at least one of its outputs is linked. Connecting them in BMesh mode produces an explicit
@@ -84,6 +91,15 @@ enabling metadata; interpolation reconstructs the cut coordinates to
 floating-point precision (the core additionally projects new vertices onto
 the plane to remove numerical drift).
 
+For Sequential and Between Planes, Original Vertex Index and Original Face
+Index refer to the initial input; New Vertices Mask and Cap Faces Mask are
+cumulative, including surviving fragments of caps from earlier steps.
+Cut Vertices Mask, Cut Edges Mask and Face Side refer to the final plane
+only. A prior cap can therefore have a nonzero Face Side. Between Planes
+orders the cuts along the first normal; reversing the order or direction
+may change indexing but not the intended retained region. Weighted source
+indices/weights are composed across the steps, not estimated by proximity.
+
 Parameters
 ----------
 
@@ -94,19 +110,31 @@ Parameters
 * **Plane Input:** Matrix (default) or Point + Normal. Both are supported
   by both engines. Inactive plane sockets keep their connections and are
   ignored; Blender may keep a linked inactive socket visible.
-* **Operation:** Independent (default) or Split. Split ignores Inner/Outer
+* **Operation:** Independent (default), Split, Sequential or Between Planes.
+  Split ignores Inner/Outer
   and emits the positive then negative half as separately indexed meshes
   for each plane. Fill closes each half independently; both halves retain
   original coplanar geometry. NumPy shares plane classification, eligible
   vectorized face clipping and, when encounter order matches, intersection
   coordinates; BMesh performs two
   independent cuts. Both preserve their respective half-space algorithms.
-* **Inner / Outer:** control which half-spaces are removed in Independent mode.
+* **Sequential:** apply the planes in input order to the previous result;
+  return only the final mesh per input mesh. Inner/Outer and Fill are
+  applied at each step. Loose edges are retained between cuts.
+* **Between Planes:** exactly two distinct parallel planes per input mesh.
+  Keep the slab between them regardless of normal direction or input order.
+  Fill closes both ends of a closed mesh. Near-parallel normals within
+  1e-7 radians use the first plane's normal as the common axis.
+* **Inner / Outer:** control which half-spaces are removed in Independent
+  and Sequential modes. Both are ignored in Split and Between Planes.
 * **Fill:** cap closed section loops when exactly one side is removed.
   Nested contours preserve holes using triangulated caps; simple isolated
   contours remain n-gons.
 * **Per Object:** match meshes and matrices one-to-one; otherwise evaluate each
-  input mesh against every matrix independently.
+  input mesh against every matrix independently in Independent and Split.
+  Sequential and Between Planes always consume the complete plane group
+  and return one final mesh per input mesh; Per Object and Simplify Output
+  are not applied in these two operations.
 * **Clean Output:** omit empty results.
 
 The node's N-panel contains **Simplify Output** (Flat / None / Join),
