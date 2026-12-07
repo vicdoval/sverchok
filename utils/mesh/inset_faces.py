@@ -39,7 +39,7 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
     if use_numba:
         from sverchok.dependencies import numba
         use_numba = numba is not None and (offset_mode == 'CENTER' or
-                                            (offset_mode == 'SIDES' and not grouped_numba))
+                                            (offset_mode in ('SIDES', 'MATRIX') and not grouped_numba))
 
     if not has_element(faces):
         return
@@ -61,15 +61,23 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
         count = len(faces)
         normals = (numpy_full_list(custom_normals, count) if has_element(custom_normals)
                    else np.empty((0, 3), dtype=float))
+        matrix_mode = offset_mode == 'MATRIX'
+        packed_matrices = None
+        if matrix_mode:
+            if len(matrices) == count:
+                packed_matrices = np.asarray(matrices, dtype=float)
+            else:
+                packed_matrices = np.zeros((count, 4, 4), dtype=float)
+                packed_matrices[np_faces_mask] = numpy_full_list(matrices, int(np_faces_mask.sum()))
         return inset_center_packed(
             np_verts, faces,
-            numpy_full_list(inset_rates, count).astype(float),
-            numpy_full_list(distances, count).astype(float),
+            np.zeros(count) if matrix_mode else numpy_full_list(inset_rates, count).astype(float),
+            np.zeros(count) if matrix_mode else numpy_full_list(distances, count).astype(float),
             invert_face_mask, numpy_full_list(make_inners, count).astype(bool),
             np.ascontiguousarray(normals, dtype=float), zero_mode,
             output_old_face_id, output_old_v_id, output_pols_groups,
             output_new_verts_mask, sides_mode=offset_mode == 'SIDES',
-            concave=concave_support, proportional=proportional)
+            concave=concave_support, proportional=proportional, matrices=packed_matrices)
 
     np_faces = np_array(faces, dtype=object)
     np_faces_id = np.arange(len(faces)) if output_old_face_id else []
@@ -302,7 +310,7 @@ def sides_mode_inset(v_pols, np_inset_rate, np_distances,
 
 def apply_matrices_to_v_pols(verts, matrices):
 
-    verts_co_4d = np.ones(shape=(verts.shape[0], verts.shape[1], 4), dtype=np.float)
+    verts_co_4d = np.ones(shape=(verts.shape[0], verts.shape[1], 4), dtype=float)
     verts_co_4d[:, :, :-1] = verts  # cos v (x,y,z,1) - point,   v(x,y,z,0)- vector
     return np.einsum('aij,akj->aki', matrices, verts_co_4d)[:, :, :-1]
 
