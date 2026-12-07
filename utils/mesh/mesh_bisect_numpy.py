@@ -655,7 +655,7 @@ def _plane_parameters(plane_point, plane_normal, threshold):
     return point, normal, threshold
 
 
-def _prepare_topology(xyz, edge_pol):
+def _prepare_topology(xyz, edge_pol, *, edges=None):
     # Regular triangles/quads support batch validation and classification;
     # mixed n-gons and one-shot iterators use the general Python path.
     geometries_array = None
@@ -687,6 +687,23 @@ def _prepare_topology(xyz, edge_pol):
     polys = geometries if is_faces else []
     wire_edges = [] if is_faces else geometries
 
+    if edges is not None:
+        # In the split-input API edge_pol denotes polygons. Explicit edges
+        # can repeat polygon boundary edges; clip those through the polygon
+        # path only, retaining the truly loose edges in encounter order.
+        if wire_edges:
+            raise ValueError('Polygons input requires faces with at least three indices')
+        _, extra_faces, explicit_edges, _ = _prepare_topology(xyz, edges)
+        if extra_faces:
+            raise ValueError('Edges input requires pairs of indices')
+        if explicit_edges and polys:
+            boundary = {_edge(a,b) for face in polys
+                        for a,b in zip(face,face[1:]+face[:1])}
+            wire_edges = [edge for edge in explicit_edges
+                          if _edge(*edge) not in boundary]
+        else:
+            wire_edges = explicit_edges
+
     return geometries_array, polys, wire_edges, is_faces
 
 
@@ -707,12 +724,12 @@ class PreparedBisectMesh:
     tolerance), never clipped results.
     """
 
-    def __init__(self, vertices, edge_pol):
+    def __init__(self, vertices, edge_pol, *, edges=None):
         self._xyz = _validated_vertices(vertices).copy()
         self._edge_cache = {}
         self._classification_cache = {}
         if self._xyz.size:
-            dense, polys, wires, is_faces = _prepare_topology(self._xyz, edge_pol)
+            dense, polys, wires, is_faces = _prepare_topology(self._xyz, edge_pol, edges=edges)
             self._topology = (None if dense is None else dense.copy(),
                               polys, wires, is_faces)
         else:
@@ -738,11 +755,14 @@ class PreparedBisectMesh:
 
 def bisect_mesh(vertices, edge_pol, plane_point, plane_normal, *,
                 clear_inner=False, clear_outer=False, fill=False, threshold=1e-5,
-                with_masks=False, with_provenance=False):
+                with_masks=False, with_provenance=False, edges=None):
     """Cut a surface mesh with an infinite plane; return vertices/edges/faces.
 
     ``edge_pol`` accepts either edges (pairs) or faces (3+ indices), like
-    Sverchok's existing Bisect node. ``clear_inner`` removes signed-negative
+    Sverchok's existing Bisect node. When the separate ``edges`` keyword
+    is supplied, ``edge_pol`` contains polygons only. Polygon boundary edges
+    are inferred; explicit loose edges are preserved and cut with them.
+    ``clear_inner`` removes signed-negative
     geometry; ``clear_outer`` removes signed-positive geometry. With both
     enabled only on-plane vertices/edges remain. With ``with_masks=True``,
     return aligned section, new-vertex, cap and face-side metadata.
@@ -757,7 +777,7 @@ def bisect_mesh(vertices, edge_pol, plane_point, plane_normal, *,
     point, normal, threshold = _plane_parameters(
         plane_point, plane_normal, threshold)
     return _bisect_prepared(
-        xyz, *_prepare_topology(xyz, edge_pol), point, normal, threshold,
+        xyz, *_prepare_topology(xyz, edge_pol, edges=edges), point, normal, threshold,
         clear_inner, clear_outer, fill, with_masks=with_masks,
         with_provenance=with_provenance)
 
@@ -794,6 +814,9 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
         if is_faces and len(polys) >= 128:
             mesh_edges, _ = _face_edges(polys, len(xyz),
                                         array=geometries_array, keep_self=keep_both)
+            if wire_edges:
+                wires = np.sort(np.asarray(wire_edges, dtype=np.int64), axis=1)
+                mesh_edges = np.unique(np.concatenate((mesh_edges, wires)), axis=0)
         else:
             mesh_edges = set(_edge(a, b) for face in polys
                              for a, b in zip(face, face[1:] + face[:1])
@@ -1046,9 +1069,12 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
                 edges_set.update(_edge(a, b) for a, b in zip(ring, ring[1:] + ring[:1]))
 
     if batch_topology:
-        # Face meshes have no loose edges or section edges in this path.
-        # Include every corner, even vertices of degenerate self-edge rings.
+        # Merge explicit wire edges into the polygon edge set before remapping.
+        # Pure face meshes retain the original fast path and sorted indices.
         mesh_edges, corners = _face_edges(faces, len(coords))
+        if edges_set:
+            extra = np.asarray(sorted(edges_set), dtype=np.int64).reshape(-1, 2)
+            mesh_edges = np.unique(np.concatenate((mesh_edges, extra)), axis=0)
         retained = np.ones(len(coords), dtype=np.bool_)
         retained[n:] = False
         if clear_inner:
@@ -1056,6 +1082,8 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
         elif clear_outer:
             retained[:n] = sides <= 0
         retained[corners] = True
+        if edges_set:
+            retained[mesh_edges.ravel()] = True
         ids = np.flatnonzero(retained)
         coordinates = coords
         if len(ids) == len(coords):

@@ -24,12 +24,22 @@ side. Both enabled produce the section edges without surface faces.
 Inputs
 ------
 
-The socket names, order and list matching modes match the original Bisect node,
-so the same inputs can drive both nodes for performance comparisons:
-
 * **vertices:** coordinates of the input mesh.
-* **edg_pol:** mesh edges or polygon faces (not a mixture within one mesh).
+* **edges:** optional mesh edges, including loose edges.
+* **polygons:** optional polygon faces.
 * **cut_matrix:** plane matrices, with a plane normal along local Z.
+
+By default, the node accepts separate Edges and Polygons sockets. Connect
+either or both; edges bounding polygons are inferred automatically and
+explicit duplicates are not processed twice. Loose edges are clipped together
+with the surface. With neither topology socket connected, vertices are
+treated as isolated points. Optional unlinked topology inputs do not
+participate in list matching.
+
+Choose **Combined** in Topology Inputs to use the previous ``edg_pol``
+socket (either edges or polygons). Old JSON imports and explicit replacement
+of the original Bisect use Combined. Mode switches keep links but ignore
+inactive sockets.
 
 Outputs
 -------
@@ -75,6 +85,7 @@ Parameters
 * **Implementation:** NumPy (default) or BMesh. Changing the engine can
   change element ordering, indices and topology. Replacing a legacy node
   through Replace Node initially selects BMesh.
+* **Topology Inputs:** Edges + Polygons (default) or Combined.
 * **Inner / Outer:** control which half-spaces are removed.
 * **Fill:** cap closed section loops when exactly one side is removed.
   Nested contours preserve holes using triangulated caps; simple isolated
@@ -107,8 +118,8 @@ Limitations
 Examples
 --------
 
-**Split a box:** connect a Box node's vertices and polygons to the first
-two inputs. Connect a Matrix In node to **cut_matrix**, with translation
+**Split a box:** connect a Box node's vertices and polygons to the
+corresponding inputs. Connect a Matrix In node to **cut_matrix**, with translation
 Z = 0 and identity rotation. Leave Inner, Outer and Fill disabled to split
 the box while retaining both halves in the same mesh.
 

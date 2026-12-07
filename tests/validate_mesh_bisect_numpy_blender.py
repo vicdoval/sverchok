@@ -45,9 +45,13 @@ try:
         legacy = tree.nodes.new('SvBisectNode')
         candidate = tree.nodes.new('SvBisectNodeMK2')
         assert candidate.implementation == 'NUMPY'
+        assert candidate.input_mode == 'SEPARATE'
+        assert candidate.inputs['edg_pol'].hide
+        assert not candidate.inputs['edges'].hide and not candidate.inputs['polygons'].hide
         assert legacy.replacement_nodes[0][0] == 'SvBisectNodeMK2'
         candidate.migrate_from(legacy)
         assert candidate.implementation == 'BMESH'
+        assert candidate.input_mode == 'LEGACY'
         # Exact legacy geometry and index order with the BMesh alternative.
         bm = bmesh_from_pydata(V, [], F)
         try:
@@ -77,7 +81,7 @@ try:
         candidate.implementation = 'NUMPY'
         candidate.inner = candidate.outer = candidate.fill = False
         for node in (legacy, candidate):
-            assert [sock.name for sock in node.inputs] == ['vertices', 'edg_pol', 'cut_matrix']
+            assert [sock.name for sock in node.inputs if not sock.hide] == ['vertices', 'edg_pol', 'cut_matrix']
             assert [sock.name for sock in node.outputs][:3] == ['vertices', 'edges', 'polygons']
         assert tuple(s.name for s in candidate.outputs[3:]) == METADATA_OUTPUTS
         assert candidate.bl_idname != legacy.bl_idname
@@ -177,7 +181,51 @@ try:
             assert 'NumPy' in str(exc)
         else:
             raise AssertionError('BMesh must not emit inaccurate masks')
-        print('BLENDER BISECT NODE SMOKE: OK (registration, sockets, hollow cube, multiple planes, output modes, section, masks)')
+        # Both engines accept simultaneous surfaces and loose edges.
+        for link in list(tree.links):
+            tree.links.remove(link)
+        candidate.input_mode = 'SEPARATE'
+        candidate.slice_mode = False
+        candidate.inner = True
+        candidate.outer = False
+        candidate.fill = True
+        mixed_v = V + [(3,0,-1),(3,0,1)]
+        mixed_e = [[0,1],[1,0],[8,9]]
+        for engine in ('NUMPY','BMESH'):
+            candidate.implementation = engine
+            v,e,f = geometry(candidate, [[mixed_v],[mixed_e],[F],[[Matrix.Identity(4)]]])
+            assert len(v[0]) == 10 and len(f[0]) == 6
+            assert len(e[0]) == 13
+            assert sum(all(v[0][i][0] == 3 for i in edge) for edge in e[0]) == 1
+        # Exercise the actual graph and optional sockets in Shortest mode.
+        from sverchok.core.update_system import SearchTree
+        box = tree.nodes.new('SvBoxNodeMk2')
+        matrix = tree.nodes.new('SvMatrixInNodeMK4')
+        box.Size = 2.
+        candidate.implementation = 'NUMPY'
+        candidate.list_match = 'SHORT'
+        tree.links.new(box.outputs['Vers'], candidate.inputs['vertices'])
+        tree.links.new(box.outputs['Pols'], candidate.inputs['polygons'])
+        tree.links.new(matrix.outputs['Matrices'], candidate.inputs['cut_matrix'])
+        tree.links.new(candidate.outputs['vertices'], sink.inputs['Vertices'])
+        tree.links.new(candidate.outputs['polygons'], sink.inputs['Polygons'])
+        graph=SearchTree(tree)
+        for node in graph.sort_nodes([box,matrix,candidate]):
+            graph.update_node(node,suppress=False)
+        assert len(candidate.outputs['vertices'].sv_get()[0]) == 8
+        assert len(candidate.outputs['polygons'].sv_get()[0]) == 6
+        tree.links.new(box.outputs['Edgs'], candidate.inputs['edges'])
+        graph=SearchTree(tree)
+        for node in graph.sort_nodes([box,matrix,candidate]):
+            graph.update_node(node,suppress=False)
+        assert len(candidate.outputs['vertices'].sv_get()[0]) == 8
+        assert len(candidate.outputs['polygons'].sv_get()[0]) == 6
+        # A mode switch must keep existing links.
+        link_count=len(tree.links)
+        candidate.input_mode='LEGACY'
+        candidate.input_mode='SEPARATE'
+        assert len(tree.links)==link_count
+        print('BLENDER BISECT NODE SMOKE: OK (legacy, masks, provenance, split topology inputs)')
     finally:
         bpy.data.node_groups.remove(tree)
 finally:

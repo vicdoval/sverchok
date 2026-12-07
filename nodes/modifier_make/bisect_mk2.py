@@ -4,10 +4,11 @@
 import bpy
 import numpy as np
 from bpy.props import BoolProperty, BoolVectorProperty, EnumProperty, FloatProperty
-from mathutils import Vector
+from mathutils import Vector, Matrix
 
 from sverchok.node_tree import SverchCustomTreeNode
-from sverchok.data_structure import updateNode
+from sverchok.data_structure import updateNode, ensure_min_nesting
+from sverchok.utils.sv_itertools import process_matched
 from sverchok.utils.mesh_functions import mesh_join
 from sverchok.utils.nodes_mixins.recursive_nodes import SvRecursiveNode
 from sverchok.utils.mesh.mesh_bisect_numpy import (
@@ -34,11 +35,26 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
                ('BMESH', 'BMesh', 'Blender BMesh clipping')],
         default='NUMPY', update=updateNode)
 
+    def update_input_mode(self, context):
+        self._sync_input_visibility()
+        updateNode(self, context)
+
+    input_mode: EnumProperty(
+        name='Topology Inputs',
+        items=[('SEPARATE', 'Edges + Polygons', 'Separate sockets; loose edges are retained'),
+               ('LEGACY', 'Combined', 'Original edges-or-polygons socket')],
+        default='SEPARATE', update=update_input_mode)
+
+    def migrate_props_pre_relink(self, old_node):
+        if old_node.bl_idname == 'SvBisectNode':
+            self.input_mode = 'LEGACY'
+
     def migrate_from(self, old_node):
         if old_node.bl_idname == 'SvBisectNode':
             # New nodes default to NumPy. An explicit replacement of a legacy
             # node starts with BMesh to minimize unexpected topology changes.
             self.implementation = 'BMESH'
+            self.input_mode = 'LEGACY'
 
     inner: BoolProperty(
         name='Inner', description='Remove the negative side of the cutting plane',
@@ -76,10 +92,29 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
         self.inputs.new('SvVerticesSocket', 'vertices')
         self.inputs.new('SvStringsSocket', 'edg_pol')
         self.inputs.new('SvMatrixSocket', 'cut_matrix')
+        self._ensure_topology_sockets()
         self.outputs.new('SvVerticesSocket', 'vertices')
         self.outputs.new('SvStringsSocket', 'edges')
         self.outputs.new('SvStringsSocket', 'polygons')
         self._ensure_metadata_sockets()
+
+    def _sync_input_visibility(self):
+        for name in ('edg_pol', 'edges', 'polygons'):
+            socket = self.inputs.get(name)
+            if socket is not None:
+                # Do not destroy links when the user changes modes.
+                socket.hide = (self.input_mode != 'LEGACY' if name == 'edg_pol'
+                               else self.input_mode == 'LEGACY')
+
+    def _ensure_topology_sockets(self):
+        for name in ('edges', 'polygons'):
+            if self.inputs.get(name) is None:
+                self.inputs.new('SvStringsSocket', name)
+        for i, name in enumerate(('vertices','edges','polygons','edg_pol','cut_matrix')):
+            index = self.inputs.find(name)
+            if index >= 0 and index != i:
+                self.inputs.move(index,i)
+        self._sync_input_visibility()
 
     def _ensure_metadata_sockets(self):
         for name in METADATA_OUTPUTS:
@@ -89,15 +124,22 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
     def load_from_json(self, data, version):
         # The importer restores the serialized socket collection, which may
         # predate new fixed outputs. Preserve existing socket identifiers.
+        if self.inputs.get('edges') is None and self.inputs.get('polygons') is None:
+            self.input_mode = 'LEGACY'
+        self._ensure_topology_sockets()
         self._ensure_metadata_sockets()
 
     @property
     def sv_internal_links(self):
-        return [(self.inputs[0], self.outputs[0]),
-                (self.inputs[1], self.outputs[2])]
+        if self.input_mode == 'LEGACY':
+            return [(self.inputs['vertices'], self.outputs['vertices']),
+                    (self.inputs['edg_pol'], self.outputs['polygons'])]
+        return [(self.inputs[name], self.outputs[name])
+                for name in ('vertices','edges','polygons')]
 
     def draw_buttons(self, context, layout):
         layout.prop(self, 'implementation', text='')
+        layout.prop(self, 'input_mode', text='')
         col = layout.column(align=True)
         col.label(text='Remove:')
         row = col.row(align=True)
@@ -125,12 +167,41 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
         if not self.slice_mode:
             layout.prop_menu_enum(self, 'correct_output')
 
-    def pre_setup(self):
-        self.inputs['vertices'].is_mandatory = True
-        self.inputs['edg_pol'].is_mandatory = True
-        self.inputs['edg_pol'].nesting_level = 3
-        self.inputs['cut_matrix'].nesting_level = 1 if self.slice_mode else 2
-        self.inputs['cut_matrix'].default_mode = 'MATRIX'
+    def process(self):
+        # Match only active/linked topology sockets. An unlinked optional
+        # socket must not truncate multiple meshes in Shortest mode.
+        if not self.inputs['vertices'].is_linked or not any(s.is_linked for s in self.outputs):
+            return
+        legacy = self.input_mode == 'LEGACY'
+        if legacy and not self.inputs['edg_pol'].is_linked:
+            return
+        names = ['vertices']
+        if legacy:
+            names.append('edg_pol')
+        else:
+            names.extend(name for name in ('edges','polygons') if self.inputs[name].is_linked)
+        names.append('cut_matrix')
+        nesting = [(1 if self.slice_mode else 2) if name == 'cut_matrix' else 3
+                   for name in names]
+        params = [ensure_min_nesting(
+            self.inputs[name].sv_get(deepcopy=False, default=[Matrix()] if name == 'cut_matrix' else [[]]),
+            level) for name,level in zip(names,nesting)]
+
+        def evaluate(matched):
+            if not matched:
+                return tuple([] for _ in self.outputs)
+            if legacy:
+                return self.process_data(matched)
+            data = dict(zip(names, matched))
+            verts = data['vertices']
+            empty = [[] for _ in verts]
+            return self.process_data([verts, data.get('edges',empty),
+                                      data.get('polygons',empty), data['cut_matrix']])
+
+        result = process_matched(params, evaluate, self.list_match, nesting, len(self.outputs))
+        for socket, data in zip(self.outputs, result):
+            if socket.is_linked:
+                socket.sv_set(data)
 
     def _output(self, result):
         vertices = result.vertices if self.out_np[0] else result.vertices.tolist()
@@ -138,7 +209,7 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
         return vertices, edges, result.faces
 
     def _bisect(self, vertices, edge_pol, cut_mat, prepared=None,
-                with_masks=False, with_provenance=False):
+                with_masks=False, with_provenance=False, edges=None):
         pp = cut_mat.to_translation()
         pno = Vector((0.0, 0.0, 1.0)) @ cut_mat.to_3x3().transposed()
         options = dict(clear_inner=self.inner, clear_outer=self.outer,
@@ -149,10 +220,17 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
             # Import the legacy helper only when the alternative is selected.
             from sverchok.old_nodes.bisect import bisect_bmesh
             from sverchok.utils.sv_bmesh_utils import bmesh_from_pydata
-            geometry = list(edge_pol)
-            edges = [list(g) for g in geometry if len(g) == 2]
-            faces = [list(g) for g in geometry if len(g) >= 3]
-            bm = bmesh_from_pydata(vertices, edges, faces)
+            if edges is None:
+                geometry = list(edge_pol)
+                wire_edges = [list(g) for g in geometry if len(g) == 2]
+                faces = [list(g) for g in geometry if len(g) >= 3]
+            else:
+                wire_edges, faces = edges, edge_pol
+                if any(len(edge) != 2 for edge in wire_edges):
+                    raise ValueError('Edges input requires pairs of indices')
+                if any(len(face) < 3 for face in faces):
+                    raise ValueError('Polygons input requires faces with at least three indices')
+            bm = bmesh_from_pydata(vertices, wire_edges, faces)
             try:
                 # The original node runs bisect on a BMesh copy.
                 v, e, f = bisect_bmesh(bm.copy(), pp, pno, self.outer,
@@ -163,10 +241,16 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
                                 np.asarray(e, dtype=np.int64).reshape(-1, 2), f)
         if prepared is not None:
             return prepared.bisect(pp, pno, **options)
-        return bisect_mesh(vertices, edge_pol, pp, pno, **options)
+        return bisect_mesh(vertices, edge_pol, pp, pno, edges=edges, **options)
 
     def process_data(self, params):
-        verts_s, edge_pol_s, cut_mats_s = params
+        if not params:
+            return tuple([] for _ in range(3 + len(METADATA_OUTPUTS)))
+        if len(params) == 3:
+            verts_s, edge_pol_s, cut_mats_s = params
+            edges_s = [None] * len(verts_s)
+        else:
+            verts_s, edges_s, edge_pol_s, cut_mats_s = params
         verts_out, edges_out, polys_out = [], [], []
         metadata_out = [[] for _ in METADATA_OUTPUTS]
         with_masks = any(self.outputs[name].is_linked for name in MASK_OUTPUTS)
@@ -185,9 +269,9 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
                     out.append(data)
 
         if self.slice_mode:
-            for vertices, edge_pol, mat in zip(verts_s, edge_pol_s, cut_mats_s):
+            for vertices, edge_pol, mat, edges in zip(verts_s, edge_pol_s, cut_mats_s, edges_s):
                 result = self._bisect(vertices, edge_pol, mat, with_masks=with_masks,
-                                      with_provenance=with_provenance)
+                                      with_provenance=with_provenance, edges=edges)
                 if self.remove_empty and not len(result.vertices):
                     continue
                 v, e, f = self._output(result)
@@ -196,17 +280,17 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
                 polys_out.append(f)
                 append_metadata(result, metadata_out)
         else:
-            for vertices, edge_pol, cut_mats in zip(verts_s, edge_pol_s, cut_mats_s):
+            for vertices, edge_pol, cut_mats, edges in zip(verts_s, edge_pol_s, cut_mats_s, edges_s):
                 vs, es, ps = [], [], []
                 local_metadata = [[] for _ in METADATA_OUTPUTS] if with_metadata else None
                 if not hasattr(cut_mats, '__len__'):
                     cut_mats = list(cut_mats)
-                prepared = (PreparedBisectMesh(vertices, edge_pol)
+                prepared = (PreparedBisectMesh(vertices, edge_pol, edges=edges)
                             if self.implementation == 'NUMPY' and len(cut_mats) > 1
                             else None)
                 for mat in cut_mats:
                     result = self._bisect(vertices, edge_pol, mat, prepared,
-                                          with_masks, with_provenance)
+                                          with_masks, with_provenance, edges=edges)
                     if self.remove_empty and not len(result.vertices):
                         continue
                     if self.correct_output == 'JOIN':

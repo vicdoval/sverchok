@@ -62,7 +62,7 @@ def build(tree, case):
         fill = case in ('02 Closed half box', '04 Hollow torus')
         bisect = add(tree, 'SvBisectNodeMK2', 'Bisect MK2', (510,160),
                      inner=fill or is_section, outer=is_section,
-                     fill=fill, correct_output='FLAT')
+                     fill=fill, correct_output='FLAT', input_mode='LEGACY')
         viewer = add(tree, 'SvViewerDrawMk4', 'Result', (780,160))
         link(tree, source, vs, bisect, 'vertices')
         link(tree, source, fs, bisect, 'edg_pol')
@@ -143,6 +143,8 @@ def main():
                 for name in original.nodes.keys():
                     a,b = original.nodes[name], imported.nodes[name]
                     assert a.bl_idname == b.bl_idname
+                    assert [s.name for s in a.inputs] == [s.name for s in b.inputs]
+                    assert [s.identifier for s in a.inputs] == [s.identifier for s in b.inputs]
                     assert [s.name for s in a.outputs] == [s.name for s in b.outputs]
                     assert [s.identifier for s in a.outputs] == [s.identifier for s in b.outputs]
                     assert np.allclose(a.location,b.location,atol=1e-5), name
