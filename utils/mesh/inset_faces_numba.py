@@ -303,6 +303,19 @@ def inset_center_packed(vertices, faces, rates, distances, ignores, make_inners,
     vertices = np.ascontiguousarray(vertices, dtype=np.float64)
     indices, offsets = pack_faces(faces)
     lengths = np.diff(offsets)
+    count = len(lengths)
+    # Numba kernels use unchecked indexing; validate buffer dimensions at
+    # the Python boundary, before entering either compiled specialization.
+    if vertices.ndim != 2 or vertices.shape[1] != 3:
+        raise ValueError('Inset vertices must have shape (n, 3)')
+    for name, values in (('rates', rates), ('distances', distances),
+                         ('ignores', ignores), ('make_inners', make_inners)):
+        if values.shape != (count,):
+            raise ValueError(f'Inset {name} must have one value per face')
+    if normals.shape not in ((0, 3), (count, 3)):
+        raise ValueError('Inset normals must be empty or have shape (n, 3)')
+    if matrices is not None and matrices.shape != (count, 4, 4):
+        raise ValueError('Inset matrices must have shape (n, 4, 4)')
     if np.any(lengths < 3):
         raise ValueError("Inset requires faces with at least three corners")
     if len(indices) and (indices.min() < -len(vertices) or indices.max() >= len(vertices)):
