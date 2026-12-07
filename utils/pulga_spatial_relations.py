@@ -24,7 +24,7 @@ def _pairs_in_block(points, left, right, radius, same_cell):
 def spatial_pairs(points, radius):
     """Return unique i<j pairs in lexicographic order, including cutoff ties.
 
-    The hash uses cells of width radius and tests the 27 neighboring cells.
+    The hash uses cells of width twice the radius and tests the 27 neighboring cells.
     Extreme coordinates and non-finite radii use bounded brute-force blocks
     instead of overflowing integer cell coordinates.
     """
@@ -46,7 +46,8 @@ def spatial_pairs(points, radius):
         ids = np.arange(n, dtype=np.intp)
         chunks = list(_pairs_in_block(points, ids, ids, radius, True))
     else:
-        cells = np.floor(scaled).astype(np.int64)
+        # A slightly wider cell makes boundary roundoff conservative.
+        cells = np.floor(scaled * 0.5).astype(np.int64)
         order = np.lexsort((cells[:, 2], cells[:, 1], cells[:, 0]))
         sorted_cells = cells[order]
         starts = np.r_[0, np.flatnonzero(np.any(sorted_cells[1:] != sorted_cells[:-1], axis=1))+1, n]
