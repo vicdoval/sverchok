@@ -155,3 +155,18 @@ Subdivide a torus, with smooth falloff type = Sphere:
 
 * Generator-> :doc:`Torus </nodes/generator/torus_mk2>`
 * Viz-> :doc:`Viewer Draw </nodes/viz/viewer_draw_mk4>`
+
+
+Mesh Socket (experimental)
+--------------------------
+
+New nodes on the Mesh Socket development branch use Mesh input and output.
+Choose Components or Mesh for Geometry Input, and Components, Mesh or Both
+for Geometry Output in the N-panel or context menu. Existing links remain
+visible and the same geometry algorithm is used for either input. Mesh
+object groups are flattened in object order. Additional data outputs retain
+their original meaning and index conventions.
+
+The Mesh output contains the complete subdivided mesh; the New and Old
+component outputs keep their original index conventions and are not
+independent Mesh values.

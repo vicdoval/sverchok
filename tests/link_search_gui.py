@@ -86,13 +86,17 @@ def tick():
                     with group.init_tree():
                         source = group.nodes.new('NodeGroupInput').outputs['Vertices']
                 else:
-                    source = tree.nodes.new('SvBoxNodeMk2').outputs['Vers']
+                    box = tree.nodes.new('SvBoxNodeMk2')
+                    box.mesh_output_mode = 'COMPONENTS'
+                    source = box.outputs['Vers']
             else:
                 box = tree.nodes.new('SvBoxNodeMk2')
+                box.mesh_output_mode = 'COMPONENTS'
                 box.name = 'New mesh'
                 source = box.outputs['Vers']
                 if case == 'replace-bundle':
                     old = tree.nodes.new('SvBoxNodeMk2')
+                    old.mesh_output_mode = 'COMPONENTS'
                     old.name = 'Old mesh'
                     target = tree.nodes.new('SvBevelNodeMK2')
                     target.name = 'Destination'

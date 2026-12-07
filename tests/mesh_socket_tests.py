@@ -712,6 +712,7 @@ class MeshSocketTests(EmptyTreeTestCase):
                      'SvNGonNode', 'SvTorusNodeMK2', 'SvFlipNormalsNode',
                      'SvTriangulateNode', 'SvDeleteLooseNode',
                      'SvRecalcNormalsNode', 'SvPokeFacesNode', 'SvSmoothNode',
+                     'SvSolidifyNodeMk2', 'SvSubdivideNodeMK2', 'SvDualMeshNodeMK2',
                      'SvMatrixApplyJoinNode', 'SvSeparateMeshNode',
                      'SvMeshViewer', 'SvViewerDrawMk5'):
             with self.subTest(kind=kind):
@@ -844,6 +845,58 @@ class MeshSocketTests(EmptyTreeTestCase):
                     self.assertEqual(source.to_pydata(), original)
                 # Mesh-only computation must also work when the source has
                 # no objects; do not broadcast mask/parameter defaults into it.
+                box.outputs['Mesh'].sv_set([])
+                self.transfer(box.outputs['Mesh'], native.inputs['Mesh'])
+                native.process()
+                self.assertEqual(native.outputs['Mesh'].sv_get(), [])
+
+    def test_solidify_subdivide_dual_mesh_equivalence(self):
+        import numpy as np
+        self.tree.sv_process = False
+        box = self.box()
+        box.mesh_output_mode = 'BOTH'
+        box.process()
+        # A closed cube is valid for both solidify kernels and dual mesh.
+        source = SvMesh([[-1,-1,-1], [1,-1,-1], [1,1,-1], [-1,1,-1],
+                         [-1,-1,1], [1,-1,1], [1,1,1], [-1,1,1]],
+                        [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],
+                         [0,4],[1,5],[2,6],[3,7]],
+                        [[3,2,1,0],[4,5,6,7],[0,1,5,4],[1,2,6,5],
+                         [2,3,7,6],[3,0,4,7]])
+        original = source.to_pydata()
+        for kind, names, cases in (
+            ('SvSolidifyNodeMk2', ('Vertices','Edges','Polygons'),
+             ({'implementation':'Sverchok'}, {'implementation':'Blender'})),
+            ('SvSubdivideNodeMK2', ('Vertices','Edges','Faces'),
+             ({'cuts':0}, {'cuts':1}, {'cuts':2, 'out_np':(True,True,False,False)})),
+            ('SvDualMeshNodeMK2', ('vertices','edges','polygons'),
+             ({'dual_mesh_levels':0}, {'dual_mesh_levels':1}, {'dual_mesh_levels':2}))):
+            with self.subTest(kind=kind):
+                legacy, native = self.create(kind), self.create(kind)
+                legacy.mesh_input_mode = 'COMPONENTS'
+                legacy.mesh_output_mode = 'BOTH'
+                for node in (legacy, native):
+                    viewer = self.create('SvMeshViewer')
+                    viewer.is_active = False
+                    self.tree.links.new(node.outputs['Mesh'], viewer.inputs['Mesh'])
+                for src, dst, data in zip(('Vers','Edgs','Pols'), names, original):
+                    self.tree.links.new(box.outputs[src], legacy.inputs[dst])
+                    box.outputs[src].sv_set([data])
+                    self.transfer(box.outputs[src], legacy.inputs[dst])
+                self.tree.links.new(box.outputs['Mesh'], native.inputs['Mesh'])
+                box.outputs['Mesh'].sv_set([source])
+                self.transfer(box.outputs['Mesh'], native.inputs['Mesh'])
+                for options in cases:
+                    with self.subTest(options=options):
+                        for node in (legacy, native):
+                            for key, value in options.items():
+                                setattr(node, key, value)
+                            node.process()
+                        a, b = [node.outputs['Mesh'].sv_get()[0] for node in (legacy,native)]
+                        np.testing.assert_allclose(a.vertices,b.vertices,atol=2e-5,rtol=2e-5)
+                        self.assertEqual(a.edges.tolist(), b.edges.tolist())
+                        self.assertEqual(a.faces.to_list(), b.faces.to_list())
+                        self.assertEqual(source.to_pydata(), original)
                 box.outputs['Mesh'].sv_set([])
                 self.transfer(box.outputs['Mesh'], native.inputs['Mesh'])
                 native.process()

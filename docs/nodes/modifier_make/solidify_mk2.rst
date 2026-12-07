@@ -81,3 +81,15 @@ Splitting Data: New Vertices in white, Old vertices in black, New Polys in grey,
 * Generator-> :doc:`Cylinder </nodes/generator/cylinder_mk2>`
 * DIV: Number-> :doc:`Scalar Math </nodes/number/scalar_mk4>`
 * Viz-> :doc:`Viewer Draw </nodes/viz/viewer_draw_mk4>`
+
+Mesh Socket (experimental)
+--------------------------
+
+New nodes on the Mesh Socket development branch use Mesh input and output.
+Choose Components or Mesh for Geometry Input, and Components, Mesh or Both
+for Geometry Output in the N-panel or context menu. Existing links remain
+visible and the same geometry algorithm is used for either input. Mesh
+object groups are flattened in object order. Additional data outputs retain
+their original meaning and index conventions.
+
+Objects without faces produce empty geometry and empty associated outputs.

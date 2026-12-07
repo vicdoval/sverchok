@@ -20,6 +20,8 @@ from bpy.props import FloatProperty, BoolProperty, EnumProperty
 import bmesh
 from itertools import cycle
 from sverchok.node_tree import SverchCustomTreeNode
+from sverchok.utils.nodes_mixins.mesh_socket import (
+    SvMeshSocketMixin, mesh_output_mode_property, mesh_input_mode_property)
 from sverchok.data_structure import updateNode, zip_long_repeat, enum_item_4
 from sverchok.utils.sv_bmesh_utils import bmesh_from_pydata
 from sverchok.utils.nodes_mixins.sockets_config import ModifierNode
@@ -146,7 +148,7 @@ def solidify_blender(vertices, edges, faces, t, offset=None, even=True, output_e
     return (verts, edges, faces, newpols, rim_pols, pol_group, new_verts_mask)
 
 
-class SvSolidifyNodeMk2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
+class SvSolidifyNodeMk2(SvMeshSocketMixin, ModifierNode, SverchCustomTreeNode, bpy.types.Node):
     """
     Triggers: Extrude/Thicken Mesh
     Tooltip: Extrude along normal the mesh surface.
@@ -175,6 +177,23 @@ class SvSolidifyNodeMk2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         description='Mantain Thinkness by adjusting sharp corners',
         default='Sverchok', update=update_sockets)
 
+    mesh_component_inputs = ('Vertices', 'Edges', 'Polygons')
+    mesh_component_outputs = mesh_component_inputs
+    mesh_input_mode: mesh_input_mode_property()
+    mesh_output_mode: mesh_output_mode_property()
+
+    def sv_update(self):
+        self.sync_mesh_inputs()
+        self.sync_mesh_outputs()
+        super().sv_update()
+
+    @property
+    def sv_internal_links(self):
+        links = super().sv_internal_links
+        if 'Mesh' in self.inputs and 'Mesh' in self.outputs:
+            links.append((self.inputs['Mesh'], self.outputs['Mesh']))
+        return links
+
     def sv_init(self, context):
         self.inputs.new('SvVerticesSocket', 'Vertices')
         self.inputs.new('SvStringsSocket', 'Edges')
@@ -189,25 +208,38 @@ class SvSolidifyNodeMk2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         self.outputs.new('SvStringsSocket', 'Rim Pols')
         self.outputs.new('SvStringsSocket', 'Pols Group')
         self.outputs.new('SvStringsSocket', 'New Verts Mask')
+        self.init_mesh_input()
+        self.init_mesh_output()
 
     def draw_buttons(self, context, layout):
         if self.implementation == 'Sverchok':
             layout.prop(self, 'even')
 
     def draw_buttons_ext(self, context, layout):
+        layout.prop(self, 'mesh_input_mode')
+        layout.prop(self, 'mesh_output_mode')
         layout.prop(self, 'implementation')
         self.draw_buttons(context, layout)
+
+    def rclick_menu(self, context, layout):
+        layout.prop_menu_enum(self, 'mesh_input_mode', text='Geometry Input')
+        layout.prop_menu_enum(self, 'mesh_output_mode', text='Geometry Output')
 
     def process(self):
         if not any((s.is_linked for s in self.outputs)):
             return
 
-        if not (self.inputs['Vertices'].is_linked and self.inputs['Polygons'].is_linked):
+        if not (self.uses_mesh_input() or
+                (self.inputs['Vertices'].is_linked and self.inputs['Polygons'].is_linked)):
             return
 
-        verts = self.inputs['Vertices'].sv_get(deepcopy=False)
-        edges = self.inputs['Edges'].sv_get(deepcopy=False, default=[[]])
-        polys = self.inputs['Polygons'].sv_get(deepcopy=False)
+        verts, edges, polys = self.read_geometry_components(
+            defaults=([[]], [[]], [[]]), flatten=True)
+        if self.uses_mesh_input() and not verts:
+            for socket in self.outputs:
+                if socket.is_linked:
+                    socket.sv_set([])
+            return
         thickness = self.inputs['Thickness'].sv_get(deepcopy=False)
         offset = self.inputs['Offset'].sv_get(deepcopy=False)
 
@@ -219,14 +251,15 @@ class SvSolidifyNodeMk2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         res = []
 
         for v, e, p, t, o in zip_long_repeat(verts, edges, polys, thickness, offset):
-            res.append(func(v, e, p, t, o, self.even))
+            result = func(v, e, p, t, o, self.even)
+            # A shell requires faces. Keep one empty result per unsupported
+            # object instead of failing when unpacking the kernel's False.
+            res.append(result if result is not False else ([], [], [], [], [], [], []))
 
         verts_out, edges_out, polys_out, new_pols, rim_pols, pols_groups, new_verts_mask = zip(*res)
 
 
-        self.outputs['Vertices'].sv_set(verts_out)
-        self.outputs['Edges'].sv_set(edges_out)
-        self.outputs['Polygons'].sv_set(polys_out)
+        self.write_geometry_components(verts_out, edges_out, polys_out)
         self.outputs['New Pols'].sv_set(new_pols)
         self.outputs['Rim Pols'].sv_set(rim_pols)
         self.outputs['Pols Group'].sv_set(pols_groups)

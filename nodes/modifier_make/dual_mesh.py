@@ -19,13 +19,15 @@
 import bpy
 
 from sverchok.node_tree import SverchCustomTreeNode
+from sverchok.utils.nodes_mixins.mesh_socket import (
+    SvMeshSocketMixin, mesh_output_mode_property, mesh_input_mode_property)
 from sverchok.data_structure import (match_long_repeat, updateNode, flatten_data)
 from sverchok.utils.sv_bmesh_utils import bmesh_from_pydata, dual_mesh, add_mesh_to_bmesh
 from sverchok.utils.nodes_mixins.sockets_config import ModifierNode
 from bpy.props import BoolVectorProperty, EnumProperty, BoolProperty, FloatProperty, IntProperty
 
 
-class SvDualMeshNodeMK2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
+class SvDualMeshNodeMK2(SvMeshSocketMixin, ModifierNode, SverchCustomTreeNode, bpy.types.Node):
     """
     Triggers: Dual Mesh
     Tooltip: Create dual mesh for the given mesh
@@ -44,6 +46,16 @@ class SvDualMeshNodeMK2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
     dual_mesh_levels : IntProperty(
         min=0, default=1, name='Levels',
         description="Dual Mesh Levels. (min=0 - disable dual mesh, default=1)", update=updateNode) # type: ignore
+
+    mesh_component_inputs = ('vertices', 'edges', 'polygons')
+    mesh_component_outputs = mesh_component_inputs
+    mesh_input_mode: mesh_input_mode_property()
+    mesh_output_mode: mesh_output_mode_property()
+
+    def sv_update(self):
+        self.sync_mesh_inputs()
+        self.sync_mesh_outputs()
+        super().sv_update()
 
     def sv_init(self, context):
         self.width = 150
@@ -65,25 +77,39 @@ class SvDualMeshNodeMK2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         self.outputs['edges']   .label = 'Edges'
         self.outputs['polygons'].label = 'Polygons'
         self.outputs['dual_mesh_levels'].label = 'Levels'
+        self.init_mesh_input()
+        self.init_mesh_output()
 
     @property
     def sv_internal_links(self):
-        return [
-            (self.inputs[0], self.outputs[0]),
-            (self.inputs[2], self.outputs[1]),
-        ]
+        links = [(self.inputs[0], self.outputs[0]),
+                 (self.inputs[2], self.outputs[1])]
+        if 'Mesh' in self.inputs and 'Mesh' in self.outputs:
+            links.append((self.inputs['Mesh'], self.outputs['Mesh']))
+        return links
     
     def draw_buttons(self, context, layout):
         col = layout.column()
         col.row().prop(self, 'keep_boundaries')
 
+    def draw_buttons_ext(self, context, layout):
+        layout.prop(self, 'mesh_input_mode')
+        layout.prop(self, 'mesh_output_mode')
+
+    def rclick_menu(self, context, layout):
+        layout.prop_menu_enum(self, 'mesh_input_mode', text='Geometry Input')
+        layout.prop_menu_enum(self, 'mesh_output_mode', text='Geometry Output')
+
     def process(self):
         if not any((s.is_linked for s in self.outputs)):
             return
 
-        verts_s = self.inputs['vertices'].sv_get()
-        edges_s = self.inputs['edges'].sv_get(default=[[]])
-        polygons_s = self.inputs['polygons'].sv_get()
+        verts_s, edges_s, polygons_s = self.read_geometry_components(
+            defaults=([[]], [[]], [[]]), deepcopy=True, flatten=True)
+        if self.uses_mesh_input() and not verts_s:
+            self.write_geometry_components([], [], [])
+            self.outputs['dual_mesh_levels'].sv_set([])
+            return
         _dual_mesh_levels = self.inputs['dual_mesh_levels'].sv_get(default=[[1]], deepcopy=False)
         dual_mesh_levels = flatten_data(_dual_mesh_levels)
 
@@ -112,9 +138,7 @@ class SvDualMeshNodeMK2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
             edges_out.append(new_edges)
             polygons_out.append(new_polygons)
 
-        self.outputs['vertices'].sv_set(verts_out)
-        self.outputs['edges'].sv_set(edges_out)
-        self.outputs['polygons'].sv_set(polygons_out)
+        self.write_geometry_components(verts_out, edges_out, polygons_out)
         self.outputs['dual_mesh_levels'].sv_set([[l] for l in dual_mesh_levels])
 
 def register():

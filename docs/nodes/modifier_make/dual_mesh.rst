@@ -87,3 +87,13 @@ Dual mesh for Voronoi diagram is Delaunay triangulation:
 * Modifiers->Modifier Change-> :doc:`Voronoi 2D </nodes/modifier_change/holes_fill>`
 * Modifiers->Modifier Change-> :doc:`Fill Holes </nodes/modifier_change/holes_fill>`
 * Viz-> :doc:`Viewer Draw </nodes/viz/viewer_draw_mk4>`
+
+Mesh Socket (experimental)
+--------------------------
+
+New nodes on the Mesh Socket development branch use Mesh input and output.
+Choose Components or Mesh for Geometry Input, and Components, Mesh or Both
+for Geometry Output in the N-panel or context menu. Existing links remain
+visible and the same geometry algorithm is used for either input. Mesh
+object groups are flattened in object order. Additional data outputs retain
+their original meaning and index conventions.
