@@ -59,7 +59,7 @@ def main():
     path.parent.mkdir(parents=True, exist_ok=True)
     fields = ['faces', 'mixed', 'mode', 'metadata', 'numpy_ms', 'numba_ms',
               'grouped_ms', 'speedup', 'packed_over_grouped', 'numba_array_ms', 'array_speedup', 'parallel_ms', 'parallel_array_ms',
-              'parallel_speedup', 'parallel_array_speedup']
+              'parallel_speedup', 'parallel_array_speedup', 'numpy_full_array_ms', 'numpy_full_array_speedup', 'numba_full_array_ms', 'numba_full_array_speedup']
     with path.open('w', newline='') as f:
         csv.DictWriter(f, fieldnames=fields).writeheader()
     for n in ((1000, 10000, 100000) if opts.full else (1000, 10000)):
@@ -93,7 +93,18 @@ def main():
                     assert isinstance(array_result[0], np.ndarray)
                     np.testing.assert_allclose(array_result[0], expected[0], atol=1e-10)
                     assert array_result[1:] == expected[1:]
+                    for backend in (False, True):
+                        dense = inset_special_np(*args, use_numba=backend,
+                                                 output_numpy_vertices=True,
+                                                 output_numpy_polygons=True, **kw)
+                        np.testing.assert_allclose(dense[0], expected[0], atol=1e-10)
+                        for i in (1, 2, 3):
+                            value = dense[i]
+                            assert (value.tolist() if isinstance(value, np.ndarray) else value) == expected[i]
+                        assert dense[4:] == expected[4:]
+                        del dense
                     del expected, array_result
+                    backends.extend(('numpy_full_array', 'numba_full_array'))
                     backends.extend(('array', 'parallel', 'parallel_array'))
                     for backend in ('parallel', 'parallel_array'):
                         actual = inset_special_np(*args, use_numba='parallel',
@@ -113,9 +124,11 @@ def main():
                         for i in range(7 if opts.full else 5):
                             for backend in backends[i%len(backends):]+backends[:i%len(backends)]:
                                 start = time.perf_counter()
-                                out = inset_special_np(*args, use_numba=True if backend == 'array' else
-                                                       'parallel' if backend == 'parallel_array' else backend,
-                                                       output_numpy_vertices=backend in ('array', 'parallel_array'), **kw)
+                                out = inset_special_np(*args, use_numba=(True if backend in ('array', 'numba_full_array') else
+                                                                  False if backend == 'numpy_full_array' else
+                                                                  'parallel' if backend == 'parallel_array' else backend),
+                                                       output_numpy_vertices=backend in ('array', 'parallel_array', 'numpy_full_array', 'numba_full_array'),
+                                                       output_numpy_polygons=backend in ('numpy_full_array', 'numba_full_array'), **kw)
                                 times[backend].append((time.perf_counter()-start)*1000)
                                 del out
                     finally:
@@ -126,6 +139,8 @@ def main():
                     arr = statistics.median(times['array'])
                     par = statistics.median(times['parallel'])
                     par_arr = statistics.median(times['parallel_array'])
+                    np_full = statistics.median(times['numpy_full_array'])
+                    nb_full = statistics.median(times['numba_full_array'])
                     row = dict(faces=n, mixed=mixed, mode=mode, metadata=metadata,
                                numpy_ms=round(a, 3), numba_ms=round(b, 3),
                                grouped_ms=round(g, 3) if g else '',
@@ -134,7 +149,9 @@ def main():
                                numba_array_ms=round(arr, 3), array_speedup=round(b/arr, 3),
                                parallel_ms=round(par, 3), parallel_array_ms=round(par_arr, 3),
                                parallel_speedup=round(b/par, 3),
-                               parallel_array_speedup=round(arr/par_arr, 3))
+                               parallel_array_speedup=round(arr/par_arr, 3),
+                               numpy_full_array_ms=round(np_full, 3), numpy_full_array_speedup=round(a/np_full, 3),
+                               numba_full_array_ms=round(nb_full, 3), numba_full_array_speedup=round(np_full/nb_full, 3))
                     with path.open('a', newline='') as f:
                         csv.DictWriter(f, fieldnames=fields).writerow(row)
                     print(row, flush=True)
