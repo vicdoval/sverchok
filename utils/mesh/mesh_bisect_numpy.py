@@ -109,10 +109,7 @@ def _attach_metadata(result, sides, signed, ids=None, cap_count=0,
                      section_before_fill=None, cut_pairs=(), face_sources=None,
                      *, with_masks=False, with_provenance=False):
     if with_masks:
-        _attach_metadata(result, sides, signed, ids, cap_count,
-                                 section_before_fill, cut_pairs, face_sources,
-                                 with_masks=with_masks,
-                                 with_provenance=with_provenance)
+        _attach_masks(result, sides, ids, cap_count, section_before_fill)
     if with_provenance:
         _attach_provenance(result, signed, ids, cut_pairs, face_sources)
     return result
