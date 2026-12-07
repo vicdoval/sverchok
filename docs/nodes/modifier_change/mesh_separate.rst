@@ -57,4 +57,8 @@ Notes
 -----
 
 Note that it doesn't take double vertices into account.
-There is no guarantee about the order of the outputs
+Isolated vertices are retained as individual parts, even if no topology is
+connected. Empty geometry produces no parts. Edges and faces can be mixed
+in the Poly Edge input. The output parts are ordered by their lowest
+original vertex index, preserving the original vertex and topology order
+within each part.

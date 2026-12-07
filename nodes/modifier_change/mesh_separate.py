@@ -16,8 +16,6 @@
 #
 # ##### END GPL LICENSE BLOCK #####
 
-import collections
-
 import bpy
 
 from sverchok.node_tree import SverchCustomTreeNode
@@ -44,11 +42,11 @@ class SvSeparateMeshNode(ModifierLiteNode, SverchCustomTreeNode, bpy.types.Node)
         if not any(s.is_linked for s in self.outputs):
             return
         verts = self.inputs['Vertices'].sv_get(deepcopy=False)
-        poly = self.inputs['Poly Egde'].sv_get(deepcopy=False)
+        poly = self.inputs['Poly Egde'].sv_get(deepcopy=False, default=[[]])
         verts_out = []
         poly_edge_out = []
-        for ve, pe in zip_long_repeat(verts, poly):
-            vo, po, _ = separate_loose_mesh(ve, pe)
+        for ve, pe in zip_long_repeat(verts, poly if len(poly) else [[]]):
+            vo, po, _ = separate_loose_mesh(ve, pe, include_isolated=True)
             verts_out.extend(vo)
             poly_edge_out.extend(po)
             
