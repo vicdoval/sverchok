@@ -37,6 +37,7 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
 
     # The grouped backend is retained only for same-runner performance comparisons.
     grouped_numba = use_numba == 'grouped'
+    parallel_numba = use_numba == 'parallel'
     if use_numba:
         from sverchok.dependencies import numba
         use_numba = numba is not None and (offset_mode == 'CENTER' or
@@ -79,7 +80,7 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
             output_old_face_id, output_old_v_id, output_pols_groups,
             output_new_verts_mask, sides_mode=offset_mode == 'SIDES',
             concave=concave_support, proportional=proportional, matrices=packed_matrices,
-            output_numpy_vertices=output_numpy_vertices)
+            output_numpy_vertices=output_numpy_vertices, parallel=parallel_numba)
 
     np_faces = np_array(faces, dtype=object)
     np_faces_id = np.arange(len(faces)) if output_old_face_id else []
