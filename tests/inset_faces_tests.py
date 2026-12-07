@@ -174,3 +174,33 @@ class InsetFacesTests(SverchokTestCase):
                 self.assertFalse(np.shares_memory(actual[0], vertices))
                 np.testing.assert_allclose(actual[0], expected[0], atol=1e-12)
                 self.assertEqual(actual[1:], expected[1:])
+
+
+    def test_numba_parallel_parity(self):
+        from sverchok.dependencies import numba
+        if numba is None:
+            self.skipTest("Numba unavailable")
+        vertices = np.array([[0., 0., 0.], [2., 0., 0.], [2., 2., .2],
+                             [0., 2., 0.], [0., 1., 2.]])
+        faces = [[0, 1, 2, 3], [0, 1, 4], [3, 2, 1, 0],
+                 [0, 3, 4], [0, 1, 2, 3, 4]] * 200
+        args = (vertices, faces, [.6, 0., .4, -.1, .2]*200, [.2, -.3],
+                [False, True, False, False, False]*200,
+                [True, False, True], [], [np.eye(4)])
+        previous = numba.get_num_threads()
+        try:
+            for threads in (1, min(4, numba.config.NUMBA_NUM_THREADS)):
+                numba.set_num_threads(threads)
+                for mode in ('CENTER', 'SIDES', 'MATRIX'):
+                    for metadata in (False, True):
+                        kw = dict(offset_mode=mode, zero_mode='FAN',
+                                  concave_support=True, proportional=True,
+                                  output_old_face_id=metadata, output_old_v_id=metadata,
+                                  output_pols_groups=metadata, output_new_verts_mask=metadata,
+                                  output_numpy_vertices=True)
+                        expected = inset_special_np(*args, use_numba=True, **kw)
+                        actual = inset_special_np(*args, use_numba='parallel', **kw)
+                        np.testing.assert_array_equal(actual[0], expected[0])
+                        self.assertEqual(actual[1:], expected[1:])
+        finally:
+            numba.set_num_threads(previous)
