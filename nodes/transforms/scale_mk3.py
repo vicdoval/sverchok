@@ -21,6 +21,8 @@ import numpy as np
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode, list_match_func, numpy_list_match_modes, numpy_list_match_func
 from sverchok.utils.sv_itertools import recurse_f_level_control
+from sverchok.utils.nodes_mixins.mesh_deformer import SvMeshDeformerMixin
+from sverchok.utils.nodes_mixins.mesh_socket import mesh_input_mode_property, mesh_output_mode_property
 
 
 def scale_meshes(params, constant, matching_f):
@@ -46,7 +48,7 @@ def scale_meshes(params, constant, matching_f):
     return result
 
 
-class SvScaleNodeMk3(SverchCustomTreeNode, bpy.types.Node):
+class SvScaleNodeMk3(SvMeshDeformerMixin, SverchCustomTreeNode, bpy.types.Node):
     """
     Triggers: Scale vertices
     Tooltip: Scales vectors from a center point
@@ -83,6 +85,16 @@ class SvScaleNodeMk3(SverchCustomTreeNode, bpy.types.Node):
         description='Output NumPy arrays',
         default=False, update=updateNode)
 
+    mesh_input_mode: mesh_input_mode_property()
+    mesh_output_mode: mesh_output_mode_property()
+
+    @property
+    def sv_internal_links(self):
+        links = [(self.inputs['Vertices'], self.outputs['Vertices'])]
+        if 'Mesh' in self.inputs and 'Mesh' in self.outputs:
+            links.append((self.inputs['Mesh'], self.outputs['Mesh']))
+        return links
+
     def sv_init(self, context):
 
         self.inputs.new('SvVerticesSocket', 'Vertices')
@@ -92,36 +104,48 @@ class SvScaleNodeMk3(SverchCustomTreeNode, bpy.types.Node):
 
 
         self.outputs.new('SvVerticesSocket', 'Vertices')
+        self.init_mesh_input()
+        self.init_mesh_output()
 
     def migrate_from(self, old_node):
         self.multiplier = old_node.factor_
 
     def draw_buttons_ext(self, context, layout):
+        layout.prop(self, 'mesh_input_mode')
+        layout.prop(self, 'mesh_output_mode')
         '''draw buttons on the N-panel'''
         layout.prop(self, 'output_numpy')
         layout.prop(self, 'list_match', expand=False)
 
     def rclick_menu(self, context, layout):
+        layout.prop_menu_enum(self, 'mesh_input_mode', text='Geometry Input')
+        layout.prop_menu_enum(self, 'mesh_output_mode', text='Geometry Output')
         layout.prop(self, 'output_numpy')
         layout.prop_menu_enum(self, "list_match", text="List Match")
 
     def process(self):
         inputs, outputs = self.inputs, self.outputs
 
-        if not outputs[0].is_linked:
+        if not any(s.is_linked for s in outputs):
             return
 
         result = []
 
-        params = [si.sv_get(default=[[]], deepcopy=False) for si in inputs]
+        params = [si.sv_get(default=[[]], deepcopy=False) for si in inputs if si.name != 'Mesh' and (not self.uses_mesh_input() or si.name != 'Vertices')]
 
         matching_f = list_match_func[self.list_match]
         desired_levels = [3, 3, 3, 2]
         ops = [self.list_match, self.output_numpy]
 
+        if self.uses_mesh_input():
+            self.process_mesh_deformation(params, ops, scale_meshes, matching_f, desired_levels)
+            return
         result = recurse_f_level_control(params, ops, scale_meshes, matching_f, desired_levels)
-
-        self.outputs[0].sv_set(result)
+        if self.mesh_output_linked():
+            # The legacy socket contains vertices only, not topology.
+            from sverchok.utils.mesh.sv_mesh_core.adapters import pack_components
+            self.outputs['Mesh'].sv_set(pack_components(result))
+        self.outputs['Vertices'].sv_set(result)
 
 classes = [SvScaleNodeMk3]
 register, unregister = bpy.utils.register_classes_factory(classes)

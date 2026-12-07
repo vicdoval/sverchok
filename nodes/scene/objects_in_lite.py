@@ -13,6 +13,8 @@ from sverchok.utils.mesh_repr_utils import flatten, unflatten, generate_object
 from sverchok.utils.sv_bmesh_utils import bmesh_from_pydata
 from sverchok.utils.sv_operator_mixins import SvGenericNodeLocator
 from sverchok.node_tree import SverchCustomTreeNode
+from sverchok.utils.nodes_mixins.mesh_socket import SvMeshSocketMixin, mesh_output_mode_property
+from sverchok.utils.mesh.sv_mesh_core.mesh import SvMesh
 from sverchok.data_structure import updateNode
 
 
@@ -31,7 +33,7 @@ class SvObjLiteCallback(bpy.types.Operator, SvGenericNodeLocator):
         node.process_node(context)
 
 
-class SvObjInLite(SverchCustomTreeNode, bpy.types.Node):
+class SvObjInLite(SvMeshSocketMixin, SverchCustomTreeNode, bpy.types.Node):
     ''' Objects Input Lite'''
     bl_idname = 'SvObjInLite'
     bl_label = 'Objects in Lite'
@@ -88,6 +90,13 @@ class SvObjInLite(SverchCustomTreeNode, bpy.types.Node):
             self.error("No object selected")
 
 
+    mesh_component_outputs = ('Vertices', 'Edges', 'Polygons')
+    mesh_output_mode: mesh_output_mode_property()
+
+    def sv_update(self):
+        self.sync_mesh_outputs()
+        super().sv_update()
+
     def sv_init(self, context):
         out = self.outputs.new
         out('SvVerticesSocket', 'Vertices')
@@ -95,6 +104,7 @@ class SvObjInLite(SverchCustomTreeNode, bpy.types.Node):
         out('SvStringsSocket', 'Polygons')
         out('SvStringsSocket', 'MaterialIdx')
         out('SvMatrixSocket', 'Matrix')
+        self.init_mesh_output()
 
     def draw_buttons(self, context, layout):
         callback = 'node.sverchok_objectinlite_cb'
@@ -116,12 +126,22 @@ class SvObjInLite(SverchCustomTreeNode, bpy.types.Node):
         layout.row().prop(self, "do_not_add_obj_to_scene", text="do not add to scene")
 
 
+    def draw_buttons_ext(self, context, layout):
+        layout.prop(self, 'mesh_output_mode')
+
+    def rclick_menu(self, context, layout):
+        layout.prop_menu_enum(self, 'mesh_output_mode', text='Geometry Output')
+
     def pass_data_to_sockets(self):
         mesh_data = self.node_dict.get(hash(self))
         if mesh_data:
             for socket in self.outputs:
                 if socket.is_linked:
-                    socket.sv_set([mesh_data[socket.name]])
+                    if socket.name == 'Mesh':
+                        socket.sv_set([SvMesh(mesh_data['Vertices'], mesh_data['Edges'],
+                                              mesh_data['Polygons'])])
+                    elif socket.name in mesh_data:
+                        socket.sv_set([mesh_data[socket.name]])
 
     def process(self):
 

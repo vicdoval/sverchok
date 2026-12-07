@@ -30,7 +30,11 @@ def component_for_socket(socket):
             return 'FACES_OR_EDGES'
         if node == 'ListJoinNode' and re.fullmatch(r'data(?:\s*\d+)?', name):
             return 'MESH'
-        if node == 'SvListItemNode' and name == 'data':
+        # Only the data inputs of audited generic list nodes are lenient.
+        # Indices, masks, counts, switch state and geometry data stay strict.
+        if node in {'SvListItemNode', 'SvListSplitNode', 'ListReverseNode',
+                    'ListRepeaterNode', 'ListSliceNode', 'MaskListNode',
+                    'ListLengthNode'} and name == 'data':
             return 'MESH'
     # Target Verts / Target Edges were found in Distance to Edges.
     if name.startswith('target '):
