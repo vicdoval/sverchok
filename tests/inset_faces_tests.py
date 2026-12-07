@@ -131,3 +131,25 @@ class InsetFacesTests(SverchokTestCase):
                     actual = inset_special_np(*args, use_numba=True, **kw)
                     np.testing.assert_allclose(actual[0], expected[0], atol=1e-10)
                     self.assertEqual(actual[1:], expected[1:])
+
+
+    def test_numba_matrix_parity(self):
+        from sverchok.dependencies import numba
+        if numba is None:
+            self.skipTest("Numba unavailable")
+        vertices = np.array([[0., 0., 0.], [2., 0., 0.], [2., 2., 0.],
+                             [0., 2., 0.], [0., 1., 2.]])
+        faces = [[0, 1, 2, 3], [3, 2, 1, 0], [0, 1, 4], [0, 0, 0]]
+        mat = np.array([[.6, .2, .1, .3], [-.1, .8, .2, -.4],
+                        [0., .1, 1.2, .7], [0., 0., 0., 1.]])
+        for masks in ([False], [True, False, False, False]):
+            for matrices in ([mat], [np.eye(4), mat], [mat, np.eye(4), mat, mat]):
+                args = (vertices, faces, [0.], [0.], masks,
+                        [True, False, True, True], [], matrices)
+                kw = dict(offset_mode='MATRIX', output_old_face_id=True,
+                          output_old_v_id=True, output_pols_groups=True,
+                          output_new_verts_mask=True)
+                expected = inset_special_np(*args, **kw)
+                actual = inset_special_np(*args, use_numba=True, **kw)
+                np.testing.assert_allclose(actual[0], expected[0], atol=1e-10)
+                self.assertEqual(actual[1:], expected[1:])
