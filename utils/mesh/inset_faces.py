@@ -67,14 +67,11 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
                      output_pols_groups=False, output_new_verts_mask=False, use_numba=False,
                      output_numpy_vertices=False, output_numpy_polygons=False):
 
-    # The grouped backend is retained only for same-runner performance comparisons.
-    grouped_numba = use_numba == 'grouped'
     parallel_numba = use_numba == 'parallel'
     auto_numba = use_numba == 'auto'
     if use_numba:
         from sverchok.dependencies import numba
-        use_numba = numba is not None and (offset_mode == 'CENTER' or
-                                            (offset_mode in ('SIDES', 'MATRIX') and not grouped_numba))
+        use_numba = numba is not None and offset_mode in ('CENTER', 'SIDES', 'MATRIX')
 
     if not has_element(faces):
         return
@@ -97,7 +94,7 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
             active = int(np.count_nonzero(np_faces_mask & (numpy_full_list(inset_rates, len(faces)) != 0)))
         parallel_numba = select_inset_backend(active, numba.get_num_threads()) == 'parallel'
 
-    if use_numba and not grouped_numba:
+    if use_numba:
         from sverchok.utils.mesh.inset_faces_numba import inset_center_packed
         count = len(faces)
         normals = (numpy_full_list(custom_normals, count) if has_element(custom_normals)
@@ -202,7 +199,6 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
         'output_old_v_id': output_old_v_id,
         'output_old_face_id': output_old_face_id,
         'output_pols_groups': output_pols_groups,
-        'use_numba': use_numba,
         'output_numpy_vertices': output_numpy_vertices,
         'output_numpy_polygons': output_numpy_polygons
     }
@@ -441,21 +437,13 @@ def inset_regular_pols(np_verts, np_pols,
                        use_custom_normals=False,
                        output_old_face_id=True,
                        output_old_v_id=True,
-                       output_pols_groups=True, use_numba=False,
+                       output_pols_groups=True,
                        output_numpy_vertices=False, output_numpy_polygons=False):
 
     pols_number = np_pols.shape[0]
     pol_sides = np_pols.shape[1]
-    if use_numba and offset_mode == 'CENTER':
-        from sverchok.utils.mesh.inset_faces_numba import center_group
-        inner_points, side_faces = center_group(
-            np_verts, np_pols, np_inset_rate, np_distances,
-            custom_normals if use_custom_normals else [], index_offset)
-    else:
-        v_pols = np_verts[np_pols] #shape [num_pols, num_corners, 3]
-    if use_numba and offset_mode == 'CENTER':
-        pass
-    elif offset_mode == 'SIDES':
+    v_pols = np_verts[np_pols]
+    if offset_mode == 'SIDES':
         inner_points = sides_mode_inset(v_pols, np_inset_rate, np_distances,
                                         concave_support, proportional,
                                         use_custom_normals, custom_normals)
@@ -479,13 +467,12 @@ def inset_regular_pols(np_verts, np_pols,
 
     new_v_idx = np_arange(idx_offset, pols_number * pol_sides + idx_offset).reshape(pols_number, pol_sides)
 
-    if not (use_numba and offset_mode == 'CENTER'):
-        side_pols = np.zeros([pols_number, pol_sides, 4], dtype=int)
-        side_pols[:, :, 0] = np_pols
-        side_pols[:, :, 1] = np_roll(np_pols, -1, axis=1)
-        side_pols[:, :, 2] = np_roll(new_v_idx, -1, axis=1)
-        side_pols[:, :, 3] = new_v_idx
-        side_faces = side_pols.reshape(-1, 4)
+    side_pols = np.zeros([pols_number, pol_sides, 4], dtype=int)
+    side_pols[:, :, 0] = np_pols
+    side_pols[:, :, 1] = np_roll(np_pols, -1, axis=1)
+    side_pols[:, :, 2] = np_roll(new_v_idx, -1, axis=1)
+    side_pols[:, :, 3] = new_v_idx
+    side_faces = side_pols.reshape(-1, 4)
 
     new_insets = new_v_idx[np_make_inners]
 
@@ -525,36 +512,29 @@ def fan_regular_pols(np_verts, np_pols,
                      use_custom_normals=False,
                      output_old_v_id=True,
                      output_old_face_id=True,
-                     output_pols_groups=True, use_numba=False,
+                     output_pols_groups=True,
                      output_numpy_vertices=False, output_numpy_polygons=False):
 
     pols_number = np_pols.shape[0]
     pol_sides = np_pols.shape[1]
-    if use_numba:
-        from sverchok.utils.mesh.inset_faces_numba import center_group
-        average, new_pols = center_group(
-            np_verts, np_pols, np.empty(0), np_distances,
-            custom_normals if use_custom_normals else [], index_offset, fan=True)
-        new_pols = new_pols.reshape(pols_number, pol_sides, 3)
-    else:
-        v_pols = np_verts[np_pols] #shape [num_pols, num_corners, 3]
+    v_pols = np_verts[np_pols] #shape [num_pols, num_corners, 3]
 
-        if np.any(np_distances != 0):
-            if use_custom_normals:
-                normals = custom_normals
-            else:
-                normals = np_faces_normals(v_pols)
-            average = np.sum(v_pols, axis=1)/pol_sides + normals*np_distances[:, np_newaxis] #shape [num_pols, 3]
+    if np.any(np_distances != 0):
+        if use_custom_normals:
+            normals = custom_normals
         else:
-            average = np.sum(v_pols, axis=1)/pol_sides
+            normals = np_faces_normals(v_pols)
+        average = np.sum(v_pols, axis=1)/pol_sides + normals*np_distances[:, np_newaxis] #shape [num_pols, 3]
+    else:
+        average = np.sum(v_pols, axis=1)/pol_sides
 
 
-        idx_offset = len(np_verts) + index_offset
-        new_idx = np_arange(idx_offset, pols_number + idx_offset)
-        new_pols = np.zeros([pols_number, pol_sides, 3], dtype=int)
-        new_pols[:, :, 0] = np_pols
-        new_pols[:, :, 1] = np_roll(np_pols, -1, axis=1)
-        new_pols[:, :, 2] = new_idx[:, np_newaxis]
+    idx_offset = len(np_verts) + index_offset
+    new_idx = np_arange(idx_offset, pols_number + idx_offset)
+    new_pols = np.zeros([pols_number, pol_sides, 3], dtype=int)
+    new_pols[:, :, 0] = np_pols
+    new_pols[:, :, 1] = np_roll(np_pols, -1, axis=1)
+    new_pols[:, :, 2] = new_idx[:, np_newaxis]
 
 
 
