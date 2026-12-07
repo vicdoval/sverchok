@@ -18,7 +18,6 @@ if FreeCAD is not None:
 from sverchok.utils.surface.freecad import is_solid_face_surface
 from sverchok.dependencies import numba, scipy
 from sverchok.utils.sv_mesh_utils import polygons_to_edges_np
-from sverchok.utils.modules.edge_utils import adjacent_faces_number
 
 
 def _compile_numba(kernel, arguments):
@@ -1468,14 +1467,16 @@ class SvPolygonsAngleForce():
         self.fixed_angle = fixed_angle
         self.rest_angles = np.array(fixed_angle)
         self.edges = polygons_to_edges_np([polygons], True, False)[0]
-        ad_faces = adjacent_faces_number(self.edges, polygons)
         e_sorted = [sorted(e) for e in self.edges]
+        edge_map = {}
+        for idx, edge in enumerate(e_sorted):
+            edge_map.setdefault(tuple(edge), idx)
         ad_faces = [[] for e in self.edges]
         for idp, pol in enumerate(polygons):
-            for edge in zip(pol, pol[1:] + [pol[0]]):
-                e_s = sorted(edge)
-                if e_s in e_sorted:
-                    idx = e_sorted.index(e_s)
+            for i, a in enumerate(pol):
+                b = pol[(i + 1) % len(pol)]
+                idx = edge_map.get((min(a, b), max(a, b)))
+                if idx is not None:
                     ad_faces[idx].append(idp)
 
         self.adjacent_faces = ad_faces
@@ -1527,42 +1528,24 @@ class SvEdgesAngleForce():
             rel[e0].append(e1)
             rel[e1].append(e0)
         target_v = []
-        rest_ang = []
         rel_idx = []
-
+        for idx, neighbors in enumerate(rel):
+            if len(neighbors) == 2:
+                target_v.append(idx)
+                rel_idx.append(neighbors)
+            elif len(neighbors) > 2:
+                for first, second in zip(neighbors, neighbors[1:] + neighbors[:1]):
+                    target_v.append(idx)
+                    rel_idx.append([first, second])
+        self.target_v = np.asarray(target_v, dtype=np.intp)
+        self.rel_idx = np.asarray(rel_idx, dtype=np.intp).reshape(-1, 2)
         if self.use_fix_angle or self.fixed_angle[0] > 0:
             self.rest_ang = self.fixed_angle
-            for v,r, idx in zip(ps.verts, rel, range(ps.v_len)):
-                if len(r) == 2:
-                    target_v.append(idx)
-                    rel_idx.append(r)
-                elif len(r)>2:
-                    for idx0, idx1 in zip(r,r[1:]+[r[0]]):
-                        target_v.append(idx)
-                        rel_idx.append([idx0, idx1])
-
-            self.target_v = np.array(target_v)
-            self.rest_ang = self.fixed_angle
-            self.rel_idx = np.array(rel_idx)
         else:
-
-            for v,r, idx in zip(ps.verts, rel, range(ps.v_len)):
-                if len(r) == 2:
-                    vec = ps.verts[r[0]] - v
-                    vec2 = ps.verts[r[1]] - v
-                    rest_ang.append(angle_between([vec], [vec2])[0])
-                    target_v.append(idx)
-                    rel_idx.append(r)
-                elif len(r)>2:
-                    for idx0, idx1 in zip(r,r[1:]+[r[0]]):
-                        vec = ps.verts[idx0] - v
-                        vec2 = ps.verts[idx1] - v
-                        rest_ang.append(angle_between([vec], [vec2])[0])
-                        target_v.append(idx)
-                        rel_idx.append([idx0, idx1])
-            self.target_v = np.array(target_v)
-            self.rest_ang = np.array(rest_ang)
-            self.rel_idx = np.array(rel_idx)
+            centers = ps.verts[self.target_v]
+            self.rest_ang = angle_between(
+                ps.verts[self.rel_idx[:, 0]] - centers,
+                ps.verts[self.rel_idx[:, 1]] - centers)
 
 
     def add(self, ps):
