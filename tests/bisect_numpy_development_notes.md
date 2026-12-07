@@ -140,3 +140,36 @@ are freed on exceptions, and tests a vectorized explicit-edge filter for
 large uniform polygon meshes. The latter is benchmarked against the
 previous core in a separate same-runner comparison; it is not assumed to
 be faster until measured. No ordinary-cut output semantics are changed.
+
+## Final audited performance and validation
+
+Actions run 47902923069 passed both jobs (the same source tree as
+c0483288ac7a97e27e45ce267ce97f274a3f88e6, retried with an empty commit
+after scheduling stalled). Results:
+
+* 137 standalone tests passed.
+* Connected legacy replacement and temporary BMesh exception cleanup passed.
+* All nine committed JSON examples passed native Blender round trips.
+* 66/66 exact Split comparisons; Split / independent prepared cuts:
+  0.912 crossing, 0.939 fill, 0.963 miss.
+* 66/66 exact explicit-topology comparisons against pre-audit MK2.
+  Large uniform polygon meshes with explicit edges: median current/previous
+  0.795, faster in 27/27 groups. Scalar fallback: 0.999, faster in 21/39.
+  Retain the vectorized filter. The paired benchmark remains reproducible
+  with `tests/benchmark_mesh_bisect_explicit_edges.py` and the previous
+  core from cfdacb84fd88dd77385062e81d810bd96db25bfa, but is not run
+  routinely after development.
+* Prepared / independent cuts: 0.823 crossing, 0.750 mixed, 0.381 miss,
+  faster in all 54 groups.
+* Blender NumPy/BMesh medians: 0.711 single cut (35/48 faster),
+  0.802 multiple crossing planes, 0.540 mixed planes, 0.096 misses,
+  2.005 nested caps (20/20 geometry matches, 3/20 faster).
+  Multiple-plane groups: 9/9 faster in each category.
+  These BMesh comparisons are same-runner within each benchmark, not
+  revision comparisons across different runners.
+
+No further geometry changes are included in this cleanup. Remaining
+limitations include the cost of nested cap triangulation, unsupported
+touching/intersecting cap contours, and explicit engine differences.
+Interactive visual review and integration with future Mesh Socket work
+are separate from the automated validation.
