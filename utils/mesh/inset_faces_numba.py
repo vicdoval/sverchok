@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Compiled per-face kernels for Inset Special (Center, Fan and Sides).
+"""Compiled per-face kernels for Inset Special (Center, Fan, Sides and Matrix).
 
 The packed path preserves the established output ordering by sorting face IDs.
 No Blender dependencies; the optional Numba import is only needed by this backend.
@@ -123,7 +123,7 @@ def side_offset(v, nxt, prev, cx, cy, cz, nx, ny, nz, rate,
 @njit(cache=True, error_model='numpy')
 def packed_center_geometry(vertices, indices, offsets, order, rates, distances,
                            normals, make_inners, regular_count, sides_mode=False,
-                           concave=True, proportional=False):
+                           concave=True, proportional=False, matrices=None):
     """Single pass over sorted face IDs, with flat input and output buffers."""
     n = len(order)
     v_offsets = np.zeros(n + 1, dtype=np.int64)
@@ -157,7 +157,7 @@ def packed_center_geometry(vertices, indices, offsets, order, rates, distances,
         cz /= sides
         nx = ny = nz = 0.0
         distance = distances[face]
-        if distance != 0.0 or (sides_mode and concave):
+        if distance != 0.0 or (sides_mode and concave) or matrices is not None:
             if len(normals):
                 nx, ny, nz = normals[face, 0], normals[face, 1], normals[face, 2]
             else:
@@ -179,6 +179,19 @@ def packed_center_geometry(vertices, indices, offsets, order, rates, distances,
                 b = vertices[indices[begin+(j+1)%sides]]
                 ex, ey, ez = b[0]-a[0], b[1]-a[1], b[2]-a[2]
                 perimeter += np.sqrt(ex*ex+ey*ey+ez*ez)
+        if matrices is not None:
+            # Same (not necessarily unit) orthogonal basis as matrix_mode_inset.
+            if nx == 0.0 and ny == 0.0:
+                sign = 1.0 if nz > 0.0 else -1.0
+                ax, ay, az = sign, 0.0, 0.0
+                bx, by, bz = 0.0, sign, 0.0
+                nx, ny, nz = 0.0, 0.0, sign
+            else:
+                ax, ay, az = -ny, nx, 0.0
+                bx, by, bz = -nz*nx, -nz*ny, nx*nx+ny*ny
+            aa = ax*ax+ay*ay+az*az
+            bb = bx*bx+by*by+bz*bz
+            nn = nx*nx+ny*ny+nz*nz
         start = v_offsets[i]
         base = len(vertices)+start
         if fan:
@@ -196,7 +209,22 @@ def packed_center_geometry(vertices, indices, offsets, order, rates, distances,
             else:
                 v = vertices[indices[begin+j]]
                 rate = rates[face]
-                if sides_mode:
+                if matrices is not None:
+                    # F @ M @ inv(F) applied in local coordinates; preserve
+                    # the legacy homogeneous transform without dividing by w.
+                    px, py, pz = v[0]-cx, v[1]-cy, v[2]-cz
+                    u = (px*ax+py*ay+pz*az)/aa
+                    w = (px*bx+py*by+pz*bz)/bb
+                    t = (px*nx+py*ny+pz*nz)/nn
+                    m = matrices[face]
+                    x = m[0,0]*u+m[0,1]*w+m[0,2]*t+m[0,3]
+                    y = m[1,0]*u+m[1,1]*w+m[1,2]*t+m[1,3]
+                    z = m[2,0]*u+m[2,1]*w+m[2,2]*t+m[2,3]
+                    h = m[3,0]*u+m[3,1]*w+m[3,2]*t+m[3,3]
+                    points[start+j, 0] = ax*x+bx*y+nx*z+cx*h
+                    points[start+j, 1] = ay*x+by*y+ny*z+cy*h
+                    points[start+j, 2] = az*x+bz*y+nz*z+cz*h
+                elif sides_mode:
                     nxt = vertices[indices[begin+k]]
                     prev = vertices[indices[begin+(j-1)%sides]]
                     x, y, z = side_offset(v, nxt, prev, cx, cy, cz,
@@ -235,7 +263,7 @@ def pack_faces(faces):
 
 def inset_center_packed(vertices, faces, rates, distances, ignores, make_inners,
                         normals, zero_mode, old_face, old_vertex, groups, new_mask,
-                        sides_mode=False, concave=True, proportional=False):
+                        sides_mode=False, concave=True, proportional=False, matrices=None):
     """Produce the legacy eight outputs without materializing polygon groups.
 
     Inputs per face have already been repeat-matched. Ordering is stable by
@@ -248,7 +276,7 @@ def inset_center_packed(vertices, faces, rates, distances, ignores, make_inners,
         raise ValueError("Inset requires faces with at least three corners")
     if len(indices) and (indices.min() < -len(vertices) or indices.max() >= len(vertices)):
         raise IndexError("Inset face vertex index out of bounds")
-    if sides_mode:
+    if sides_mode or matrices is not None:
         # Zero is a valid side offset (e.g. pure extrusion), not Skip/Fan.
         regular = np.flatnonzero(~ignores)
         fan = np.empty(0, dtype=np.int64)
@@ -263,7 +291,7 @@ def inset_center_packed(vertices, faces, rates, distances, ignores, make_inners,
     n_regular = len(regular)
     points, quads, triangles, inner, vo, so, io = packed_center_geometry(
         vertices, indices, offsets, order, rates, distances, normals, make_inners,
-        n_regular, sides_mode, concave, proportional)
+        n_regular, sides_mode, concave, proportional, matrices)
     new_vertices = vertices.tolist()
     new_vertices.extend(points.tolist())
     new_faces, new_insets, vertex_ids, face_ids, pol_groups = [], [], [], [], []
