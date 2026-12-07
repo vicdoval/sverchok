@@ -30,3 +30,28 @@ This was confirmed in runs 47712932851 and 47713745645.
 Timings include mesh construction and default list conversion, not node-tree
 scheduling. Ratios from separate runners are approximate, not evidence of
 regression. Prefer paired comparisons on the same runner.
+
+## Final pre-integration validation
+
+GitHub Actions run 47822072192 passed all 102 standalone tests,
+198 exact differential comparisons against the historical Fill Fast
+revision, 54 prepared-cut groups, 20 exact nested-cap revision comparisons,
+48 BMesh matrix cases, 27 BMesh multi-plane groups and 20 BMesh nested-cap
+geometry comparisons. The four committed JSON examples passed import and
+connected-socket evaluation, including layout and links.
+
+Median NumPy/BMesh wall-time ratios (lower is better) were 0.743 for
+individual cuts, 0.826 for crossing planes, 0.510 for mixed crossing/missing
+planes, 0.094 for missing planes, and 1.990 for nested caps. NumPy was
+faster in 35/48 individual cases, 27/27 multi-plane groups, and 3/20
+nested-cap cases. These measurements are not performance guarantees.
+The simplified prepared implementation had a paired median ratio of
+1.004 versus the preceding implementation. Nested-cap validation batching
+had a paired median ratio of 0.894 versus Ear Cache.
+
+The routine CI no longer fetches historical development commits: it
+tests the current implementation and compares it with BMesh and independent
+cuts. The historical comparison scripts remain available for reproducing
+the earlier results with explicitly supplied baseline module files.
+Interactive visual inspection of the examples remains separate from
+background Blender validation.

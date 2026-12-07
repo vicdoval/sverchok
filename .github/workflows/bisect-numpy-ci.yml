@@ -3,6 +3,15 @@ name: Bisect NumPy CI
 on:
   push:
     branches: ['feat/bisect_numpy']
+  pull_request:
+    paths:
+      - '.github/workflows/bisect-numpy-ci.yml'
+      - 'utils/mesh/mesh_bisect*.py'
+      - 'nodes/modifier_make/mesh_bisect_numpy.py'
+      - 'nodes/modifier_make/bisect.py'
+      - 'tests/*bisect*.py'
+      - 'json_examples/Bisect NumPy/**'
+      - 'menus/full_by_*.yaml'
   workflow_dispatch:
 
 permissions:
@@ -37,26 +46,14 @@ jobs:
             echo "::endgroup::"
           done
           exit "$failed"
-      - name: Compare with Fill Fast on the same runner
-        run: |
-          git fetch --no-tags --depth=1 origin 787aaf03b315431f0dc1f4a488983d1626b0054a
-          git show 787aaf03b315431f0dc1f4a488983d1626b0054a:utils/mesh/mesh_bisect_numpy.py > "$RUNNER_TEMP/bisect_baseline.py"
-          mkdir -p bisect-results
-          python tests/benchmark_mesh_bisect_revision.py "$RUNNER_TEMP/bisect_baseline.py" bisect-results/revision.csv
       - name: Benchmark multiple planes against independent cuts
         run: |
-          git fetch --no-tags --depth=1 origin 235aa9a98465dd407c2614d4cb9884e246f9d7c1
-          git show 235aa9a98465dd407c2614d4cb9884e246f9d7c1:utils/mesh/mesh_bisect_numpy.py > "$RUNNER_TEMP/prepared_baseline.py"
-          python tests/benchmark_mesh_bisect_prepared.py bisect-results/prepared.csv "$RUNNER_TEMP/prepared_baseline.py"
-      - name: Compare nested-cap optimization against previous revision
-        run: |
-          git fetch --no-tags --depth=1 origin d6b826c52e9f6b9785eea539905451a1cfecc3e2
-          git show d6b826c52e9f6b9785eea539905451a1cfecc3e2:utils/mesh/mesh_bisect_caps.py > "$RUNNER_TEMP/caps_baseline.py"
-          python tests/benchmark_mesh_bisect_caps_revision.py "$RUNNER_TEMP/caps_baseline.py" bisect-results/caps-revision.csv
+          mkdir -p bisect-results
+          python tests/benchmark_mesh_bisect_prepared.py bisect-results/prepared.csv
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: bisect-revision
+          name: bisect-prepared
           path: bisect-results/
           if-no-files-found: warn
 
