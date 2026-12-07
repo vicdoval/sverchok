@@ -358,6 +358,61 @@ class SeparateLooseMeshTests(unittest.TestCase):
             data[2][0][0, 0] = -100
             self.assertEqual(p[0, 0], 0)
 
+    @unittest.skipUnless(importlib.util.find_spec('numpy'), 'NumPy not installed')
+    def test_auto_large_dense_policy(self):
+        import numpy as np
+        class CountOnly:
+            def __len__(self):
+                return kernel.AUTO_NUMBA_MIN_VERTICES
+        v = CountOnly()
+        p = np.zeros((kernel.AUTO_NUMBA_MIN_ROWS, 3), dtype=np.intp)
+        with patch.object(kernel, '_numba_kernel', return_value=object()) as available:
+            self.assertEqual(kernel.resolve_backend('AUTO', v, [], p), 'NUMBA')
+            self.assertEqual(kernel.resolve_backend('AUTO', v, [], p, 'EDGE'), 'NUMPY')
+            self.assertEqual(kernel.resolve_backend('AUTO', v, [], p[:1]), 'NUMPY')
+            self.assertEqual(available.call_count, 1)
+        with patch.object(kernel, '_numba_kernel', return_value=None):
+            self.assertEqual(kernel.resolve_backend('AUTO', v, [], p), 'NUMPY')
+        with patch.object(kernel, 'AUTO_NUMBA_MIN_VERTICES', 3), \
+                patch.object(kernel, 'AUTO_NUMBA_MIN_ROWS', 1):
+            v = np.arange(15).reshape(5, 3)
+            p = np.array([[0, 1, 2]], dtype=np.intp)
+            self.assertEqual(kernel.separate_mesh(v, [], p, backend='AUTO'),
+                             kernel.separate_mesh(v, [], p, backend='PYTHON'))
+
+    @unittest.skipUnless(importlib.util.find_spec('numpy'), 'NumPy not installed')
+    def test_numba_compilation_fallback(self):
+        if kernel.resolve_backend('NUMBA') != 'NUMBA':
+            self.skipTest('Numba unavailable')
+        import numpy as np
+        from numba.core.errors import TypingError
+        v = vertices(7)
+        e = np.array([[0, 1], [4, 5]], dtype=np.intp)
+        p = np.array([[1, 2, 3]], dtype=np.intp)
+        expected = kernel.separate_mesh(v, e, p, backend='NUMPY')
+        def fail(parent, *args):
+            parent[:] = 0  # Verify that fallback does not reuse scratch state.
+            raise TypingError('injected compiler error')
+        with patch.object(kernel, '_numba_dense_kernel', return_value=fail):
+            with self.assertWarns(RuntimeWarning):
+                self.assertEqual(kernel.separate_mesh(v, e, p, backend='NUMBA'), expected)
+        with patch.object(kernel, '_numba_dense_kernel', return_value=fail), \
+                patch.object(kernel, 'AUTO_NUMBA_MIN_VERTICES', 3), \
+                patch.object(kernel, 'AUTO_NUMBA_MIN_ROWS', 1):
+            with self.assertWarns(RuntimeWarning):
+                self.assertEqual(kernel.separate_mesh(v, e, p, backend='AUTO'), expected)
+        ragged = [[1, 2, 3], [4, 5, 6, 4]]
+        expected_ragged = kernel.separate_mesh(v, e, ragged, backend='NUMPY')
+        with patch.object(kernel, '_numba_kernel', return_value=fail):
+            with self.assertWarns(RuntimeWarning):
+                self.assertEqual(kernel.separate_mesh(v, e, ragged, backend='NUMBA'),
+                                 expected_ragged)
+        def runtime_fail(*args):
+            raise RuntimeError('injected runtime error')
+        with patch.object(kernel, '_numba_dense_kernel', return_value=runtime_fail):
+            with self.assertRaisesRegex(RuntimeError, 'injected runtime error'):
+                kernel.separate_mesh(v, e, p, backend='NUMBA')
+
     def test_duplicates_degenerate_and_order(self):
         v = vertices(5)
         e = [[4, 4], [2, 0], [2, 0], [0, 2]]

@@ -53,8 +53,15 @@ vectorized connectivity; Numba compiles the union/find kernel when installed
 and JIT is enabled. Missing optional dependencies fall back to Python.
 All backends have the same ordering and output contract. Numba compilation
 adds a cost to the first call; backend performance depends on mesh structure.
-Auto uses Python for very small list inputs and NumPy otherwise. It deliberately
-avoids JIT compilation; select Numba explicitly when desired.
+Auto uses Python for very small list inputs, NumPy for most meshes, and
+Numba for vertex-connected meshes with at least 250,000 vertices and
+100,000 topology rows when the nonempty topology inputs are regular
+integer arrays and Numba is available. The first large Auto call may
+incur a JIT compilation cost. Shared Edges stays on NumPy in Auto mode.
+If Numba is unavailable, Auto continues with NumPy. Explicit Numba still
+falls back to Python when the dependency is missing or JIT is disabled.
+Recognized Numba compilation errors warn and retry with NumPy; runtime
+errors are not suppressed.
 
 Output format
 -------------

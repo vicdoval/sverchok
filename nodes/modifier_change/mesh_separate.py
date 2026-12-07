@@ -37,7 +37,7 @@ class SvSeparateMeshNodeMk2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         items=[('PYTHON', 'Python', 'Union/find without optional dependencies'),
                ('NUMPY', 'NumPy', 'Vectorized connected components'),
                ('NUMBA', 'Numba', 'Compiled union/find, Python fallback if unavailable'),
-               ('AUTO', 'Auto', 'Python for very small lists, NumPy otherwise; no JIT startup cost')],
+               ('AUTO', 'Auto', 'Python for tiny lists, Numba for large dense vertex-connected meshes, NumPy otherwise')],
         default='NUMPY', update=updateNode)
 
     numpy_output: BoolProperty(

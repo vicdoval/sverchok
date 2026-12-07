@@ -88,6 +88,7 @@ jobs:
       run: |
         set -o pipefail
         ./installation/blender/blender-softwaregl -b --factory-startup --python-exit-code 1 --python tests/separate_loose_mk2_benchmark.py | tee separate-loose-benchmark.log
+        ./installation/blender/blender-softwaregl -b --factory-startup --python-exit-code 1 --python tests/separate_loose_auto_cold_benchmark.py | tee -a separate-loose-benchmark.log
         grep '^SEPARATE_LOOSE_BENCHMARK' separate-loose-benchmark.log >> "$GITHUB_STEP_SUMMARY"
 
     - name: Upload benchmark

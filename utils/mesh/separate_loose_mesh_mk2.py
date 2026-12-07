@@ -23,6 +23,7 @@ validation, component ordering and reconstruction, including original indices.
 """
 from functools import lru_cache
 from operator import index as integer_index
+import warnings
 
 
 def _rows(rows, count, minimum, maximum=None):
@@ -67,6 +68,12 @@ def _row_indices(rows):
     if isinstance(rows, list):
         return [i for i, _ in rows]
     return list(range(len(rows)))
+
+
+def _native_row_indices(rows, np):
+    if isinstance(rows, list):
+        return np.fromiter((i for i, _ in rows), dtype=np.intp, count=len(rows))
+    return np.arange(len(rows), dtype=np.intp)
 
 
 def _topology_rows(rows):
@@ -124,24 +131,47 @@ def _union_pairs(parent, pairs):
 def _numba_kernel():
     try:
         import numba
-    except ImportError:
+    except (ImportError, OSError):
         return None
     if numba.config.DISABLE_JIT:
         return None
     return numba.njit(_union_pairs)
 
 
-def resolve_backend(backend, vertices=None, edges=(), polygons=()):
+AUTO_NUMBA_MIN_VERTICES = 250_000
+AUTO_NUMBA_MIN_ROWS = 100_000
+
+
+def _regular_integer_array(rows, minimum, maximum, np):
+    return (not len(rows) or
+            (isinstance(rows, np.ndarray) and rows.ndim == 2
+             and rows.dtype.kind in 'iu' and rows.shape[1] >= minimum
+             and (maximum is None or rows.shape[1] <= maximum)))
+
+
+def resolve_backend(backend, vertices=None, edges=(), polygons=(),
+                    connectivity='VERTEX'):
     """Report the effective backend, without making Numba mandatory."""
     if backend == 'PYTHON':
         return backend
     if backend == 'AUTO':
-        # No automatic JIT compilation: the warm Numba advantage measured
-        # so far is small compared with its first-call cost.
         if (vertices is not None and len(vertices) < 64
                 and len(edges) + len(polygons) < 64
                 and not any(hasattr(x, 'dtype') for x in (vertices, edges, polygons))):
             return 'PYTHON'
+        # Only large, already dense vertex-connected meshes justify paying
+        # for JIT startup. Shared-edge graph construction is still NumPy-bound.
+        if (connectivity == 'VERTEX' and vertices is not None
+                and len(vertices) >= AUTO_NUMBA_MIN_VERTICES
+                and len(edges) + len(polygons) >= AUTO_NUMBA_MIN_ROWS):
+            try:
+                import numpy as np
+            except ImportError:
+                return 'PYTHON'
+            if (_regular_integer_array(edges, 2, 2, np)
+                    and _regular_integer_array(polygons, 3, None, np)
+                    and _numba_kernel() is not None):
+                return 'NUMBA'
         backend = 'NUMPY'
     if backend not in ('NUMPY', 'NUMBA'):
         raise ValueError('Unknown separate-loose backend: ' + str(backend))
@@ -152,6 +182,26 @@ def resolve_backend(backend, vertices=None, edges=(), polygons=()):
     if backend == 'NUMBA' and _numba_kernel() is None:
         return 'PYTHON'
     return backend
+
+
+def _try_numba(dispatcher, *args):
+    """Retry only compilation errors; never mask errors during execution.
+
+    The caller owns scratch arrays and must recreate a mutable parent before
+    retrying. Do not retain or modify any upstream geometry buffers.
+    """
+    from numba.core.errors import NumbaError
+    try:
+        return dispatcher(*args)
+    except NumbaError as error:
+        # Typing/lowering errors occur before the compiled function runs.
+        # Other NumbaError subclasses are not necessarily compilation errors.
+        from numba.core.errors import TypingError, LoweringError, UnsupportedError
+        if not isinstance(error, (TypingError, LoweringError, UnsupportedError)):
+            raise
+        warnings.warn('Separate Loose Numba compilation failed; using NumPy: '
+                      + str(error), RuntimeWarning, stacklevel=2)
+        return None
 
 
 def _numpy_labels(parent, pairs, np):
@@ -215,13 +265,19 @@ def _labels(count, edges, polygons, backend):
             and (not isinstance(polygons, list) or not polygons)):
         e = np.empty((0, 2), dtype=np.intp) if isinstance(edges, list) else np.ascontiguousarray(edges)
         p = np.empty((0, 3), dtype=np.intp) if isinstance(polygons, list) else np.ascontiguousarray(polygons)
-        return _numba_dense_kernel()(np.arange(count, dtype=np.intp), e, p)
+        labels = _try_numba(_numba_dense_kernel(), np.arange(count, dtype=np.intp), e, p)
+        if labels is not None:
+            return labels
+        backend = 'NUMPY'
     ep = _dense_pairs(edges, np)
     pp = _dense_pairs(polygons, np)
     pairs = np.concatenate((ep, pp)) if len(ep) and len(pp) else (ep if len(ep) else pp)
     parent = np.arange(count, dtype=np.intp)
     if backend == 'NUMBA':
-        return _numba_kernel()(parent, pairs)
+        labels = _try_numba(_numba_kernel(), parent, pairs)
+        if labels is not None:
+            return labels
+        parent = np.arange(count, dtype=np.intp)
     return _numpy_labels(parent, pairs, np)
 
 
@@ -270,7 +326,9 @@ def _group_order(parts, count, backend, np):
     if len(parts) < 2 or np.all(parts[:-1] <= parts[1:]):
         order = np.arange(len(parts), dtype=np.intp)
     elif backend == 'NUMBA':
-        order = _numba_group_kernel()(parts, offsets)
+        order = _try_numba(_numba_group_kernel(), parts, offsets)
+        if order is None:
+            order = np.argsort(parts, kind='stable')
     else:
         order = np.argsort(parts, kind='stable')
     return order, offsets
@@ -378,8 +436,8 @@ def _native_result(vertices, edges, polygons, labels, outputs, backend, keep):
             [_native_single_topology(edges, np, True)] if want_e else [],
             [_native_single_topology(polygons, np, False)] if want_p else [],
             [np.arange(n, dtype=np.intp)] if want_vi else [],
-            [np.asarray(_row_indices(edges), dtype=np.intp)] if want_ei else [],
-            [np.asarray(_row_indices(polygons), dtype=np.intp)] if want_pi else [],
+            [_native_row_indices(edges, np)] if want_ei else [],
+            [_native_row_indices(polygons, np)] if want_pi else [],
         ), 1
     # Map minimum original vertex IDs to consecutive component IDs.
     root_to_part = (np.empty(n, dtype=np.intp) if keep is None
@@ -436,6 +494,11 @@ def _component_ids(labels, keep, numpy_output):
             return np.asarray(ids, dtype=np.intp)
         return ids
     import numpy as np
+    if len(labels) and not labels.any():
+        value = 0 if keep is None or keep[0] else -1
+        if numpy_output:
+            return np.full(len(labels), value, dtype=np.intp)
+        return [value]*len(labels)
     root_mask = labels == np.arange(len(labels), dtype=np.intp)
     if keep is not None:
         root_mask &= keep
@@ -459,7 +522,7 @@ def separate_mesh_with_analysis(vertices, edges=(), polygons=(), *, backend='PYT
     if connectivity not in ('VERTEX', 'EDGE'):
         raise ValueError('Unknown connectivity mode: ' + str(connectivity))
     count = len(vertices)
-    backend = resolve_backend(backend, vertices, edges, polygons)
+    backend = resolve_backend(backend, vertices, edges, polygons, connectivity)
     if numpy_output:
         try:
             import numpy
@@ -618,7 +681,10 @@ def _element_labels(faces, wires, backend):
     pairs = np.fromiter((i for pair in links for i in pair), dtype=np.intp).reshape(-1, 2)
     parent = np.arange(count, dtype=np.intp)
     if backend == 'NUMBA':
-        return _numba_kernel()(parent, pairs).tolist()
+        labels = _try_numba(_numba_kernel(), parent, pairs)
+        if labels is not None:
+            return labels.tolist()
+        parent = np.arange(count, dtype=np.intp)
     return _numpy_labels(parent, pairs, np).tolist()
 
 
@@ -642,7 +708,9 @@ def _dense_element_labels(polygons, edges, backend, np):
         b = np.concatenate((b, edges[:, 1]))
         owners = np.concatenate((owners, np.arange(nf, nf+ne, dtype=np.intp)))
     lo, hi = np.minimum(a, b), np.maximum(a, b)
-    order = np.lexsort((owners, hi, lo))
+    # Face records precede wire records and both already follow their owner
+    # order; lexsort is stable, so an extra owner key is unnecessary.
+    order = np.lexsort((hi, lo))
     lo, hi, owners = lo[order], hi[order], owners[order]
     same = (lo[1:] == lo[:-1]) & (hi[1:] == hi[:-1])
     if ne:
@@ -669,7 +737,10 @@ def _dense_element_labels(polygons, edges, backend, np):
         pairs = np.concatenate((pairs, wire_pairs))
     parent = np.arange(nf + ne, dtype=np.intp)
     if backend == 'NUMBA':
-        return _numba_kernel()(parent, pairs)
+        labels = _try_numba(_numba_kernel(), parent, pairs)
+        if labels is not None:
+            return labels
+        parent = np.arange(nf + ne, dtype=np.intp)
     return _numpy_labels(parent, pairs, np)
 
 

@@ -119,6 +119,7 @@ for side in (512, 1024):
                   ids[1:, :-1]), axis=-1).reshape(-1, 4)
     v = np.zeros((n, 3), dtype=np.float64)
     e = np.empty((0, 2), dtype=np.intp)
+    print(f'SEPARATE_LOOSE_AUTO grid-{side}-array {resolve_backend("AUTO", v, e, p)}', flush=True)
     for backend in ('NUMPY', 'NUMBA', 'AUTO'):
         for mode, mask in [('count', (False,)*6),
                            ('native-geometry', (True, True, True, False, False, False))]:
