@@ -49,13 +49,23 @@ class AnglePerformanceTests(unittest.TestCase):
             t=perf_counter()
             force=core.SvPolygonsAngleForce(faces,[1.],[0.],False)
             new=perf_counter()-t
-            edges=[sorted(e) for e in force.edges]
             t=perf_counter()
+            edges=[sorted(e) for e in core.polygons_to_edges_np([faces],True,False)[0]]
             old=[[] for _ in edges]
             for i,face in enumerate(faces):
                 for a,b in zip(face,face[1:]+face[:1]):
                     e=sorted([a,b])
                     if e in edges: old[edges.index(e)].append(i)
+            valid_faces=[]; valid_edges=[]
+            for idx,row in enumerate(old):
+                if len(row)>1:
+                    valid_faces.append(row[:2])
+                    valid_edges.append(edges[idx])
+                # Original constructor rebuilt both arrays on every edge.
+                old_faces=np.array(valid_faces)
+                old_edges=np.array(valid_edges)
             elapsed=perf_counter()-t
             self.assertEqual(old,force.adjacent_faces)
-            print(f"PULGA angle setup faces={len(faces)} old_adjacency={elapsed:.6f}s new_constructor={new:.6f}s")
+            np.testing.assert_array_equal(old_faces,force.np_adjecent_faces)
+            np.testing.assert_array_equal(old_edges,force.valid_edges)
+            print(f"PULGA angle setup faces={len(faces)} old={elapsed:.6f}s new={new:.6f}s speedup={elapsed/new:.3f}x")
