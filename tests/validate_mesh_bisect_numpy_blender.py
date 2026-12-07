@@ -22,7 +22,7 @@ from sverchok import old_nodes
 from sverchok.utils.sv_bmesh_utils import bmesh_from_pydata
 from sverchok.utils.sv_json_export import JSONExporter
 from sverchok.utils.sv_json_import import JSONImporter
-from sverchok.nodes.modifier_make.bisect_mk2 import MASK_OUTPUTS
+from sverchok.nodes.modifier_make.bisect_mk2 import METADATA_OUTPUTS
 
 V = [(-1,-1,-1), (1,-1,-1), (1,1,-1), (-1,1,-1),
      (-1,-1,1), (1,-1,1), (1,1,1), (-1,1,1)]
@@ -79,7 +79,7 @@ try:
         for node in (legacy, candidate):
             assert [sock.name for sock in node.inputs] == ['vertices', 'edg_pol', 'cut_matrix']
             assert [sock.name for sock in node.outputs][:3] == ['vertices', 'edges', 'polygons']
-        assert tuple(s.name for s in candidate.outputs[3:]) == MASK_OUTPUTS
+        assert tuple(s.name for s in candidate.outputs[3:]) == METADATA_OUTPUTS
         assert candidate.bl_idname != legacy.bl_idname
         candidate.inner = True
         candidate.fill = True
@@ -145,11 +145,18 @@ try:
         # align with all geometry modes, even after dropping empty cuts.
         sink = tree.nodes.new('SvViewerDrawMk4')
         tree.links.new(candidate.outputs['Cap Faces Mask'], sink.inputs['Edges'])
+        tree.links.new(candidate.outputs['Original Face Index'], sink.inputs['Polygons'])
         candidate.outer = False
         candidate.fill = True
         flat = candidate.process_data([[V],[F],[mats]])
-        assert [len(x) for x in flat] == [2]*8
-        for v,e,f,cv,ce,nv,cap,side in zip(*flat):
+        assert [len(x) for x in flat] == [2]*12
+        for v,e,f,cv,ce,nv,cap,side,orig,pairs,factors,src in zip(*flat):
+            assert [len(orig),len(pairs),len(factors),len(src)] == [len(v)]*3+[len(f)]
+            assert [i == -1 for i in orig] == nv
+            assert [i == -1 for i in src] == cap
+            source=np.asarray(V)
+            a,b=np.asarray(pairs).T
+            np.testing.assert_allclose(v,source[a]+np.asarray(factors)[:,None]*(source[b]-source[a]))
             assert [len(cv),len(ce),len(nv),len(cap),len(side)] == [
                 len(v),len(e),len(v),len(f),len(f)]
             assert sum(cv) == sum(ce) == sum(nv) == 4
@@ -158,7 +165,7 @@ try:
         assert candidate.process_data([[V],[F],[mats]]) == tuple([x] for x in flat)
         candidate.correct_output = 'JOIN'
         joined = candidate.process_data([[V],[F],[mats]])
-        for i in range(3,8):
+        for i in range(3,12):
             assert joined[i] == [[item for group in flat[i] for item in group]]
         candidate.correct_output = 'FLAT'
         candidate.slice_mode = True

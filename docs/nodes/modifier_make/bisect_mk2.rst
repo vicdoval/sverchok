@@ -48,11 +48,26 @@ Outputs
 * **Face Side:** -1 for negative, +1 for positive and 0 for coplanar or
   cap faces (also 0 if a degenerate output face spans both sides).
 
-These five outputs are NumPy-engine features and are evaluated only when
-at least one is linked. Connecting them in BMesh mode produces an explicit
+* **Original Vertex Index:** input vertex index, or -1 for a new intersection.
+* **Vertex Sources:** two input vertex indices per output vertex. For a
+  retained input vertex both indices are identical.
+* **Vertex Factor:** interpolation factor t, where an output value can
+  be transferred from input values a and b as a + t * (b - a).
+  Retained vertices have t = 0. Concave-face triangulation can create
+  intersections on internal diagonals, not only original mesh edges.
+* **Original Face Index:** input polygon index, or -1 for a generated cap.
+  Clipped fragments and locally triangulated faces retain their source index.
+
+Masks and provenance are separate optional NumPy-engine metadata groups.
+Each group is evaluated only when at least one of its outputs is linked. Connecting them in BMesh mode produces an explicit
 error instead of approximate masks. Each list aligns with its corresponding
 output geometry, including Clean Output, Per Object, Flat, None and Join.
 For Join, the values describe the plane associated with each joined piece.
+Provenance always refers to the original input mesh, so Join concatenates
+metadata without offsetting source indices. The geometry is unchanged by
+enabling metadata; interpolation reconstructs the cut coordinates to
+floating-point precision (the core additionally projects new vertices onto
+the plane to remove numerical drift).
 
 Parameters
 ----------

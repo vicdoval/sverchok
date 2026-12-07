@@ -143,6 +143,8 @@ def main():
                 for name in original.nodes.keys():
                     a,b = original.nodes[name], imported.nodes[name]
                     assert a.bl_idname == b.bl_idname
+                    assert [s.name for s in a.outputs] == [s.name for s in b.outputs]
+                    assert [s.identifier for s in a.outputs] == [s.identifier for s in b.outputs]
                     assert np.allclose(a.location,b.location,atol=1e-5), name
                 actual = evaluate(imported,case)
                 for a,b in zip(expected,actual):

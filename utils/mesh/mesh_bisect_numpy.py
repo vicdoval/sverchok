@@ -29,11 +29,26 @@ class BisectMasks:
 
 
 @dataclass
+class BisectProvenance:
+    """Input indices and interpolation parameters, aligned to output elements."""
+    original_vertex: np.ndarray
+    vertex_sources: np.ndarray
+    vertex_factor: np.ndarray
+    original_face: np.ndarray
+
+    def as_lists(self):
+        return tuple(a.tolist() for a in (
+            self.original_vertex, self.vertex_sources,
+            self.vertex_factor, self.original_face))
+
+
+@dataclass
 class BisectResult:
     vertices: np.ndarray
     edges: np.ndarray
     faces: list[list[int]]
     masks: BisectMasks | None = None
+    provenance: BisectProvenance | None = None
 
 
 def _attach_masks(result, sides, ids=None, cap_count=0, section_before_fill=None):
@@ -66,10 +81,50 @@ def _attach_masks(result, sides, ids=None, cap_count=0, section_before_fill=None
     return result
 
 
-def _empty(with_masks=False):
+def _attach_provenance(result, signed, ids=None, cut_pairs=(), face_sources=None):
+    if ids is None:
+        ids = np.arange(len(result.vertices), dtype=np.int64)
+    else:
+        ids = np.asarray(ids, dtype=np.int64)
+    new = ids >= len(signed)
+    original = ids.copy()
+    original[new] = -1
+    sources = np.repeat(ids[:, None], 2, axis=1)
+    factor = np.zeros(len(ids), dtype=np.float64)
+    if np.any(new):
+        pairs = np.asarray(cut_pairs, dtype=np.int64)[ids[new] - len(signed)]
+        sources[new] = pairs
+        a, b = pairs.T
+        factor[new] = signed[a] / (signed[a] - signed[b])
+    if face_sources is None:
+        original_face = np.arange(len(result.faces), dtype=np.int64)
+    else:
+        original_face = np.full(len(result.faces), -1, dtype=np.int64)
+        original_face[:len(face_sources)] = face_sources
+    result.provenance = BisectProvenance(original, sources, factor, original_face)
+    return result
+
+
+def _attach_metadata(result, sides, signed, ids=None, cap_count=0,
+                     section_before_fill=None, cut_pairs=(), face_sources=None,
+                     *, with_masks=False, with_provenance=False):
+    if with_masks:
+        _attach_metadata(result, sides, signed, ids, cap_count,
+                                 section_before_fill, cut_pairs, face_sources,
+                                 with_masks=with_masks,
+                                 with_provenance=with_provenance)
+    if with_provenance:
+        _attach_provenance(result, signed, ids, cut_pairs, face_sources)
+    return result
+
+
+def _empty(with_masks=False, with_provenance=False):
     result = BisectResult(np.empty((0, 3), dtype=np.float64),
                           np.empty((0, 2), dtype=np.int64), [])
-    return _attach_masks(result, np.empty(0, dtype=np.int8)) if with_masks else result
+    if with_masks or with_provenance:
+        _attach_metadata(result, np.empty(0, dtype=np.int8), np.empty(0),
+                         with_masks=with_masks, with_provenance=with_provenance)
+    return result
 
 
 def _edge(a, b):
@@ -667,15 +722,17 @@ class PreparedBisectMesh:
             self._topology = None
 
     def bisect(self, plane_point, plane_normal, *, clear_inner=False,
-               clear_outer=False, fill=False, threshold=1e-5, with_masks=False):
+               clear_outer=False, fill=False, threshold=1e-5, with_masks=False,
+               with_provenance=False):
         if self._topology is None:
-            return _empty(with_masks)
+            return _empty(with_masks, with_provenance)
         point, normal, threshold = _plane_parameters(
             plane_point, plane_normal, threshold)
         result = _bisect_prepared(
             self._xyz, *self._topology, point, normal, threshold,
             clear_inner, clear_outer, fill, unchanged_cache=self._edge_cache,
-            classification_cache=self._classification_cache, with_masks=with_masks)
+            classification_cache=self._classification_cache, with_masks=with_masks,
+            with_provenance=with_provenance)
         # Some unchanged source polygons are borrowed internally; do not
         # expose them through mutable Sverchok socket output.
         result.faces = [face.copy() for face in result.faces]
@@ -684,7 +741,7 @@ class PreparedBisectMesh:
 
 def bisect_mesh(vertices, edge_pol, plane_point, plane_normal, *,
                 clear_inner=False, clear_outer=False, fill=False, threshold=1e-5,
-                with_masks=False):
+                with_masks=False, with_provenance=False):
     """Cut a surface mesh with an infinite plane; return vertices/edges/faces.
 
     ``edge_pol`` accepts either edges (pairs) or faces (3+ indices), like
@@ -692,23 +749,26 @@ def bisect_mesh(vertices, edge_pol, plane_point, plane_normal, *,
     geometry; ``clear_outer`` removes signed-positive geometry. With both
     enabled only on-plane vertices/edges remain. With ``with_masks=True``,
     return aligned section, new-vertex, cap and face-side metadata.
+    With ``with_provenance=True``, return source indices and interpolation
+    factors. These optional metadata groups do not change output geometry.
     """
     xyz = np.asarray(vertices, dtype=np.float64)
     if xyz.size == 0:
-        return _empty(with_masks)
+        return _empty(with_masks, with_provenance)
     if xyz.ndim != 2 or xyz.shape[1] != 3 or not np.isfinite(xyz).all():
         raise ValueError('Vertices must be finite Nx3 coordinates')
     point, normal, threshold = _plane_parameters(
         plane_point, plane_normal, threshold)
     return _bisect_prepared(
         xyz, *_prepare_topology(xyz, edge_pol), point, normal, threshold,
-        clear_inner, clear_outer, fill, with_masks=with_masks)
+        clear_inner, clear_outer, fill, with_masks=with_masks,
+        with_provenance=with_provenance)
 
 
 def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
                      point, normal, threshold, clear_inner, clear_outer, fill,
                      *, unchanged_cache=None, classification_cache=None,
-                     with_masks=False):
+                     with_masks=False, with_provenance=False):
     signed = (xyz - point) @ normal
     sides = np.where(signed > threshold, 1, np.where(signed < -threshold, -1, 0))
     # A bisect that leaves all mesh geometry unchanged is by far the common
@@ -721,7 +781,7 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
         # for on-plane vertices and for caps within the wider Fill tolerance.
         low, high = sides.min(), sides.max()
         if (clear_inner and high < 0) or (clear_outer and low > 0):
-            return _empty(with_masks)
+            return _empty(with_masks, with_provenance)
         all_kept = low >= 0 if clear_inner else high <= 0
         if all_kept and (not fill or np.min(np.abs(signed)) >
                          max(threshold * 2, 1e-12)):
@@ -731,7 +791,9 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
         # single-side output omits them. Cache these variants separately.
         if unchanged_cache is not None and keep_both in unchanged_cache:
             result = BisectResult(xyz.copy(), unchanged_cache[keep_both].copy(), polys)
-            return _attach_masks(result, sides) if with_masks else result
+            return (_attach_metadata(result, sides, signed, with_masks=with_masks,
+                                     with_provenance=with_provenance)
+                    if with_masks or with_provenance else result)
         if is_faces and len(polys) >= 128:
             mesh_edges, _ = _face_edges(polys, len(xyz),
                                         array=geometries_array, keep_self=keep_both)
@@ -744,7 +806,9 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
         if unchanged_cache is not None:
             unchanged_cache[keep_both] = mesh_edges.copy()
         result = BisectResult(xyz.copy(), mesh_edges, polys)
-        return _attach_masks(result, sides) if with_masks else result
+        return (_attach_metadata(result, sides, signed, with_masks=with_masks,
+                                     with_provenance=with_provenance)
+                    if with_masks or with_provenance else result)
 
     # Classify all equally sized faces in one NumPy operation. Delayed until
     # after the unchanged-mesh fast path to avoid unnecessary allocations.
@@ -841,6 +905,7 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
         return _valid_ring(output)
 
     faces = []
+    face_sources = [] if with_provenance else None
     section_edges = set()
     section_only = clear_inner and clear_outer
     section_has_on_plane = section_only and (0 in sides)
@@ -849,10 +914,24 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
                               clear_inner, clear_outer)
     if batch is not None:
         faces, cut_pairs = batch
+        if with_provenance:
+            # Batched clipping retains source-face encounter order. Strict
+            # crossing rings yield one face per retained side; coplanar
+            # faces occur once, even when both sides are retained.
+            crossing = positive_flags & negative_flags
+            if keep_both:
+                counts = 1 + crossing.astype(np.int64)
+            elif clear_inner:
+                counts = (positive_flags | ~negative_flags).astype(np.int64)
+            else:
+                counts = (negative_flags | ~positive_flags).astype(np.int64)
+            face_sources = np.repeat(np.arange(len(polys)), counts).tolist()
         if signed_list is not None:
             signed_list.extend([0.] * len(cut_pairs))
     else:
         for face_index, source_face in enumerate(polys):
+            if with_provenance:
+                before = len(faces)
             if positive_flags is not None:
                 has_pos = positive_flags[face_index]
                 has_neg = negative_flags[face_index]
@@ -921,6 +1000,8 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
                         neg = clip(face, False)
                         if neg:
                             faces.append(neg)
+            if with_provenance:
+                face_sources.extend([face_index] * (len(faces) - before))
 
     edges_set = set()
     wire_cut_points = set()
@@ -982,13 +1063,19 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
         coordinates = coords
         if len(ids) == len(coords):
             result = BisectResult(coordinates, mesh_edges, faces)
-            return (_attach_masks(result, sides, None, cap_count, section_before_fill)
-                    if with_masks else result)
+            return (_attach_metadata(result, sides, signed, None, cap_count,
+                                     section_before_fill, cut_pairs, face_sources,
+                                     with_masks=with_masks,
+                                     with_provenance=with_provenance)
+                    if with_masks or with_provenance else result)
         mapping = (np.cumsum(retained, dtype=np.int64) - 1)
         result = BisectResult(coordinates[ids], mapping[mesh_edges],
                               _remap_face_indices(faces, corners, mapping))
-        return (_attach_masks(result, sides, ids, cap_count, section_before_fill)
-                if with_masks else result)
+        return (_attach_metadata(result, sides, signed, ids, cap_count,
+                                 section_before_fill, cut_pairs, face_sources,
+                                 with_masks=with_masks,
+                                 with_provenance=with_provenance)
+                if with_masks or with_provenance else result)
 
     if clear_inner and clear_outer:
         # Retain section edges and on-plane vertices, including isolated ones.
@@ -1003,14 +1090,17 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
     retain.update(i for face in faces for i in face)
     retain.update(i for edge in edges_set for i in edge)
     if not retain:
-        return _empty(with_masks)
+        return _empty(with_masks, with_provenance)
     sorted_edges = sorted(edges_set)
     if len(retain) == len(coords):
         result = BisectResult(coords,
                               np.asarray(sorted_edges, dtype=np.int64).reshape(-1, 2),
                               faces)
-        return (_attach_masks(result, sides, None, cap_count, section_before_fill)
-                if with_masks else result)
+        return (_attach_metadata(result, sides, signed, None, cap_count,
+                                     section_before_fill, cut_pairs, face_sources,
+                                     with_masks=with_masks,
+                                     with_provenance=with_provenance)
+                if with_masks or with_provenance else result)
     ids = sorted(retain)
     mapping = {old: new for new, old in enumerate(ids)}
     # The mapping is monotonic and edges are already sorted and canonical.
@@ -1020,5 +1110,8 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
                    dtype=np.int64).reshape(-1, 2),
         [[mapping[i] for i in face] for face in faces],
     )
-    return (_attach_masks(result, sides, ids, cap_count, section_before_fill)
-            if with_masks else result)
+    return (_attach_metadata(result, sides, signed, ids, cap_count,
+                                 section_before_fill, cut_pairs, face_sources,
+                                 with_masks=with_masks,
+                                 with_provenance=with_provenance)
+            if with_masks or with_provenance else result)
