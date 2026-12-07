@@ -88,7 +88,7 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
     invert_face_mask = numpy_full_list(np_array(ignores, dtype=bool), len(faces))
     np_faces_mask = np.invert(invert_face_mask)
 
-    if not any(np_faces_mask):
+    if not np.any(np_faces_mask):
         return
 
     if auto_numba and use_numba:
@@ -122,7 +122,10 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
             output_numpy_vertices=output_numpy_vertices, parallel=parallel_numba,
             output_numpy_polygons=output_numpy_polygons)
 
-    np_faces = np_array(faces, dtype=object)
+    # A homogeneous integer matrix already has the desired representation.
+    # Keep the existing ragged/object path for all other inputs.
+    np_faces = (faces if isinstance(faces, np.ndarray) and faces.ndim == 2
+                and np.issubdtype(faces.dtype, np.integer) else np_array(faces, dtype=object))
     np_faces_id = np.arange(len(faces)) if output_old_face_id else []
     np_inset_rate = numpy_full_list(inset_rates, len(faces))
     if has_element(custom_normals):
@@ -189,9 +192,9 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
 
 
 
-    if use_numba and use_custom_normals:
+    if use_custom_normals:
         inset_custom_normals = np_custom_normals[np_faces_mask]
-        if zero_mode == 'FAN':
+        if offset_mode == 'CENTER' and zero_mode == 'FAN':
             fan_custom_normals = np_custom_normals[zero_inset]
 
     common_args = {
@@ -232,7 +235,7 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
                                          np_inset_rate[mask] if offset_mode != 'MATRIX' else [],
                                          np_make_inners[mask],
                                          inset_faces_id[mask] if output_old_face_id else [],
-                                         (inset_custom_normals if use_numba else np_custom_normals)[mask] if use_custom_normals else [],
+                                         inset_custom_normals[mask] if use_custom_normals else [],
                                          np_matrices[mask] if offset_mode == 'MATRIX' else [],
                                          offset_mode=offset_mode, proportional=proportional,
                                          concave_support=concave_support,
@@ -245,7 +248,7 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
                                          np_inset_rate,
                                          np_make_inners,
                                          inset_faces_id if output_old_face_id else [],
-                                         (inset_custom_normals if use_numba else np_custom_normals) if use_custom_normals else [],
+                                         inset_custom_normals if use_custom_normals else [],
                                          np_matrices,
                                          offset_mode=offset_mode, proportional=proportional,
                                          concave_support=concave_support,
@@ -281,14 +284,14 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
                 res = fan_regular_pols(
                     np_verts, pols_group, fan_distances[mask],
                     fan_faces_id[mask] if output_old_face_id else [],
-                    (fan_custom_normals if use_numba else np_custom_normals)[mask] if use_custom_normals else [],
+                    fan_custom_normals[mask] if use_custom_normals else [],
                     index_offset=index_offset,
                     **common_args)
             else:
                 res = fan_regular_pols(
                     np_verts, fan_faces, fan_distances,
                     fan_faces_id if output_old_face_id else [],
-                    (fan_custom_normals if use_numba else np_custom_normals) if use_custom_normals else [],
+                    fan_custom_normals if use_custom_normals else [],
                     index_offset=index_offset,
                     **common_args)
 
