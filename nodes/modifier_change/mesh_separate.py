@@ -17,47 +17,65 @@
 # ##### END GPL LICENSE BLOCK #####
 
 import bpy
+from bpy.props import EnumProperty
 
 from sverchok.node_tree import SverchCustomTreeNode
-from sverchok.data_structure import zip_long_repeat
-from sverchok.utils.nodes_mixins.sockets_config import ModifierLiteNode
-from sverchok.utils.mesh.separate_loose_mesh import separate_loose_mesh
+from sverchok.data_structure import zip_long_repeat, updateNode
+from sverchok.utils.nodes_mixins.sockets_config import ModifierNode
+from sverchok.utils.mesh.separate_loose_mesh_mk2 import separate_mesh, resolve_backend
 
 
-class SvSeparateMeshNode(ModifierLiteNode, SverchCustomTreeNode, bpy.types.Node):
-    '''Separate Loose mesh parts'''
-    bl_idname = 'SvSeparateMeshNode'
+class SvSeparateMeshNodeMk2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
+    """Separate Loose mesh parts"""
+    bl_idname = 'SvSeparateMeshNodeMk2'
     bl_label = 'Separate Loose Parts'
     bl_icon = 'OUTLINER_OB_EMPTY'
     sv_icon = 'SV_SEPARATE_LOOSE_PARTS'
 
-    def sv_init(self, context):
-        self.inputs.new('SvVerticesSocket', 'Vertices')
-        self.inputs.new('SvStringsSocket', 'Poly Egde')
+    backend: EnumProperty(
+        name='Backend',
+        items=[('PYTHON', 'Python', 'Union/find without optional dependencies'),
+               ('NUMPY', 'NumPy', 'Vectorized connected components'),
+               ('NUMBA', 'Numba', 'Compiled union/find, Python fallback if unavailable')],
+        default='PYTHON', update=updateNode)
 
-        self.outputs.new('SvVerticesSocket', 'Vertices')
-        self.outputs.new('SvStringsSocket', 'Poly Egde')
+    def sv_init(self, context):
+        for sockets in (self.inputs, self.outputs):
+            sockets.new('SvVerticesSocket', 'Vertices')
+            sockets.new('SvStringsSocket', 'Edges')
+            sockets.new('SvStringsSocket', 'Polygons')
+        for name in ('Vertex Indices', 'Edge Indices', 'Polygon Indices', 'Mesh Index'):
+            self.outputs.new('SvStringsSocket', name)
+
+    def draw_buttons(self, context, layout):
+        layout.prop(self, 'backend', text='')
+        if self.backend != 'PYTHON' and resolve_backend(self.backend) != self.backend:
+            layout.label(text='Using Python fallback')
 
     def process(self):
         if not any(s.is_linked for s in self.outputs):
             return
-        verts = self.inputs['Vertices'].sv_get(deepcopy=False)
-        poly = self.inputs['Poly Egde'].sv_get(deepcopy=False, default=[[]])
-        verts_out = []
-        poly_edge_out = []
-        for ve, pe in zip_long_repeat(verts, poly if len(poly) else [[]]):
-            vo, po, _ = separate_loose_mesh(ve, pe, include_isolated=True)
-            verts_out.extend(vo)
-            poly_edge_out.extend(po)
-            
-
-        self.outputs['Vertices'].sv_set(verts_out)
-        self.outputs['Poly Egde'].sv_set(poly_edge_out)
+        vertices = self.inputs['Vertices'].sv_get(deepcopy=False, default=[])
+        edges = self.inputs['Edges'].sv_get(deepcopy=False, default=[[]])
+        polygons = self.inputs['Polygons'].sv_get(deepcopy=False, default=[[]])
+        result = [[] for _ in self.outputs]
+        if len(vertices):
+            backend = resolve_backend(self.backend)
+            for mesh_index, (v, e, p) in enumerate(zip_long_repeat(
+                    vertices, edges if len(edges) else [[]],
+                    polygons if len(polygons) else [[]])):
+                parts = separate_mesh(v, e, p, backend=backend)
+                for out, data in zip(result, parts):
+                    out.extend(data)
+                result[-1].extend([[mesh_index] for _ in parts[0]])
+        for socket, data in zip(self.outputs, result):
+            if socket.is_linked:
+                socket.sv_set(data)
 
 
 def register():
-    bpy.utils.register_class(SvSeparateMeshNode)
+    bpy.utils.register_class(SvSeparateMeshNodeMk2)
 
 
 def unregister():
-    bpy.utils.unregister_class(SvSeparateMeshNode)
+    bpy.utils.unregister_class(SvSeparateMeshNodeMk2)

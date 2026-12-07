@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Run inside Blender: compare complete kernel calls, including reconstruction."""
+from statistics import median
+from time import perf_counter
+import addon_utils
+addon_utils.enable('sverchok', default_set=True)
+from sverchok.utils.mesh.separate_loose_mesh import separate_loose_mesh
+from sverchok.utils.mesh.separate_loose_mesh_mk2 import separate_mesh, resolve_backend
+
+
+def grid(n):
+    v = [(x, y, 0) for y in range(n) for x in range(n)]
+    p = [[i, i+1, i+n+1, i+n] for y in range(n-1) for x in range(n-1)
+         for i in [y*n+x]]
+    return v, [], p
+
+
+def islands(n):
+    v, p = [], []
+    for k in range(n):
+        i = len(v)
+        v.extend([(k*2, 0, 0), (k*2+1, 0, 0), (k*2+1, 1, 0), (k*2, 1, 0)])
+        p.append([i, i+1, i+2, i+3])
+    return v, [], p
+
+
+def mixed(n):
+    v, e, p = [], [], []
+    for k in range(n):
+        i = len(v)
+        v.extend([(k, j, 0) for j in range(6)])
+        p.append([i, i+1, i+2])
+        e.extend([[i+2, i+3], [i+3, i+4]])
+    return v, e, p
+
+
+def timed(call):
+    t = perf_counter()
+    result = call()
+    cold = (perf_counter()-t)*1000
+    times = []
+    for _ in range(5):
+        t = perf_counter()
+        call()
+        times.append((perf_counter()-t)*1000)
+    return result, cold, median(times)
+
+
+print('SEPARATE_LOOSE_BENCHMARK case backend vertices edges polygons parts first_ms median_ms', flush=True)
+for name, (v, e, p) in [('grid-small', grid(16)), ('grid-large', grid(160)),
+                         ('islands', islands(1500)), ('mixed-isolated', mixed(2000))]:
+    reference = separate_mesh(v, e, p)
+    if name != 'mixed-isolated':
+        old, first, warm = timed(lambda: separate_loose_mesh(v, p))
+        print(f'SEPARATE_LOOSE_BENCHMARK {name} MK1 {len(v)} {len(e)} {len(p)} {len(old[0])} {first:.3f} {warm:.3f}', flush=True)
+    for backend in ('PYTHON', 'NUMPY', 'NUMBA'):
+        if resolve_backend(backend) != backend:
+            raise RuntimeError('Benchmark backend not available: ' + backend)
+        result, first, warm = timed(lambda: separate_mesh(v, e, p, backend=backend))
+        assert result == reference
+        print(f'SEPARATE_LOOSE_BENCHMARK {name} {backend} {len(v)} {len(e)} {len(p)} {len(result[0])} {first:.3f} {warm:.3f}', flush=True)

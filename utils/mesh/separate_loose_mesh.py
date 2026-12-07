@@ -16,69 +16,75 @@
 #
 # ##### END GPL LICENSE BLOCK #####
 
-from collections import defaultdict
-from operator import index as integer_index
+import collections
 
+import bpy
 
-def separate_loose_mesh(verts_in, poly_edge_in, *, include_isolated=False):
-    """Split connected components using edge/face incidence.
+from sverchok.node_tree import SverchCustomTreeNode
+from sverchok.data_structure import zip_long_repeat
+from sverchok.utils.nodes_mixins.sockets_config import ModifierLiteNode
 
-    Return vertices, locally reindexed topology and original topology.
-    The historical helper omitted isolated points when several connected
-    parts existed. Callers may opt into complete geometry. Component order
-    is deterministic by lowest original vertex index. Preserve row order
-    and winding. Empty topology rows are ignored.
-    """
-    count = len(verts_in)
-    links = defaultdict(list)
-    elements = []
-    for element in poly_edge_in:
-        if not len(element):
-            continue
-        indices = [integer_index(i) for i in element]
-        if min(indices) < 0 or max(indices) >= count:
-            raise ValueError('Topology index outside vertex range')
-        root = indices[0]
-        links[root]
-        for index in indices[1:]:
-            links[root].append(index)
-            links[index].append(root)
-        elements.append(element)
+def separate_loose_mesh(verts_in, poly_edge_in):
+        ''' separate a mesh by loose parts.
+        input:
+          1. list of verts
+          2. list of edges/polygons
+        output: list of
+          1. separated list of verts
+          2. separated list of edges/polygons with new indices of separated elements
+          3. separated list of edges/polygons (like 2) with old indices
+        '''
+        verts_out = []
+        poly_edge_out = []
+        poly_edge_old_indexes_out = []  # faces with old indices 
 
-    remaining = set(range(count)) if include_isolated else set(links)
-    if not remaining:
-        return [], [], []
-    components = []
-    component_of = {}
-    # Do not scan unused vertices when the caller ignores isolated points.
-    for start in (range(count) if include_isolated else sorted(links)):
-        if start not in remaining:
-            continue
-        remaining.remove(start)
-        stack = [start]
-        indices = []
-        component_id = len(components)
-        while stack:
-            index = stack.pop()
-            indices.append(index)
-            component_of[index] = component_id
-            for neighbor in links.get(index, ()):
-                if neighbor in remaining:
-                    remaining.remove(neighbor)
-                    stack.append(neighbor)
-        components.append(sorted(indices))
+        # build links
+        node_links = {}
+        for edge_face in poly_edge_in:
+            for i in edge_face:
+                if i not in node_links:
+                    node_links[i] = set()
+                node_links[i].update(edge_face)
 
-    # Keep the historical single-component fast path for existing callers.
-    if len(components) == 1 and (not include_isolated or len(components[0]) == count):
-        original = poly_edge_in if len(elements) == len(poly_edge_in) else elements
-        return [verts_in], [original], [original]
+        nodes = set(node_links.keys())
+        n = nodes.pop()
+        node_set_list = [set([n])]
+        node_stack = collections.deque()
+        node_stack_append = node_stack.append
+        node_stack_pop = node_stack.pop
+        node_set = node_set_list[-1]
+        # find separate sets
+        while nodes:
+            for node in node_links[n]:
+                if node not in node_set:
+                    node_stack_append(node)
+            if not node_stack:  # new mesh part
+                n = nodes.pop()
+                node_set_list.append(set([n]))
+                node_set = node_set_list[-1]
+            else:
+                while node_stack and n in node_set:
+                    n = node_stack_pop()
+                nodes.discard(n)
+                node_set.add(n)
+        # create new meshes from sets, new_pe is the slow line.
+        if len(node_set_list) > 1:
+            for node_set in node_set_list:
+                mesh_index = sorted(node_set)
+                vert_dict = {j: i for i, j in enumerate(mesh_index)}
+                new_vert = [verts_in[i] for i in mesh_index]
+                new_pe = [[vert_dict[n] for n in fe]
+                            for fe in poly_edge_in
+                            if fe[0] in node_set]
+                old_pe = [fe for fe in poly_edge_in
+                             if fe[0] in node_set]
+                verts_out.append(new_vert)
+                poly_edge_out.append(new_pe)
+                poly_edge_old_indexes_out.append(old_pe)
+        elif node_set_list:  # no reprocessing needed
+            verts_out.append(verts_in)
+            poly_edge_out.append(poly_edge_in)
+            poly_edge_old_indexes_out.append(poly_edge_in)
 
-    old_elements = [[] for _ in components]
-    for element in elements:
-        old_elements[component_of[element[0]]].append(element)
-    vertices, topology = [], []
-    for indices, old in zip(components, old_elements):
-        mapping = {index: i for i, index in enumerate(indices)}
-        vertices.append([verts_in[index] for index in indices])
-        topology.append([[mapping[index] for index in element] for element in old])
-    return vertices, topology, old_elements
+        return verts_out, poly_edge_out, poly_edge_old_indexes_out
+                

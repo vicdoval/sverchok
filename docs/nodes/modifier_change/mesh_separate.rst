@@ -1,34 +1,64 @@
 Separate Loose Parts
 ====================
 
-.. image:: https://user-images.githubusercontent.com/14288520/199338722-345e55b5-1aef-4332-8f4e-901b25d6045f.png
-  :target: https://user-images.githubusercontent.com/14288520/199338722-345e55b5-1aef-4332-8f4e-901b25d6045f.png
-
 Functionality
 -------------
 
-Split a mesh into unconnected parts in a pure topological operation.
+Split a mesh into connected components using both explicit edges and polygon
+vertex incidence. Coincident coordinates alone do not connect vertices.
+Every isolated vertex becomes a separate part. Empty geometry yields no parts.
 
-.. image:: https://user-images.githubusercontent.com/14288520/199342753-4a038cb3-e353-4c60-8c77-77bdb854f92d.png
-  :target: https://user-images.githubusercontent.com/14288520/199342753-4a038cb3-e353-4c60-8c77-77bdb854f92d.png
+Inputs
+------
 
-Input & Output
---------------
+* **Vertices**: coordinates, one list per input mesh.
+* **Edges**: optional explicit edges, each containing two vertex indices.
+* **Polygons**: optional faces, each containing at least three indices.
 
-+--------+-----------+-------------------------------------------+
-| socket | name      | Description                               |
-+========+===========+===========================================+    
-| input  | Vertices  | Inputs vertices                           |
-+--------+-----------+-------------------------------------------+
-| input  | Poly Edge | Polygon or Edge data                      |
-+--------+-----------+-------------------------------------------+
-| output | Vertices  | Vertices for each mesh part               |
-+--------+-----------+-------------------------------------------+
-| output | Poly Edge | Corresponding mesh data                   |
-+--------+-----------+-------------------------------------------+
+Edges and polygons can be connected simultaneously. Edges can connect two
+otherwise disconnected groups of faces. Polygons provide connectivity even
+without explicit edges, but the node does not generate missing edges.
+Inputs use repeat-last list matching at the mesh level.
+
+Outputs
+-------
+
+* **Vertices**, **Edges**, **Polygons**: aligned lists, one per connected part.
+  Topology is reindexed locally, and unavailable topology is represented by
+  an empty list for each part.
+* **Vertex Indices**, **Edge Indices**, **Polygon Indices**: original indices
+  in their respective input mesh lists, useful for transferring attributes.
+* **Mesh Index**: one original matched mesh index per part, wrapped in a list.
+
+Input meshes retain their order; parts and vertices within each part are
+ordered by lowest original vertex index. Edge and polygon row order,
+duplicates and winding are preserved. Empty topology rows are ignored
+without changing the original index of subsequent rows. Invalid indices
+and nonempty rows of invalid length are errors. Inputs are not modified.
+
+Backend
+-------
+
+Python is the default and does not need optional dependencies. NumPy uses
+vectorized connectivity; Numba compiles the union/find kernel when installed
+and JIT is enabled. Missing optional dependencies fall back to Python.
+All backends have the same ordering and output contract. Numba compilation
+adds a cost to the first call; backend performance depends on mesh structure.
+
+Compatibility
+-------------
+
+The original node (with a combined Poly Egde socket) remains available in
+Old Nodes and keeps its historical behavior, including the treatment of
+isolated vertices. Replace it manually with the new node, connecting each
+topology type to its corresponding socket. No automatic socket mapping is
+provided because the old socket may contain edges, faces or both.
 
 Examples
 --------
+
+The following legacy screenshots illustrate the same operation. In the new
+node, connect edges and polygons to their respective sockets.
 
 .. image:: https://cloud.githubusercontent.com/assets/619340/4186249/46e799f2-375f-11e4-8fab-4bf1776b244a.png
   :target: https://cloud.githubusercontent.com/assets/619340/4186249/46e799f2-375f-11e4-8fab-4bf1776b244a.png
@@ -53,12 +83,4 @@ Examples
 * NOT: Logic-> :doc:`Logic Functions </nodes/logic/logic_node>`
 * Viz-> :doc:`Viewer Draw </nodes/viz/viewer_draw_mk4>`
 
-Notes
------
 
-Note that it doesn't take double vertices into account.
-Isolated vertices are retained as individual parts, even if no topology is
-connected. Empty geometry produces no parts. Edges and faces can be mixed
-in the Poly Edge input. The output parts are ordered by their lowest
-original vertex index, preserving the original vertex and topology order
-within each part.

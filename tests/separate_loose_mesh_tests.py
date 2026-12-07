@@ -1,79 +1,134 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import copy
+import importlib.util
+import random
+import sys
 import unittest
 from pathlib import Path
-import sys
-import random
+from unittest.mock import patch
 
-# The kernel is intentionally importable outside Blender.
+# Import the dependency-free kernel even outside Blender.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'utils' / 'mesh'))
-from separate_loose_mesh import separate_loose_mesh
+import separate_loose_mesh_mk2 as kernel
+
+
+def vertices(count):
+    return [(i, 0, 0) for i in range(count)]
 
 
 class SeparateLooseMeshTests(unittest.TestCase):
-    def test_empty(self):
-        self.assertEqual(separate_loose_mesh([], [], include_isolated=True), ([], [], []))
-        self.assertEqual(separate_loose_mesh([], []), ([], [], []))
+    def backends(self):
+        return [b for b in ('PYTHON', 'NUMPY', 'NUMBA')
+                if kernel.resolve_backend(b) == b]
 
-    def test_points(self):
-        v = [(0, 0, 0), (1, 0, 0)]
-        self.assertEqual(separate_loose_mesh(v, [], include_isolated=True),
-                         ([[v[0]], [v[1]]], [[], []], [[], []]))
+    def test_empty_and_points(self):
+        v = vertices(2)
+        for backend in self.backends():
+            self.assertEqual(kernel.separate_mesh([], backend=backend), ([],)*6)
+            self.assertEqual(kernel.separate_mesh(v, backend=backend),
+                             ([[v[0]], [v[1]]], [[], []], [[], []],
+                              [[0], [1]], [[], []], [[], []]))
 
     def test_mixed_and_isolated(self):
-        v = [(i, 0, 0) for i in range(8)]
-        rows = [[5, 6], [2, 0, 1], [2, 3], [6, 7]]
-        original = [row[:] for row in rows]
-        vs, es, old = separate_loose_mesh(v, rows, include_isolated=True)
-        self.assertEqual(vs, [v[:4], [v[4]], v[5:]])
-        self.assertEqual(es, [[[2, 0, 1], [2, 3]], [], [[0, 1], [1, 2]]])
-        self.assertEqual(old, [[rows[1], rows[2]], [], [rows[0], rows[3]]])
-        self.assertEqual(rows, original)
+        v = vertices(8)
+        e = [[5, 6], [2, 3], [], [6, 7]]
+        p = [[2, 0, 1]]
+        snapshot = copy.deepcopy((v, e, p))
+        expected = ([v[:4], [v[4]], v[5:]],
+                    [[[2, 3]], [], [[0, 1], [1, 2]]],
+                    [[[2, 0, 1]], [], []],
+                    [[0, 1, 2, 3], [4], [5, 6, 7]],
+                    [[1], [], [0, 3]], [[0], [], []])
+        for backend in self.backends():
+            self.assertEqual(kernel.separate_mesh(v, e, p, backend=backend), expected)
+        self.assertEqual((v, e, p), snapshot)
 
-    def test_legacy_single_component_passthrough(self):
-        v = [(i, 0, 0) for i in range(4)]
-        e = [(1, 2)]
-        vs, es, old = separate_loose_mesh(v, e)
-        self.assertIs(vs[0], v)
-        self.assertIs(es[0], e)
-        self.assertIs(old[0], e)
+    def test_invalid_indices_and_lengths(self):
+        v = vertices(3)
+        for e, p in (([[-1, 0]], []), ([[0, 3]], []), ([[0, 1.5]], []),
+                     ([[0]], []), ([[0, 1, 2]], []), ([], [[0, 1]])):
+            with self.subTest(e=e, p=p), self.assertRaises((ValueError, TypeError)):
+                kernel.separate_mesh(v, e, p)
 
-    def test_invalid_indices(self):
-        for rows in ([[-1, 0]], [[0, 2]], [[0, 1.5]]):
-            with self.subTest(rows=rows), self.assertRaises((ValueError, TypeError)):
-                separate_loose_mesh([(0, 0, 0), (1, 0, 0)], rows)
-
-    def test_empty_rows(self):
-        v = [(i, 0, 0) for i in range(2)]
-        self.assertEqual(separate_loose_mesh(v, [[], [0, 1], []], include_isolated=True),
-                         ([v], [[[0, 1]]], [[[0, 1]]]))
+    def test_duplicates_degenerate_and_order(self):
+        v = vertices(5)
+        e = [[4, 4], [2, 0], [2, 0], [0, 2]]
+        p = [[], [3, 1, 3, 1]]
+        for backend in self.backends():
+            self.assertEqual(kernel.separate_mesh(v, e, p, backend=backend),
+                             ([[v[0], v[2]], [v[1], v[3]], [v[4]]],
+                              [[[1, 0], [1, 0], [0, 1]], [], [[0, 0]]],
+                              [[], [[1, 0, 1, 0]], []],
+                              [[0, 2], [1, 3], [4]],
+                              [[1, 2, 3], [], [0]], [[], [1], []]))
 
     def test_random_partitions_against_reference(self):
         rng = random.Random(127)
+        backends = self.backends()
         for count in range(1, 65):
-            v = list(range(count))
-            rows = [rng.sample(v, rng.randint(2, min(5, count)))
-                    for _ in range(count // 2)] if count > 1 else []
-            # Independent, deliberately simple reference based on merging sets.
-            groups = [{i} for i in v]
-            for row in rows:
+            v = vertices(count)
+            e = [rng.sample(range(count), 2) for _ in range(count//3)] if count > 1 else []
+            p = [rng.sample(range(count), rng.randint(3, min(6, count)))
+                 for _ in range(count//3)] if count > 2 else []
+            groups = [{i} for i in range(count)]
+            for row in e + p:
                 connected = [g for g in groups if g.intersection(row)]
                 merged = set().union(*connected)
                 groups = [g for g in groups if not g.intersection(row)] + [merged]
             expected = sorted((sorted(g) for g in groups), key=lambda g: g[0])
-            vs, es, old = separate_loose_mesh(v, rows, include_isolated=True)
-            self.assertEqual(vs, expected)
-            self.assertEqual(sum(map(len, es)), len(rows))
-            for part, local, original in zip(vs, es, old):
-                self.assertEqual([[part[i] for i in row] for row in local],
-                                 [list(row) for row in original])
+            python_result = kernel.separate_mesh(v, e, p)
+            self.assertEqual(python_result[3], expected)
+            for backend in backends:
+                result = kernel.separate_mesh(v, e, p, backend=backend)
+                self.assertEqual(result, python_result)
+                for ids, local, original, source in (
+                        (result[3], result[1], result[4], e),
+                        (result[3], result[2], result[5], p)):
+                    self.assertEqual(sorted(i for part in original for i in part),
+                                     list(range(len(source))))
+                    for part, local_rows, original_rows in zip(ids, local, original):
+                        self.assertEqual([[part[i] for i in row] for row in local_rows],
+                                         [source[i] for i in original_rows])
 
     def test_many_parts(self):
-        v = list(range(6000))
+        v = vertices(6000)
         e = [[i, i+1] for i in range(0, len(v), 2)]
-        vs, es, old = separate_loose_mesh(v, e, include_isolated=True)
-        self.assertEqual(len(vs), 3000)
-        self.assertEqual(es[-1], [[0, 1]])
-        self.assertEqual(old[-1], [e[-1]])
+        for backend in self.backends():
+            result = kernel.separate_mesh(v, e, backend=backend)
+            self.assertEqual(len(result[0]), 3000)
+            self.assertEqual(result[1][-1], [[0, 1]])
+            self.assertEqual(result[4][-1], [2999])
+
+    def test_long_chain_reversed(self):
+        v = vertices(2048)
+        e = [[i+1, i] for i in reversed(range(len(v)-1))]
+        for backend in self.backends():
+            result = kernel.separate_mesh(v, e, backend=backend)
+            self.assertEqual(result[3], [list(range(len(v)))])
+            self.assertEqual(result[1], [e])
+
+    def test_numba_fallback(self):
+        with patch.object(kernel, '_numba_kernel', return_value=None):
+            self.assertEqual(kernel.resolve_backend('NUMBA'), 'PYTHON')
+            self.assertEqual(kernel.separate_mesh(vertices(3), [[0, 2]], backend='NUMBA'),
+                             kernel.separate_mesh(vertices(3), [[0, 2]]))
+
+    @unittest.skipUnless(importlib.util.find_spec('numpy'), 'NumPy not installed')
+    def test_numpy_inputs(self):
+        import numpy as np
+        v = np.asarray(vertices(5))
+        e = np.asarray([[0, 2], [3, 4]])
+        p = np.asarray([[1, 0, 2]])
+        expected = kernel.separate_mesh(v.tolist(), e.tolist(), p.tolist())
+        for backend in self.backends():
+            self.assertEqual(kernel.separate_mesh(v, e, p, backend=backend), expected)
+        self.assertEqual(e.tolist(), [[0, 2], [3, 4]])
+
+    def test_coordinates_are_not_aliased(self):
+        v = [[0, 0, 0], [1, 0, 0]]
+        result = kernel.separate_mesh(v, [[0, 1]])
+        result[0][0][0][0] = 9
+        self.assertEqual(v[0][0], 0)
 
 
 if __name__ == '__main__':
