@@ -33,11 +33,63 @@ def _rows(rows, count, minimum, maximum=None):
             continue
         if len(row) < minimum or (maximum is not None and len(row) > maximum):
             raise ValueError('Invalid edge or polygon length')
-        indices = [integer_index(i) for i in row]
+        indices = list(map(integer_index, row))
         if min(indices) < 0 or max(indices) >= count:
             raise ValueError('Topology index outside vertex range')
         result.append((row_index, indices))
     return result
+
+
+def _prepare_rows(rows, count, minimum, maximum, backend):
+    """Use a dense integer matrix when possible; ragged rows stay Python."""
+    if backend != 'PYTHON' and len(rows):
+        import numpy as np
+        try:
+            dense = np.asarray(rows)
+        except (ValueError, TypeError, OverflowError):
+            dense = None
+        if (dense is not None and dense.ndim == 2
+                and dense.dtype.kind in 'iu' and dense.shape[1] >= minimum
+                and (maximum is None or dense.shape[1] <= maximum)):
+            if int(dense.min()) < 0 or int(dense.max()) >= count:
+                raise ValueError('Topology index outside vertex range')
+            return dense.astype(np.intp, copy=False)
+    return _rows(rows, count, minimum, maximum)
+
+
+def _iter_rows(rows):
+    if isinstance(rows, list):
+        return iter(rows)
+    return enumerate(rows.tolist())
+
+
+def _row_indices(rows):
+    if isinstance(rows, list):
+        return [i for i, _ in rows]
+    return list(range(len(rows)))
+
+
+def _topology_rows(rows):
+    if isinstance(rows, list):
+        return [row for _, row in rows]
+    return rows.tolist()
+
+
+def _row_starts(rows):
+    if isinstance(rows, list):
+        return ((i, row[0]) for i, row in rows)
+    return enumerate(rows[:, 0].tolist())
+
+
+def _dense_pairs(rows, np):
+    if isinstance(rows, list):
+        return np.asarray(list(_pairs(rows, ())), dtype=np.intp).reshape(-1, 2)
+    if rows.shape[1] == 2:
+        return rows
+    pairs = np.empty((len(rows), rows.shape[1]-1, 2), dtype=np.intp)
+    pairs[:, :, 0] = rows[:, :1]
+    pairs[:, :, 1] = rows[:, 1:]
+    return pairs.reshape(-1, 2)
 
 
 def _pairs(edges, polygons):
@@ -119,7 +171,9 @@ def _labels(count, edges, polygons, backend):
     if backend == 'PYTHON':
         return _union_pairs(list(range(count)), _pairs(edges, polygons))
     import numpy as np
-    pairs = np.asarray(list(_pairs(edges, polygons)), dtype=np.intp).reshape(-1, 2)
+    ep = _dense_pairs(edges, np)
+    pp = _dense_pairs(polygons, np)
+    pairs = np.concatenate((ep, pp)) if len(ep) and len(pp) else (ep if len(ep) else pp)
     parent = np.arange(count, dtype=np.intp)
     if backend == 'NUMBA':
         return _numba_kernel()(parent, pairs)
@@ -152,9 +206,10 @@ def separate_mesh_selected(vertices, edges=(), polygons=(), *, backend='PYTHON',
     """
     want_v, want_e, want_p, want_vi, want_ei, want_pi = outputs
     count = len(vertices)
-    edges = _rows(edges, count, 2, 2)
-    polygons = _rows(polygons, count, 3)
-    labels = _labels(count, edges, polygons, resolve_backend(backend))
+    backend = resolve_backend(backend)
+    edges = _prepare_rows(edges, count, 2, 2, backend)
+    polygons = _prepare_rows(polygons, count, 3, None, backend)
+    labels = _labels(count, edges, polygons, backend)
     if not count:
         return ([], [], [], [], [], []), 0
 
@@ -165,11 +220,11 @@ def separate_mesh_selected(vertices, edges=(), polygons=(), *, backend='PYTHON',
     if single:
         return (
             [[_copy_vertex(v) for v in vertices]] if want_v else [],
-            [[row for _, row in edges]] if want_e else [],
-            [[row for _, row in polygons]] if want_p else [],
+            [_topology_rows(edges)] if want_e else [],
+            [_topology_rows(polygons)] if want_p else [],
             [list(range(count))] if want_vi else [],
-            [[i for i, _ in edges]] if want_ei else [],
-            [[i for i, _ in polygons]] if want_pi else [],
+            [_row_indices(edges)] if want_ei else [],
+            [_row_indices(polygons)] if want_pi else [],
         ), 1
 
     # Convert NumPy scalars once; Python indexing of ndarray scalars is
@@ -208,10 +263,13 @@ def separate_mesh_selected(vertices, edges=(), polygons=(), *, backend='PYTHON',
             (polygons, ps, pi, want_p, want_pi)):
         if not (want_t or want_i):
             continue
-        for original_index, row in rows:
-            part = part_of[row[0]]
-            if want_t:
+        if want_t:
+            for original_index, row in _iter_rows(rows):
+                part = part_of[row[0]]
                 topology[part].append([local_of[i] for i in row])
-            if want_i:
-                indices[part].append(original_index)
+                if want_i:
+                    indices[part].append(original_index)
+        else:
+            for original_index, start in _row_starts(rows):
+                indices[part_of[start]].append(original_index)
     return (vs, es, ps, vi, ei, pi), len(part_by_root)

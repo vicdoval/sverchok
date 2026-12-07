@@ -51,6 +51,38 @@ class SeparateLooseMeshTests(unittest.TestCase):
             with self.subTest(e=e, p=p), self.assertRaises((ValueError, TypeError)):
                 kernel.separate_mesh(v, e, p)
 
+    @unittest.skipUnless(importlib.util.find_spec('numpy'), 'NumPy not installed')
+    def test_dense_topology_validation_and_formats(self):
+        import numpy as np
+        v = vertices(6)
+        for backend in self.backends():
+            for rows in (np.array([[0, 6]], dtype=np.uint64),
+                         np.array([[0, -1]], dtype=np.int32),
+                         np.array([[0., 1.]]), [[0, 1.0]],
+                         np.array([[0, 2**64-1]], dtype=np.uint64)):
+                with self.subTest(backend=backend, rows=rows):
+                    with self.assertRaises((ValueError, TypeError)):
+                        kernel.separate_mesh(v, rows, backend=backend)
+            for e, p in ((np.array([[0, 2], [4, 5]], dtype=np.int32),
+                          np.array([[2, 1, 0]], dtype=np.uint16)),
+                         (np.array([[0, 2], [4, 5]])[:, ::-1],
+                          [[2, 1, 0], [], [2, 3, 4, 5]]),
+                         (np.empty((3, 0), dtype=int), [[0, 1, 2]])):
+                expected = kernel.separate_mesh(v, e, p)
+                for mask in product((False, True), repeat=6):
+                    selected, count = kernel.separate_mesh_selected(
+                        v, e, p, backend=backend, outputs=mask)
+                    self.assertEqual(count, len(expected[0]))
+                    self.assertEqual(selected, tuple(x if want else []
+                                                     for x, want in zip(expected, mask)))
+            e = np.array([[0, 1], [1, 2]])
+            p = np.array([[0, 1, 2]])
+            result = kernel.separate_mesh(v[:3], e, p, backend=backend)
+            result[1][0][0][0] = 5
+            result[2][0][0][0] = 5
+            self.assertEqual(e[0, 0], 0)
+            self.assertEqual(p[0, 0], 0)
+
     def test_duplicates_degenerate_and_order(self):
         v = vertices(5)
         e = [[4, 4], [2, 0], [2, 0], [0, 2]]

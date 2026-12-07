@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Run inside Blender: compare complete kernel calls, including reconstruction."""
+import gc
+import numpy as np
 from statistics import median
 from time import perf_counter
 import addon_utils
@@ -35,22 +37,37 @@ def mixed(n):
 
 
 def timed(call):
-    t = perf_counter()
-    result = call()
-    cold = (perf_counter()-t)*1000
-    times = []
-    for _ in range(5):
+    # Avoid unrelated cyclic garbage collection pauses in short timings.
+    gc.collect()
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
         t = perf_counter()
-        call()
-        times.append((perf_counter()-t)*1000)
-    return result, cold, median(times)
+        result = call()
+        cold = (perf_counter()-t)*1000
+        times = []
+        for _ in range(7):
+            t = perf_counter()
+            call()
+            times.append((perf_counter()-t)*1000)
+        return result, cold, median(times)
+    finally:
+        if enabled:
+            gc.enable()
+
+
+def arrays(mesh):
+    v, e, p = mesh
+    return np.asarray(v), np.asarray(e, dtype=np.intp).reshape(-1, 2), np.asarray(p, dtype=np.intp)
 
 
 print('SEPARATE_LOOSE_BENCHMARK case backend vertices edges polygons parts first_ms median_ms', flush=True)
 for name, (v, e, p) in [('grid-small', grid(16)), ('grid-large', grid(160)),
-                         ('islands', islands(1500)), ('mixed-isolated', mixed(2000))]:
+                         ('islands', islands(1500)), ('mixed-isolated', mixed(2000)),
+                         ('grid-large-array', arrays(grid(160))),
+                         ('mixed-array', arrays(mixed(2000)))]:
     reference = separate_mesh(v, e, p)
-    if name != 'mixed-isolated':
+    if name in ('grid-small', 'grid-large', 'islands'):
         old, first, warm = timed(lambda: separate_loose_mesh(v, p))
         print(f'SEPARATE_LOOSE_BENCHMARK {name} MK1 {len(v)} {len(e)} {len(p)} {len(old[0])} {first:.3f} {warm:.3f}', flush=True)
     for backend in ('PYTHON', 'NUMPY', 'NUMBA'):
