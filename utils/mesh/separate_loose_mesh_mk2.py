@@ -226,7 +226,7 @@ def _labels(count, edges, polygons, backend):
 
 
 def separate_mesh(vertices, edges=(), polygons=(), *, backend='PYTHON',
-                  numpy_output=False, include_isolated=True):
+                  numpy_output=False, include_isolated=True, connectivity='VERTEX'):
     """Return all six aligned lists: V, E, P and their original indices.
 
     Explicit edges and polygon incidence jointly define connectivity.
@@ -236,7 +236,8 @@ def separate_mesh(vertices, edges=(), polygons=(), *, backend='PYTHON',
     """
     result, _ = separate_mesh_selected(vertices, edges, polygons, backend=backend,
                                        numpy_output=numpy_output,
-                                       include_isolated=include_isolated)
+                                       include_isolated=include_isolated,
+                                       connectivity=connectivity)
     return result
 
 
@@ -411,11 +412,12 @@ def _native_result(vertices, edges, polygons, labels, outputs, backend, keep):
 
 def separate_mesh_selected(vertices, edges=(), polygons=(), *, backend='PYTHON',
                            outputs=(True,)*6, numpy_output=False,
-                           include_isolated=True):
+                           include_isolated=True, connectivity='VERTEX'):
     """Return (six outputs, part count); unrequested outputs are empty lists."""
     result, count, _ = separate_mesh_with_analysis(
         vertices, edges, polygons, backend=backend, outputs=outputs,
-        numpy_output=numpy_output, include_isolated=include_isolated)
+        numpy_output=numpy_output, include_isolated=include_isolated,
+        connectivity=connectivity)
     return result, count
 
 
@@ -446,12 +448,16 @@ def _component_ids(labels, keep, numpy_output):
 
 def separate_mesh_with_analysis(vertices, edges=(), polygons=(), *, backend='PYTHON',
                                 outputs=(True,)*6, numpy_output=False,
-                                include_isolated=True, component_ids=False):
+                                include_isolated=True, component_ids=False,
+                                connectivity='VERTEX'):
     """Return (six outputs, count, vertex component IDs) in a single traversal.
 
-    IDs are aligned to original vertices, with -1 for excluded vertices.
+    IDs are aligned to original vertices, with -1 for excluded vertices
+    and -2 for vertices shared by several edge-connected parts.
     Unrequested IDs are None. Geometry is reconstructed only as requested.
     """
+    if connectivity not in ('VERTEX', 'EDGE'):
+        raise ValueError('Unknown connectivity mode: ' + str(connectivity))
     count = len(vertices)
     backend = resolve_backend(backend, vertices, edges, polygons)
     if numpy_output:
@@ -461,6 +467,9 @@ def separate_mesh_with_analysis(vertices, edges=(), polygons=(), *, backend='PYT
             numpy_output = False
     edges = _prepare_rows(edges, count, 2, 2, backend)
     polygons = _prepare_rows(polygons, count, 3, None, backend)
+    if connectivity == 'EDGE' and len(polygons):
+        return _edge_connected_result(vertices, edges, polygons, outputs, backend,
+                                      numpy_output, include_isolated, component_ids)
     if not len(edges) and not len(polygons):
         parts = count if include_isolated else 0
         if not parts or not any(outputs):
@@ -566,3 +575,128 @@ def _list_result(vertices, edges, polygons, labels, outputs, keep):
             for original_index, start in _row_starts(rows):
                 indices[part_of[start]].append(original_index)
     return (vs, es, ps, vi, ei, pi), len(part_by_root)
+
+
+def _boundary_key(a, b):
+    return (a, b) if a < b else (b, a)
+
+
+def _element_links(faces, wires):
+    """Build a graph of faces and explicit edges, not of vertices.
+
+    Face boundaries are undirected. A wire matching a face boundary belongs
+    to that face component; other wires connect to each other at endpoints.
+    A wire touching a face at a point cannot merge distinct surfaces.
+    """
+    boundaries = {}
+    for i, (_, row) in enumerate(faces):
+        a = row[-1]
+        for b in row:
+            if a != b:
+                owner = boundaries.setdefault(_boundary_key(a, b), i)
+                if owner != i:
+                    yield owner, i
+            a = b
+    free_endpoints = {}
+    for i, (_, (a, b)) in enumerate(wires, len(faces)):
+        owner = boundaries.get(_boundary_key(a, b))
+        if owner is not None:
+            yield owner, i
+        else:
+            for v in (a, b):
+                owner = free_endpoints.setdefault(v, i)
+                if owner != i:
+                    yield owner, i
+
+
+def _element_labels(faces, wires, backend):
+    count = len(faces) + len(wires)
+    links = _element_links(faces, wires)
+    if backend == 'PYTHON':
+        return _union_pairs(list(range(count)), links)
+    import numpy as np
+    pairs = np.fromiter((i for pair in links for i in pair), dtype=np.intp).reshape(-1, 2)
+    parent = np.arange(count, dtype=np.intp)
+    if backend == 'NUMBA':
+        return _numba_kernel()(parent, pairs).tolist()
+    return _numpy_labels(parent, pairs, np).tolist()
+
+
+def _edge_connected_result(vertices, edges, polygons, outputs, backend,
+                           numpy_output, include_isolated, component_ids):
+    want_v, want_e, want_p, want_vi, want_ei, want_pi = outputs
+    faces = list(_iter_rows(polygons))
+    wires = list(_iter_rows(edges))
+    labels = _element_labels(faces, wires, backend)
+    used = bytearray(len(vertices))
+    if not any(outputs) and not component_ids:
+        count = sum(i == root for i, root in enumerate(labels))
+        if include_isolated:
+            for rows in (faces, wires):
+                for _, row in rows:
+                    for v in row:
+                        used[v] = 1
+            count += used.count(0)
+        return ([],)*6, count, None
+
+    # A vertex may occur in multiple components, so a global vertex-to-part
+    # mapping is insufficient. Every topology row belongs to exactly one.
+    groups = {}
+    for i, (source_index, row) in enumerate(faces + wires):
+        root = labels[i]
+        group = groups.get(root)
+        if group is None:
+            group = (set(), [], [])
+            groups[root] = group
+        group[0].update(row)
+        for v in row:
+            used[v] = 1
+        if i < len(faces):
+            if want_p or want_pi:
+                group[2].append((source_index, row))
+        elif want_e or want_ei:
+            group[1].append((source_index, row))
+
+    # Order by minimum original vertex, breaking ties by first original
+    # polygon, then edge index (faces precede wires). Isolated points have
+    # unique vertex IDs and therefore need no special tie handling.
+    parts = [(sorted(group[0]), root, group[1], group[2])
+             for root, group in groups.items()]
+    if include_isolated:
+        parts.extend(([i], len(labels) + i, [], [])
+                     for i, flag in enumerate(used) if not flag)
+    parts.sort(key=lambda part: (part[0][0], part[1]))
+    ids = [-1]*len(vertices) if component_ids else None
+    result = tuple([] for _ in outputs)
+    if numpy_output:
+        import numpy as np
+        coords = np.asarray(vertices) if want_v else None
+    for part, (vi, _, es, ps) in enumerate(parts):
+        if ids is not None:
+            for v in vi:
+                ids[v] = part if ids[v] == -1 else -2
+        if want_v:
+            if numpy_output:
+                result[0].append(coords[vi])
+            else:
+                result[0].append([_copy_vertex(vertices[v]) for v in vi])
+        if want_vi:
+            result[3].append(np.asarray(vi, dtype=np.intp) if numpy_output else vi)
+        mapping = {v: i for i, v in enumerate(vi)} if want_e or want_p else None
+        for rows, t, ix, want_t, want_i, is_edges in (
+                (es, 1, 4, want_e, want_ei, True),
+                (ps, 2, 5, want_p, want_pi, False)):
+            if want_t:
+                data = [[mapping[v] for v in row] for _, row in rows]
+                if numpy_output:
+                    if not data:
+                        data = np.empty((0, 2 if is_edges else 0), dtype=np.intp)
+                    elif all(len(row) == len(data[0]) for row in data):
+                        data = np.asarray(data, dtype=np.intp)
+                result[t].append(data)
+            if want_i:
+                data = [i for i, _ in rows]
+                result[ix].append(np.asarray(data, dtype=np.intp) if numpy_output else data)
+    if ids is not None and numpy_output:
+        ids = np.asarray(ids, dtype=np.intp)
+    return result, len(parts), ids

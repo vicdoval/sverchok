@@ -138,3 +138,20 @@ for side in (512, 1024):
             numpy_output=True, component_ids=True))
         assert data[1] == 1 and data[2].shape == (n,) and not data[2].any()
         print(f'SEPARATE_LOOSE_BENCHMARK grid-{side}-array {backend}-component-id {n} 0 {len(p)} 1 {first:.3f} {warm:.3f}', flush=True)
+
+
+# Shared-edge connectivity is a different graph from vertex connectivity.
+# Use a regular grid and a fan of triangles which meet only at vertex zero.
+for name, (v, e, p) in [
+        ('edge-grid', arrays(grid(160))),
+        ('edge-point-contact', (np.zeros((6001, 3)), np.empty((0, 2), dtype=np.intp),
+                               np.array([[0, 2*i+1, 2*i+2] for i in range(3000)], dtype=np.intp)))]:
+    expected = 1 if name == 'edge-grid' else 3000
+    for backend in ('PYTHON', 'NUMPY', 'NUMBA'):
+        for mode, mask in [('count', (False,)*6), ('native', (True,)*6)]:
+            data, first, warm = timed(lambda: separate_mesh_with_analysis(
+                v, e, p, backend=backend, outputs=mask, numpy_output=True,
+                connectivity='EDGE', component_ids=True))
+            assert data[1] == expected
+            assert data[2][0] == (0 if expected == 1 else -2)
+            print(f'SEPARATE_LOOSE_BENCHMARK {name} {backend}-{mode} {len(v)} {len(e)} {len(p)} {expected} {first:.3f} {warm:.3f}', flush=True)

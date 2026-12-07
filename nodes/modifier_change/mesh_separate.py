@@ -52,6 +52,12 @@ class SvSeparateMeshNodeMk2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         name='Group by Mesh', description='Keep the parts of each matched input mesh in a separate list',
         default=False, update=updateNode)
 
+    connectivity: EnumProperty(
+        name='Connectivity',
+        items=[('VERTEX', 'Shared Vertices', 'All elements connected by a common vertex'),
+               ('EDGE', 'Shared Edges', 'Faces must share a boundary edge; free wires connect separately')],
+        default='VERTEX', update=updateNode)
+
     def sv_init(self, context):
         for sockets in (self.inputs, self.outputs):
             sockets.new('SvVerticesSocket', 'Vertices')
@@ -62,6 +68,7 @@ class SvSeparateMeshNodeMk2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
             self.outputs.new('SvStringsSocket', name)
 
     def draw_buttons(self, context, layout):
+        layout.prop(self, 'connectivity', text='')
         layout.prop(self, 'backend', text='')
         if self.backend not in ('PYTHON', 'AUTO') and resolve_backend(self.backend) != self.backend:
             layout.label(text='Using Python fallback')
@@ -86,7 +93,8 @@ class SvSeparateMeshNodeMk2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
                 parts, count, component_ids = separate_mesh_with_analysis(
                     v, e, p, backend=self.backend, outputs=linked[:6],
                     numpy_output=self.numpy_output,
-                    include_isolated=self.include_isolated, component_ids=linked[7])
+                    include_isolated=self.include_isolated, component_ids=linked[7],
+                    connectivity=self.connectivity)
                 for out, data, want in zip(result, parts, linked):
                     if want:
                         if self.group_by_mesh:

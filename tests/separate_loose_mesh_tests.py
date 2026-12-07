@@ -256,6 +256,73 @@ class SeparateLooseMeshTests(unittest.TestCase):
                 expected = kernel.separate_mesh(v, ee, pp)
                 self.assertEqual(kernel.separate_mesh(v, ee, pp, backend='NUMBA'), expected)
 
+    def test_edge_connectivity_contract(self):
+        v = vertices(11)
+        # Faces 0 and 1 meet only at vertex 0; faces 1 and 2 share
+        # edge (0, 4). Free wires touch the faces but cannot merge them.
+        e = [[1, 0], [], [4, 0], [2, 7], [7, 5], [2, 7], [9, 9]]
+        p = [[0, 1, 2], [0, 3, 4], [4, 0, 5, 6], [], [8, 8, 8]]
+        expected_vi = [[0, 1, 2], [0, 3, 4, 5, 6], [2, 5, 7], [8], [9], [10]]
+        expected_ei = [[0], [2], [3, 4, 5], [], [6], []]
+        expected_pi = [[0], [1, 2], [], [4], [], []]
+        expected_ids = [-2, 0, -2, 1, 1, -2, 1, 2, 3, 4, 5]
+        for backend in self.backends() + ['AUTO']:
+            for include in (True, False):
+                vi = expected_vi if include else expected_vi[:-1]
+                ei = expected_ei if include else expected_ei[:-1]
+                pi = expected_pi if include else expected_pi[:-1]
+                ids = expected_ids if include else expected_ids[:-1] + [-1]
+                expected = ([ [v[i] for i in row] for row in vi],
+                            [[[row.index(i) for i in e[j]] for j in indices]
+                             for row, indices in zip(vi, ei)],
+                            [[[row.index(i) for i in p[j]] for j in indices]
+                             for row, indices in zip(vi, pi)], vi, ei, pi)
+                for mask in product((False, True), repeat=6):
+                    data, count, got_ids = kernel.separate_mesh_with_analysis(
+                        v, e, p, backend=backend, outputs=mask,
+                        include_isolated=include, component_ids=True, connectivity='EDGE')
+                    self.assertEqual(count, len(vi))
+                    self.assertEqual(got_ids, ids)
+                    self.assertEqual(data, tuple(x if want else [] for x, want in zip(expected, mask)))
+
+    def test_edge_connectivity_nonmanifold_and_degenerate(self):
+        v = vertices(7)
+        p = [[0, 1, 2], [1, 0, 3], [0, 1, 4], [0, 0, 5], [0, 0, 6]]
+        for backend in self.backends():
+            r = kernel.separate_mesh(v, [], p, backend=backend, connectivity='EDGE')
+            self.assertEqual(r[5], [[0, 1, 2], [3], [4]])
+            self.assertEqual(r[3], [[0, 1, 2, 3, 4], [0, 5], [0, 6]])
+            # Wire-only meshes retain the original vertex-connected behavior.
+            e = [[0, 1], [1, 2], [4, 5]]
+            self.assertEqual(kernel.separate_mesh(v, e, backend=backend, connectivity='EDGE'),
+                             kernel.separate_mesh(v, e, backend=backend))
+            # A diagonal is not a shared boundary edge of a quad.
+            self.assertEqual(kernel.separate_mesh(v, [], [[0, 1, 2, 3], [0, 2, 4]],
+                                                  backend=backend, connectivity='EDGE')[5],
+                             [[0], [1]])
+
+    @unittest.skipUnless(importlib.util.find_spec('numpy'), 'NumPy not installed')
+    def test_edge_connectivity_native_copies(self):
+        import numpy as np
+        v = np.arange(18, dtype=np.float32).reshape(6, 3)
+        p = np.array([[0, 1, 2], [0, 3, 4]], dtype=np.intp)
+        e = np.array([[1, 0], [0, 3]], dtype=np.intp)
+        for backend in self.backends() + ['AUTO']:
+            data, count, ids = kernel.separate_mesh_with_analysis(
+                v, e, p, backend=backend, connectivity='EDGE',
+                numpy_output=True, component_ids=True)
+            self.assertEqual(count, 3)
+            self.assertEqual(ids.tolist(), [-2, 0, 0, 1, 1, 2])
+            self.assertEqual([x.tolist() for x in data[3]], [[0, 1, 2], [0, 3, 4], [5]])
+            self.assertEqual(data[0][0].dtype, v.dtype)
+            self.assertEqual(data[1][2].shape, (0, 2))
+            self.assertEqual(data[2][2].shape, (0, 0))
+            data[0][0][0, 0] = -100
+            self.assertEqual(v[0, 0], 0)
+            self.assertEqual(data[0][1][0, 0], 0)
+            data[2][0][0, 0] = -100
+            self.assertEqual(p[0, 0], 0)
+
     def test_duplicates_degenerate_and_order(self):
         v = vertices(5)
         e = [[4, 4], [2, 0], [2, 0], [0, 2]]

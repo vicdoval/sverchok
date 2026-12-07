@@ -31,7 +31,8 @@ Outputs
 * **Mesh Index**: one original matched mesh index per part, wrapped in a list.
 * **Vertex Component ID**: one ID for each original vertex, in original vertex
   order. IDs start at zero for every matched input mesh and follow the part
-  order. Excluded isolated vertices have ID -1.
+  order. Excluded isolated vertices have ID -1. In Shared Edges mode a vertex
+  belonging to multiple pieces has ID -2; Vertex Indices retains all memberships.
 * **Part Count**: one number per matched input mesh, including zero for empty
   meshes or meshes with no remaining parts.
 
@@ -65,6 +66,29 @@ Empty edge arrays have shape (0, 2), empty polygon arrays (0, 0), and index
 arrays are one-dimensional. Vertex Component ID is also an integer array.
 Mesh Index and Part Count retain their list representation.
 The default output format remains Python lists, independently of the backend.
+
+Connectivity
+------------
+
+**Shared Vertices** (default) uses incidence of all edges and polygons:
+any common vertex connects two elements.
+
+**Shared Edges** separates surface islands that only touch at a vertex.
+Two polygons connect only when they share an undirected nonzero-length
+boundary edge (two consecutive distinct vertex indices, including the
+closing edge). A diagonal does not count. All faces on a non-manifold
+edge are connected. Explicit edges matching a face boundary belong to that
+surface island. Other explicit edges form separate wire components by
+shared endpoints; they cannot merge surfaces at a vertex. Without polygons,
+the two modes produce identical wire components.
+
+A shared vertex may be duplicated across output pieces. Vertex Indices
+preserves the original index in each such piece; Vertex Component ID
+uses -2 for an ambiguous membership. Every edge and polygon still belongs
+to exactly one piece. Ties in minimum original vertex index are ordered
+by first polygon index, then first explicit edge index. Boundary matching
+currently uses a shared Python dictionary for all backends; backend choice
+accelerates the subsequent graph connectivity, not that dictionary step.
 
 Additional options
 ------------------

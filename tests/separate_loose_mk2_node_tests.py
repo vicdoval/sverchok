@@ -168,3 +168,26 @@ class SeparateLooseNodeTests(EmptyTreeTestCase):
                         ids = [x.tolist() for x in ids]
                     self.assertEqual(ids, [[-1, 0, -1, 0], [-1]*4, []])
                     self.assertEqual(node.outputs['Part Count'].sv_get(), [[1], [0], [0]])
+
+    def test_edge_connectivity_sockets(self):
+        source, node, sink, analysis = [
+            self.tree.nodes.new('SvSeparateMeshNodeMk2') for _ in range(4)]
+        self.assertEqual(node.connectivity, 'VERTEX')
+        self.tree.links.new(source.outputs['Vertices'], node.inputs['Vertices'])
+        self.tree.links.new(source.outputs['Polygons'], node.inputs['Polygons'])
+        self.tree.links.new(node.outputs['Vertices'], sink.inputs['Vertices'])
+        self.tree.links.new(node.outputs['Polygons'], sink.inputs['Polygons'])
+        self.tree.links.new(node.outputs['Vertex Component ID'], analysis.inputs['Edges'])
+        self.tree.links.new(node.outputs['Part Count'], analysis.inputs['Polygons'])
+        v = [(i, 0, 0) for i in range(5)]
+        for backend in ('PYTHON', 'NUMPY', 'NUMBA', 'AUTO'):
+            node.backend = backend
+            for mode, count, ids in (
+                    ('VERTEX', 1, [0]*5), ('EDGE', 2, [-2, 0, 0, 1, 1])):
+                node.connectivity = mode
+                sv_set_socket(node.inputs['Vertices'], [v])
+                sv_set_socket(node.inputs['Polygons'], [[[0, 1, 2], [0, 3, 4]]])
+                node.process()
+                self.assertEqual(node.outputs['Part Count'].sv_get(), [[count]])
+                self.assertEqual(node.outputs['Vertex Component ID'].sv_get(), [ids])
+                self.assertEqual(len(node.outputs['Vertices'].sv_get()), count)
