@@ -29,6 +29,20 @@ INVERSE_IDENTITY_MATRIX = np.array([[-1, 0,  0, 0],
 def vector_length(arr):
     return np.sqrt(arr[:, 0]**2 + arr[:, 1]**2 + arr[:, 2]**2)
 
+def select_inset_backend(active_faces, threads, numba_available=True):
+    """Conservative Auto policy for warm, complete mesh processing.
+
+    The crossover is deliberately above 10k faces: parallel geometry is fast
+    sooner, but list conversion dominates end-to-end performance. Scale the
+    threshold on machines with many threads to avoid overscheduling.
+    """
+    if not numba_available:
+        return False
+    if threads > 1 and active_faces >= max(20000, 5000 * threads):
+        return 'parallel'
+    return True
+
+
 def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inners, custom_normals, matrices,
                      zero_mode="SKIP", offset_mode='CENTER', proportional=False, concave_support=True,
                      output_old_face_id=False, output_old_v_id=False,
@@ -38,6 +52,7 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
     # The grouped backend is retained only for same-runner performance comparisons.
     grouped_numba = use_numba == 'grouped'
     parallel_numba = use_numba == 'parallel'
+    auto_numba = use_numba == 'auto'
     if use_numba:
         from sverchok.dependencies import numba
         use_numba = numba is not None and (offset_mode == 'CENTER' or
@@ -57,6 +72,12 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
 
     if not any(np_faces_mask):
         return
+
+    if auto_numba and use_numba:
+        active = int(np.count_nonzero(np_faces_mask))
+        if offset_mode == 'CENTER' and zero_mode == 'SKIP':
+            active = int(np.count_nonzero(np_faces_mask & (numpy_full_list(inset_rates, len(faces)) != 0)))
+        parallel_numba = select_inset_backend(active, numba.get_num_threads()) == 'parallel'
 
     if use_numba and not grouped_numba:
         from sverchok.utils.mesh.inset_faces_numba import inset_center_packed
