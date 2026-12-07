@@ -24,11 +24,15 @@ from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode, dataCorrect, zip_long_repeat
 from sverchok.utils.sv_bmesh_utils import bmesh_from_pydata, pydata_from_bmesh
 from sverchok.utils.nodes_mixins.sockets_config import ModifierNode
+from sverchok.utils.nodes_mixins.mesh_socket import (
+    SvMeshSocketMixin, mesh_input_mode_property, mesh_output_mode_property)
 
 
 def fill_holes(vertices, edges, s, correct_normals):
 
-    if not edges and not vertices:
+    if not len(edges):
+        return vertices, [], []
+    if not len(vertices):
         return False
 
     if len(edges[0]) != 2:
@@ -46,7 +50,7 @@ def fill_holes(vertices, edges, s, correct_normals):
     return (verts, edges, faces)
 
 
-class SvFillHolesNodeMK2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
+class SvFillHolesNodeMK2(SvMeshSocketMixin, ModifierNode, SverchCustomTreeNode, bpy.types.Node):
     '''Fills holes'''
     bl_idname = 'SvFillsHoleNodeMK2'
     bl_label = 'Fill Holes'
@@ -75,6 +79,16 @@ class SvFillHolesNodeMK2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         update=updateNode,
     )
 
+    mesh_component_inputs = ('vertices', 'edges')
+    mesh_component_outputs = ('vertices', 'edges', 'polygons')
+    mesh_input_mode: mesh_input_mode_property()
+    mesh_output_mode: mesh_output_mode_property()
+
+    def sv_update(self):
+        self.sync_mesh_inputs()
+        self.sync_mesh_outputs()
+        super().sv_update()
+
     def sv_init(self, context):
         self.inputs.new('SvVerticesSocket', 'vertices')
         self.inputs.new('SvStringsSocket', 'edges')
@@ -83,13 +97,15 @@ class SvFillHolesNodeMK2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         self.outputs.new('SvVerticesSocket', 'vertices')
         self.outputs.new('SvStringsSocket', 'edges')
         self.outputs.new('SvStringsSocket', 'polygons')
+        self.init_mesh_input()
+        self.init_mesh_output()
 
     @property
     def sv_internal_links(self):
-        return [
-            (self.inputs[0], self.outputs[0]),
-            (self.inputs[1], self.outputs[1]),
-        ]
+        links = [(self.inputs[0], self.outputs[0]), (self.inputs[1], self.outputs[1])]
+        if 'Mesh' in self.inputs and 'Mesh' in self.outputs:
+            links.append((self.inputs['Mesh'], self.outputs['Mesh']))
+        return links
     
     def draw_buttons(self, context, layout):
         box = layout.box()
@@ -98,18 +114,30 @@ class SvFillHolesNodeMK2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         pass
 
     def draw_buttons_ext(self, context, layout):
+        layout.prop(self, 'mesh_input_mode')
+        layout.prop(self, 'mesh_output_mode')
         box = layout
         box.prop(self, "correct_normals",)
         box.prop(self, "invert_normals",)
         pass
 
+    def rclick_menu(self, context, layout):
+        layout.prop_menu_enum(self, 'mesh_input_mode', text='Geometry Input')
+        layout.prop_menu_enum(self, 'mesh_output_mode', text='Geometry Output')
+
     def process(self):
 
-        if not (self.inputs['vertices'].is_linked and self.inputs['edges'].is_linked):
+        use_mesh = self.uses_mesh_input()
+        if not (use_mesh or all(self.inputs[name].is_linked for name in self.mesh_component_inputs)):
             return
-
-        verts = dataCorrect(self.inputs['vertices'].sv_get(deepcopy=False))
-        edges = dataCorrect(self.inputs['edges'].sv_get(deepcopy=False))
+        if use_mesh:
+            verts, edges, _ = self.mesh_input_pydata()
+            if not verts:
+                self.write_geometry_components([], [], [])
+                return
+        else:
+            verts = dataCorrect(self.inputs['vertices'].sv_get(deepcopy=False))
+            edges = dataCorrect(self.inputs['edges'].sv_get(deepcopy=False))
         sides = self.inputs['Sides'].sv_get(deepcopy=False)[0]
         verts_out = []
         edges_out = []
@@ -128,9 +156,7 @@ class SvFillHolesNodeMK2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
             edges_out.append(new_edges)
             polys_out.append(new_faces)
 
-        self.outputs['vertices'].sv_set(verts_out)
-        self.outputs['edges'].sv_set(edges_out)
-        self.outputs['polygons'].sv_set(polys_out)
+        self.write_geometry_components(verts_out, edges_out, polys_out)
         pass
 
 classes = [SvFillHolesNodeMK2]

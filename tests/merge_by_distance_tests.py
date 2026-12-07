@@ -230,7 +230,7 @@ class MergeBlenderRegistrationTests(unittest.TestCase):
         try:
             expected_counts = (
                 ('SvMergeByDistanceNode', 5, 6),
-                ('SvMergeByDistanceNumpyNode', 8, 11),
+                ('SvMergeByDistanceNumpyNode', 9, 12),
             )
             for node_id, num_inputs, num_outputs in expected_counts:
                 with self.subTest(node_id=node_id):

@@ -148,3 +148,15 @@ component. The node uses its original processing and group matching.
 To obtain a Mesh output, connect its three geometry outputs to Mesh Compose.
 Matrices remain a separate channel, as before. No native Mesh input groups
 or output mode are added to Mesh Join.
+
+
+Mesh Socket (experimental)
+--------------------------
+
+New nodes default to Mesh input and output on the development branch.
+Each dynamic input group has Mesh and Matrices sockets. Components mode
+exposes the original vertices, edges and polygons. Linked sockets stay
+visible and the selected mode takes precedence per group, with fallback
+to the connected representation. Last Group Empty, Join Groups, matrices
+and IDs retain their meaning. Nested Mesh collections flatten within each
+group in object order. Geometry Output supports Components, Mesh and Both.

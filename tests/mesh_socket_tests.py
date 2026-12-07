@@ -713,7 +713,7 @@ class MeshSocketTests(EmptyTreeTestCase):
                      'SvTriangulateNode', 'SvDeleteLooseNode',
                      'SvRecalcNormalsNode', 'SvPokeFacesNode', 'SvSmoothNode',
                      'SvSolidifyNodeMk2', 'SvSubdivideNodeMK2', 'SvDualMeshNodeMK2',
-                     'SvMergeByDistanceNumpyNode', 'SvWireframeNode',
+                     'SvMergeByDistanceNumpyNode', 'SvWireframeNode', 'SvFillsHoleNodeMK2',
                      'SvMatrixApplyJoinNode', 'SvSeparateMeshNode',
                      'SvMeshViewer', 'SvViewerDrawMk5'):
             with self.subTest(kind=kind):
@@ -980,3 +980,79 @@ class MeshSocketTests(EmptyTreeTestCase):
             self.assertEqual(a.edges.tolist(),b.edges.tolist())
             self.assertEqual(a.faces.to_list(),b.faces.to_list())
         self.assertEqual(source.to_pydata(),original)
+
+    def test_mesh_join_hybrid_group_modes(self):
+        import numpy as np
+        from sverchok.core.socket_data import sv_set_socket
+        self.tree.sv_process = False
+        meshes = [SvMesh([[0,0,0],[1,0,0],[0,1,0]], [[0,1]], [[0,1,2]]),
+                  SvMesh([[2,0,0],[3,0,0]], [[0,1]])]
+        legacy, native = [self.create('SvMeshJoinNodeMK3') for _ in range(2)]
+        self.assertEqual(native.mesh_input_mode, 'MESH')
+        self.assertEqual(native.mesh_output_mode, 'MESH')
+        legacy.mesh_input_mode = 'COMPONENTS'
+        for node in (legacy, native):
+            node.do_last_group_empty = True
+            node.sv_update()
+            node.mesh_output_mode = 'BOTH'
+            sink = self.create('NodeReroute')
+            self.tree.links.new(node.outputs['Mesh'], sink.inputs[0])
+            for i, mesh in enumerate(meshes):
+                if node == legacy:
+                    values = list(zip(('vertices','edges','polygons'), mesh.to_pydata()))
+                else:
+                    values = [('mesh', mesh)]
+                for name, value in values:
+                    src = self.create('NodeReroute')
+                    target = node.inputs[f'{name}{i}']
+                    self.tree.links.new(src.outputs[0], target)
+                    sv_set_socket(target, [value])
+                node.sv_update()
+            self.assertIn('mesh2', node.inputs)
+            src = self.create('NodeReroute')
+            self.tree.links.new(src.outputs[0], node.inputs['matrices1'])
+            sv_set_socket(node.inputs['matrices1'], [Matrix.Translation((2,3,4))])
+        for join in (True, False):
+            for apply in (True, False):
+                for node in (legacy, native):
+                    node.mesh_join = join
+                    node.matrixes_apply = apply
+                    node.process()
+                a,b = [n.outputs['Mesh'].sv_get() for n in (legacy,native)]
+                self.assertEqual(len(a),len(b))
+                for x,y in zip(a,b):
+                    np.testing.assert_allclose(x.vertices,y.vertices)
+                    self.assertEqual(x.edges.tolist(),y.edges.tolist())
+                    self.assertEqual(x.faces.to_list(),y.faces.to_list())
+                self.assertEqual(legacy.outputs['original_ids'].sv_get(),
+                                 native.outputs['original_ids'].sv_get())
+        identifier = native.inputs['mesh0'].identifier
+        native.mesh_input_mode = 'COMPONENTS'
+        self.assertTrue(native.inputs['mesh0'].is_linked)
+        self.assertFalse(native.inputs['mesh0'].hide)
+        self.assertEqual(native.inputs['mesh0'].identifier, identifier)
+
+    def test_fill_holes_mesh_input(self):
+        from sverchok.core.socket_data import sv_set_socket
+        self.tree.sv_process = False
+        mesh = SvMesh([[0,0,0],[1,0,0],[1,1,0],[0,1,0]],
+                      [[0,1],[1,2],[2,3],[3,0]])
+        legacy,native = [self.create('SvFillsHoleNodeMK2') for _ in range(2)]
+        legacy.mesh_input_mode = 'COMPONENTS'
+        for node in (legacy,native):
+            sink = self.create('NodeReroute')
+            self.tree.links.new(node.outputs['Mesh'],sink.inputs[0])
+        for node,values in ((legacy, [('vertices',mesh.vertices.tolist()),('edges',mesh.edges.tolist())]),
+                            (native, [('Mesh',mesh)])):
+            for name,value in values:
+                src = self.create('NodeReroute')
+                self.tree.links.new(src.outputs[0],node.inputs[name])
+                sv_set_socket(node.inputs[name],[value])
+        for invert in (False,True):
+            for node in (legacy,native):
+                node.invert_normals = invert
+                node.process()
+            a,b = [n.outputs['Mesh'].sv_get()[0] for n in (legacy,native)]
+            self.assertEqual(len(b.faces),1)
+            self.assertEqual(a.to_pydata(),b.to_pydata())
+        self.assertEqual(len(mesh.faces),0)

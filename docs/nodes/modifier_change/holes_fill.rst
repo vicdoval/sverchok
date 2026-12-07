@@ -67,3 +67,14 @@ Fill holes of formula shape, edges of initial shape + voronoi grid + fill holes
 .. image:: https://user-images.githubusercontent.com/14288520/200038462-1bd0c7fc-193f-423e-b5be-753008b3bc52.gif
   :target: https://user-images.githubusercontent.com/14288520/200038462-1bd0c7fc-193f-423e-b5be-753008b3bc52.gif
 
+
+
+Mesh Socket (experimental)
+--------------------------
+
+New nodes default to Mesh input and output on the development branch.
+Geometry Input and Geometry Output allow switching to Components; output
+also supports Both. The original edge-based Fill Holes algorithm is used
+for both inputs. Mesh input uses vertices and explicit edges; existing
+faces are not supplied to this reconstruction algorithm. An object without
+edges retains its vertices and produces no edges or faces.
