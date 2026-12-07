@@ -47,7 +47,8 @@ class SvInsetSpecialMk2(
         ('mathutils', 'Mathutils (Legacy)', 'Slower (Legacy. Face order may differ with new implementation)', 0),
         ('numpy', 'Numpy', 'Faster (Face order may differ of Mathutils mode implementation)', 1),
         ('numba', 'Numba (Experimental)', 'Compiled Center, Fan, Sides and Matrix; NumPy fallback if Numba is unavailable', 2),
-        ('numba_parallel', 'Numba Parallel (Experimental)', 'Multithreaded face processing; NumPy fallback if Numba is unavailable', 3)]
+        ('numba_parallel', 'Numba Parallel (Experimental)', 'Multithreaded face processing; NumPy fallback if Numba is unavailable', 3),
+        ('auto', 'Auto', 'Choose serial or parallel Numba by active face count; NumPy fallback', 4)]
     implementation: bpy.props.EnumProperty(
         name='Implementation',
         items=implentation_items,
@@ -203,7 +204,8 @@ class SvInsetSpecialMk2(
                     'output_pols_groups':output_pols_groups,
                     'output_new_verts_mask':output_new_verts_mask
                 }
-                res = inset_special_np(use_numba='parallel' if self.implementation == 'numba_parallel' else self.implementation == 'numba',
+                backend = {'numba': True, 'numba_parallel': 'parallel', 'auto': 'auto'}.get(self.implementation, False)
+                res = inset_special_np(use_numba=backend,
                                        output_numpy_vertices=self.output_numpy_vertices, **func_args)
             if not res:
                 if self.output_numpy_vertices and self.implementation != 'mathutils':
