@@ -38,6 +38,62 @@ try:
     from sverchok.utils.sv_json_export import JSONExporter
     from sverchok.utils.sv_json_import import JSONImporter
     from sverchok.nodes.modifier_make.bisect_mk2 import METADATA_OUTPUTS, PlaneCut
+    from sverchok.ui.nodes_replacement import deep_copy_property_group
+    from sverchok.core.update_system import SearchTree
+
+    # Exercise the actual replacement hooks on a connected legacy tree,
+    # including generic property copying and socket relinking. No GUI
+    # context is needed for these steps of the replacement operator.
+    migration = bpy.data.node_groups.new('Bisect connected migration','SverchCustomTreeType')
+    try:
+        old_nodes.register_old('SvBisectNode')
+        with migration.init_tree():
+            box = migration.nodes.new('SvBoxNodeMk2')
+            box.Size = 2.
+            matrix = migration.nodes.new('SvMatrixInNodeMK4')
+            matrix.location_ = (0,0,.137)
+            original = migration.nodes.new('SvBisectNode')
+            original.inner,original.fill = True,True
+            original.threshold = .00002
+            viewer = migration.nodes.new('SvViewerDrawMk4')
+            migration.links.new(box.outputs['Vers'],original.inputs['vertices'])
+            migration.links.new(box.outputs['Pols'],original.inputs['edg_pol'])
+            migration.links.new(matrix.outputs['Matrices'],original.inputs['cut_matrix'])
+            for out,inp in (('vertices','Vertices'),('edges','Edges'),('polygons','Polygons')):
+                migration.links.new(original.outputs[out],viewer.inputs[inp])
+
+        def evaluate_migration():
+            graph = SearchTree(migration)
+            for node in graph.sort_nodes(list(migration.nodes)):
+                graph.update_node(node,suppress=False)
+            return tuple([list(map(list,group)) for group in viewer.inputs[name].sv_get()]
+                         for name in ('Vertices','Edges','Polygons'))
+
+        expected = evaluate_migration()
+        assert len(expected[0]) == 1 and len(expected[2][0]) == 6
+
+        class IdentityMapping:
+            def get_new_input_name(self,name):
+                return name
+            def get_new_output_name(self,name):
+                return name
+
+        with migration.init_tree():
+            replacement = migration.nodes.new('SvBisectNodeMK2')
+            deep_copy_property_group(original,replacement)
+            replacement.migrate_props_pre_relink(original)
+            replacement.migrate_links_from(original,IdentityMapping())
+            replacement.migrate_from(original)
+            migration.nodes.remove(original)
+        assert replacement.input_mode == 'LEGACY'
+        assert replacement.implementation == 'BMESH'
+        assert replacement.inner and replacement.fill
+        assert np.isclose(replacement.threshold,.00002)
+        assert len(migration.links) == 6
+        assert evaluate_migration() == expected
+        print('CONNECTED LEGACY BISECT REPLACEMENT: OK',flush=True)
+    finally:
+        bpy.data.node_groups.remove(migration)
 
     tree = bpy.data.node_groups.new('Bisect NumPy smoke', 'SverchCustomTreeType')
     try:

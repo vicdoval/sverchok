@@ -9,6 +9,7 @@ on:
       - 'utils/mesh/mesh_bisect*.py'
       - 'nodes/modifier_make/bisect_mk2.py'
       - 'old_nodes/bisect.py'
+      - 'docs/nodes/modifier_make/bisect*.rst'
       - 'tests/*bisect*.py'
       - 'json_examples/Bisect MK2/**'
       - 'menus/full_by_*.yaml'
@@ -50,20 +51,10 @@ jobs:
         run: |
           mkdir -p bisect-results
           python tests/benchmark_mesh_bisect_prepared.py bisect-results/prepared.csv
-      - name: Paired geometry and timing check against MK2 before contours
-        if: github.event_name == 'push' && github.ref == 'refs/heads/feat/bisect_numpy'
-        run: |
-          git fetch --no-tags --depth=1 origin af1fb949ec3079872e73bf7a2dc002f3c20bd73e
-          git show af1fb949ec3079872e73bf7a2dc002f3c20bd73e:utils/mesh/mesh_bisect_numpy.py > "$RUNNER_TEMP/mk2_baseline.py"
-          python tests/benchmark_mesh_bisect_revision.py "$RUNNER_TEMP/mk2_baseline.py" bisect-results/contours-revision.csv
       - name: Benchmark split against two independent half-space cuts
         run: |
           mkdir -p bisect-results
-          if test -f "$RUNNER_TEMP/mk2_baseline.py"; then
-            python tests/benchmark_mesh_bisect_split.py bisect-results/split.csv "$RUNNER_TEMP/mk2_baseline.py"
-          else
-            python tests/benchmark_mesh_bisect_split.py bisect-results/split.csv
-          fi
+          python tests/benchmark_mesh_bisect_split.py bisect-results/split.csv
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -102,7 +93,7 @@ jobs:
       - name: Node registration and processing
         run: blender -b --factory-startup --python-exit-code 1 --python tests/validate_mesh_bisect_numpy_blender.py
       - name: Generate and reimport Bisect examples
-        run: blender -b --factory-startup --python-exit-code 1 --python tests/generate_bisect_numpy_examples.py -- bisect-examples --check-committed --generate-new
+        run: blender -b --factory-startup --python-exit-code 1 --python tests/generate_bisect_numpy_examples.py -- bisect-examples --check-committed
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -253,12 +253,7 @@ def main():
                 # In CI also verify the exact files shipped in the Examples
                 # menu, rather than only testing freshly generated exports.
                 committed = ROOT / 'json_examples' / 'Bisect MK2' / path.name
-                # During the one-time generation stage, new examples are
-                # tested from their actual Blender exports. Existing files
-                # must still pass the strict committed-file check.
-                generating = '--generate-new' in sys.argv and case in NEW_CASES
-                import_path = (committed if '--check-committed' in sys.argv
-                               and not generating else path)
+                import_path = committed if '--check-committed' in sys.argv else path
                 print(f'Reimporting example: {import_path}',flush=True)
                 importer = JSONImporter.init_from_path(str(import_path))
                 importer.import_into_tree(imported)
@@ -278,8 +273,9 @@ def main():
                 print(f'BISECT EXAMPLE ROUNDTRIP OK: {path.name}',flush=True)
                 # Retain exact exported JSON in the CI log as well as the
                 # downloadable artifact, for review and later inclusion.
-                print('BISECT_EXAMPLE_JSON '+json.dumps(
-                    {'filename':path.name,'tree':data},separators=(',',':')),flush=True)
+                if '--log-json' in sys.argv:
+                    print('BISECT_EXAMPLE_JSON '+json.dumps(
+                        {'filename':path.name,'tree':data},separators=(',',':')),flush=True)
             finally:
                 bpy.data.node_groups.remove(imported)
                 bpy.data.node_groups.remove(original)

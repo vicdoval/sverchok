@@ -181,6 +181,10 @@ Limitations
   differs from some legacy Bisect + Fill configurations.
 * Very near-degenerate geometry and non-manifold input can produce different
   topology from BMesh. Face/edge ordering is not expected to match BMesh.
+* Fill orients new caps toward the removed half-space, assuming that
+  closed input surfaces use outward winding. The node does not globally
+  reorient source faces; inward-wound inputs may therefore have an
+  inconsistent cap seam.
 * BMesh is the explicit legacy algorithm alternative. It does not silently
   fall back to NumPy or guarantee NumPy's cap winding or hole behavior.
   Compare both visual output and performance before changing engines.
@@ -239,16 +243,24 @@ Python lists. No Numba installation is required.
 Reproducible JSON examples
 --------------------------
 
-Open **Examples > Bisect MK2** in Sverchok, or import the four native
-JSON files from ``json_examples/Bisect MK2/``: Split box, Closed half box,
-Multiple sections, and Hollow torus.
+Open **Examples > Bisect MK2** in Sverchok, or import any of the nine native
+JSON files from ``json_examples/Bisect MK2/``.
 
-The example generator recreates these four compatibility trees and five
-additional MK2 examples: Split closed halves, Between parallel planes,
-Sequential perpendicular cuts (with weighted source metadata), Triangular
-section surface, and Hollow section contours (3D and 2D).
-The advanced examples are generated and validated in Blender before their
-native JSON exports are included in the repository.
+01. **Split box:** retain both sides in a single mesh with the combined input.
+02. **Closed half box:** keep and cap the positive half.
+03. **Multiple sections:** extract section edges at five heights.
+04. **Hollow torus:** cap an annular section while retaining its hole.
+05. **Split closed halves:** produce two closed mesh objects.
+06. **Between parallel planes:** extract a closed slab from a box.
+07. **Sequential perpendicular cuts:** clip to a quarter of a box, with
+    weighted source indices and weights for attribute transfer.
+08. **Triangular section surface:** return two triangles without the box.
+09. **Hollow section contours:** display the annular surface and expose
+    ordered 3D and local 2D paths with closed flags.
+
+All nine files are native Blender-generated exports with connected nodes,
+not hand-written JSON. The first four also exercise compatibility with
+earlier combined-input examples.
 
 Each tree is imported into a fresh tree to verify the connected socket
 results, including linked metadata, against the originals. The CI
