@@ -27,6 +27,7 @@ from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode, match_long_repeat, describe_data_shape, numpy_match_long_repeat, repeat_last_for_length
 from sverchok.utils.math import np_dot
 from sverchok.utils.nodes_mixins.recursive_nodes import SvRecursiveNode
+from sverchok.utils.nodes_mixins.mesh_socket import SvMeshSocketMixin, mesh_input_mode_property
 from sverchok.utils.modules.polygon_utils import pols_normals
 
 def select_verts_by_faces(faces, verts):
@@ -262,7 +263,7 @@ VERT_MODES = ['BySide', 'BBox', 'BySphere', 'ByPlane', 'ByCylinder']
 EDGE_MODES = ['EdgeDir']
 FACE_MODES = ['ByNormal', 'Outside']
 
-class SvMeshSelectNodeMk2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
+class SvMeshSelectNodeMk2(SvMeshSocketMixin, SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
     '''
     Triggers: Mask by geometry
     Tooltip: Select vertices, edges, faces by geometric criteria
@@ -312,11 +313,21 @@ class SvMeshSelectNodeMk2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode)
         if self.mode not in ['ByNormal', 'EdgeDir']:
             layout.prop(self, 'include_partial')
     def draw_buttons_ext(self, context, layout):
+        layout.prop(self, 'mesh_input_mode')
         self.draw_buttons(context, layout)
         layout.prop(self, 'list_match')
 
     def rclick_menu(self, context, layout):
+        layout.prop_menu_enum(self, 'mesh_input_mode', text='Geometry Input')
         layout.prop_menu_enum(self, "list_match", text="List Match")
+
+    mesh_component_inputs = ('Vertices', 'Edges', 'Polygons')
+    recursive_mesh_inputs = mesh_component_inputs
+    mesh_input_mode: mesh_input_mode_property()
+
+    def sv_update(self):
+        self.sync_mesh_inputs()
+        super().sv_update()
 
     def sv_init(self, context):
         self.inputs.new('SvVerticesSocket', "Vertices").is_mandatory = True
@@ -344,6 +355,7 @@ class SvMeshSelectNodeMk2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode)
         self.outputs.new('SvStringsSocket', 'FacesMask')
 
         self.update_mode(context)
+        self.init_mesh_input()
 
     def process_data(self, params):
         result = [[] for s in self.outputs]
