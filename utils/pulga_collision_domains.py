@@ -451,30 +451,37 @@ def _polygon_forces_loop(pos, vel, rads, triangles, faces, sizes, offsets,
     """
     n=len(pos)
     out=np.zeros((n,3),dtype=np.float64)
+    # Face geometry is unchanged during force accumulation. Compute its
+    # conservative bounds once, including all original polygon vertices.
+    bounds=np.empty((len(faces),6),dtype=np.float64)
+    for j in range(len(faces)):
+        lo_x=lo_y=lo_z=math.inf
+        hi_x=hi_y=hi_z=-math.inf
+        for k in range(sizes[j]):
+            idx=faces[j,k]
+            x,y,z=pos[idx,0],pos[idx,1],pos[idx,2]
+            lo_x=min(lo_x,x);lo_y=min(lo_y,y);lo_z=min(lo_z,z)
+            hi_x=max(hi_x,x);hi_y=max(hi_y,y);hi_z=max(hi_z,z)
+        bounds[j,0]=lo_x;bounds[j,1]=lo_y;bounds[j,2]=lo_z
+        bounds[j,3]=hi_x;bounds[j,4]=hi_y;bounds[j,5]=hi_z
     for i in range(n):
         px,py,pz=pos[i,0],pos[i,1],pos[i,2]
         radius=rads[i]+thickness[i]
         if radius<=0.0 or (strength[i]<=0.0 and damping[i]<=0.0):
             continue
         for j in range(len(faces)):
+            # Reject distant faces before checking their vertex incidence.
+            if (px<bounds[j,0]-radius or px>bounds[j,3]+radius or
+                py<bounds[j,1]-radius or py>bounds[j,4]+radius or
+                pz<bounds[j,2]-radius or pz>bounds[j,5]+radius):
+                continue
             size=sizes[j]
             blocked=False
-            lo_x=lo_y=lo_z=math.inf
-            hi_x=hi_y=hi_z=-math.inf
             for k in range(size):
-                id=faces[j,k]
-                if id==i:
+                if faces[j,k]==i:
                     blocked=True
                     break
-                x,y,z=pos[id,0],pos[id,1],pos[id,2]
-                lo_x=min(lo_x,x);lo_y=min(lo_y,y);lo_z=min(lo_z,z)
-                hi_x=max(hi_x,x);hi_y=max(hi_y,y);hi_z=max(hi_z,z)
             if blocked:
-                continue
-            # The entire bilinear patch and triangulation lie within the box.
-            if (px<lo_x-radius or px>hi_x+radius or
-                py<lo_y-radius or py>hi_y+radius or
-                pz<lo_z-radius or pz>hi_z+radius):
                 continue
 
             use_full=False
