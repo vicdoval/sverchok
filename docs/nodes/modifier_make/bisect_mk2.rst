@@ -37,6 +37,22 @@ Outputs
 * **vertices:** resulting vertices.
 * **edges:** resulting edges.
 * **polygons:** remaining and split polygon faces.
+* **Cut Vertices Mask:** true for output vertices on the cutting plane,
+  including original vertices within Threshold.
+* **Cut Edges Mask:** true for output edges lying on the section before
+  Fill. Includes existing coplanar edges, but excludes new cap diagonals.
+* **New Vertices Mask:** true for intersections created by clipping, not
+  original vertices already on the plane.
+* **Cap Faces Mask:** true only for faces actually created by Fill, not
+  original coplanar faces.
+* **Face Side:** -1 for negative, +1 for positive and 0 for coplanar or
+  cap faces (also 0 if a degenerate output face spans both sides).
+
+These five outputs are NumPy-engine features and are evaluated only when
+at least one is linked. Connecting them in BMesh mode produces an explicit
+error instead of approximate masks. Each list aligns with its corresponding
+output geometry, including Clean Output, Per Object, Flat, None and Join.
+For Join, the values describe the plane associated with each joined piece.
 
 Parameters
 ----------

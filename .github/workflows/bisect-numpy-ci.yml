@@ -50,6 +50,12 @@ jobs:
         run: |
           mkdir -p bisect-results
           python tests/benchmark_mesh_bisect_prepared.py bisect-results/prepared.csv
+      - name: Paired geometry and timing check against MK2 before masks
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feat/bisect_numpy'
+        run: |
+          git fetch --no-tags --depth=1 origin 891deb03642201b930f30dd7d7e13a6d676c79ee
+          git show 891deb03642201b930f30dd7d7e13a6d676c79ee:utils/mesh/mesh_bisect_numpy.py > "$RUNNER_TEMP/mk2_baseline.py"
+          python tests/benchmark_mesh_bisect_revision.py "$RUNNER_TEMP/mk2_baseline.py" bisect-results/masks-revision.csv
       - uses: actions/upload-artifact@v4
         if: always()
         with:

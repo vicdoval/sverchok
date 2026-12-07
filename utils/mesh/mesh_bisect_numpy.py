@@ -14,15 +14,62 @@ import numpy as np
 
 
 @dataclass
+class BisectMasks:
+    """Masks aligned to the returned geometry, not the input indices."""
+    cut_vertices: np.ndarray
+    cut_edges: np.ndarray
+    new_vertices: np.ndarray
+    cap_faces: np.ndarray
+    face_side: np.ndarray
+
+    def as_lists(self):
+        return tuple(a.tolist() for a in (
+            self.cut_vertices, self.cut_edges, self.new_vertices,
+            self.cap_faces, self.face_side))
+
+
+@dataclass
 class BisectResult:
     vertices: np.ndarray
     edges: np.ndarray
     faces: list[list[int]]
+    masks: BisectMasks | None = None
 
 
-def _empty():
-    return BisectResult(np.empty((0, 3), dtype=np.float64),
-                        np.empty((0, 2), dtype=np.int64), [])
+def _attach_masks(result, sides, ids=None, cap_count=0, section_before_fill=None):
+    """Use original vertex IDs and actual cap creation, never proximity matching."""
+    if ids is None:
+        ids = np.arange(len(result.vertices), dtype=np.int64)
+    else:
+        ids = np.asarray(ids, dtype=np.int64)
+    new = ids >= len(sides)
+    flags = np.zeros(len(ids), dtype=np.int8)
+    flags[~new] = sides[ids[~new]]
+    on_plane = flags == 0
+    cut_edges = np.all(on_plane[result.edges], axis=1)
+    if section_before_fill is not None:
+        # A triangulated cap has internal edges on the plane. Only edges
+        # already present before Fill are part of the section.
+        for i in np.flatnonzero(cut_edges):
+            a,b = ids[result.edges[i]]
+            cut_edges[i] = _edge(int(a),int(b)) in section_before_fill
+    cap_faces = np.zeros(len(result.faces), dtype=bool)
+    if cap_count:
+        cap_faces[-cap_count:] = True
+    face_side = np.zeros(len(result.faces), dtype=np.int8)
+    for i, face in enumerate(result.faces):
+        if not cap_faces[i]:
+            signs = flags[face]
+            pos, neg = np.any(signs > 0), np.any(signs < 0)
+            face_side[i] = int(pos) - int(neg)
+    result.masks = BisectMasks(on_plane, cut_edges, new, cap_faces, face_side)
+    return result
+
+
+def _empty(with_masks=False):
+    result = BisectResult(np.empty((0, 3), dtype=np.float64),
+                          np.empty((0, 2), dtype=np.int64), [])
+    return _attach_masks(result, np.empty(0, dtype=np.int8)) if with_masks else result
 
 
 def _edge(a, b):
@@ -620,15 +667,15 @@ class PreparedBisectMesh:
             self._topology = None
 
     def bisect(self, plane_point, plane_normal, *, clear_inner=False,
-               clear_outer=False, fill=False, threshold=1e-5):
+               clear_outer=False, fill=False, threshold=1e-5, with_masks=False):
         if self._topology is None:
-            return _empty()
+            return _empty(with_masks)
         point, normal, threshold = _plane_parameters(
             plane_point, plane_normal, threshold)
         result = _bisect_prepared(
             self._xyz, *self._topology, point, normal, threshold,
             clear_inner, clear_outer, fill, unchanged_cache=self._edge_cache,
-            classification_cache=self._classification_cache)
+            classification_cache=self._classification_cache, with_masks=with_masks)
         # Some unchanged source polygons are borrowed internally; do not
         # expose them through mutable Sverchok socket output.
         result.faces = [face.copy() for face in result.faces]
@@ -636,29 +683,32 @@ class PreparedBisectMesh:
 
 
 def bisect_mesh(vertices, edge_pol, plane_point, plane_normal, *,
-                clear_inner=False, clear_outer=False, fill=False, threshold=1e-5):
+                clear_inner=False, clear_outer=False, fill=False, threshold=1e-5,
+                with_masks=False):
     """Cut a surface mesh with an infinite plane; return vertices/edges/faces.
 
     ``edge_pol`` accepts either edges (pairs) or faces (3+ indices), like
     Sverchok's existing Bisect node. ``clear_inner`` removes signed-negative
     geometry; ``clear_outer`` removes signed-positive geometry. With both
-    enabled only on-plane vertices/edges remain.
+    enabled only on-plane vertices/edges remain. With ``with_masks=True``,
+    return aligned section, new-vertex, cap and face-side metadata.
     """
     xyz = np.asarray(vertices, dtype=np.float64)
     if xyz.size == 0:
-        return _empty()
+        return _empty(with_masks)
     if xyz.ndim != 2 or xyz.shape[1] != 3 or not np.isfinite(xyz).all():
         raise ValueError('Vertices must be finite Nx3 coordinates')
     point, normal, threshold = _plane_parameters(
         plane_point, plane_normal, threshold)
     return _bisect_prepared(
         xyz, *_prepare_topology(xyz, edge_pol), point, normal, threshold,
-        clear_inner, clear_outer, fill)
+        clear_inner, clear_outer, fill, with_masks=with_masks)
 
 
 def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
                      point, normal, threshold, clear_inner, clear_outer, fill,
-                     *, unchanged_cache=None, classification_cache=None):
+                     *, unchanged_cache=None, classification_cache=None,
+                     with_masks=False):
     signed = (xyz - point) @ normal
     sides = np.where(signed > threshold, 1, np.where(signed < -threshold, -1, 0))
     # A bisect that leaves all mesh geometry unchanged is by far the common
@@ -671,7 +721,7 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
         # for on-plane vertices and for caps within the wider Fill tolerance.
         low, high = sides.min(), sides.max()
         if (clear_inner and high < 0) or (clear_outer and low > 0):
-            return _empty()
+            return _empty(with_masks)
         all_kept = low >= 0 if clear_inner else high <= 0
         if all_kept and (not fill or np.min(np.abs(signed)) >
                          max(threshold * 2, 1e-12)):
@@ -680,7 +730,8 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
         # Keep-both intentionally preserves face self-edges, whereas
         # single-side output omits them. Cache these variants separately.
         if unchanged_cache is not None and keep_both in unchanged_cache:
-            return BisectResult(xyz.copy(), unchanged_cache[keep_both].copy(), polys)
+            result = BisectResult(xyz.copy(), unchanged_cache[keep_both].copy(), polys)
+            return _attach_masks(result, sides) if with_masks else result
         if is_faces and len(polys) >= 128:
             mesh_edges, _ = _face_edges(polys, len(xyz),
                                         array=geometries_array, keep_self=keep_both)
@@ -692,7 +743,8 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
             mesh_edges = np.asarray(sorted(mesh_edges), dtype=np.int64).reshape(-1, 2)
         if unchanged_cache is not None:
             unchanged_cache[keep_both] = mesh_edges.copy()
-        return BisectResult(xyz.copy(), mesh_edges, polys)
+        result = BisectResult(xyz.copy(), mesh_edges, polys)
+        return _attach_masks(result, sides) if with_masks else result
 
     # Classify all equally sized faces in one NumPy operation. Delayed until
     # after the unchanged-mesh fast path to avoid unnecessary allocations.
@@ -894,9 +946,22 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
 
     coords = _intersection_coordinates(xyz, signed, point, normal, cut_pairs)
 
+    cap_count = 0
+    section_before_fill = None
     if fill and not (clear_inner and clear_outer) and (clear_inner != clear_outer):
         cap = _cap_loops(faces, coords, signed_list, normal,
                          threshold, keep_positive=clear_inner)
+        if with_masks and cap:
+            cap_count = len(cap)
+            # Classify using the same tolerance as the clipping operation.
+            # Fill itself can consider a slightly wider tolerance.
+            section_before_fill = set(edges_set)
+            if batch_topology:
+                section_before_fill.update(
+                    _edge(a,b) for face in faces
+                    for a,b in zip(face,face[1:]+face[:1])
+                    if abs(signed_list[a]) <= threshold and
+                    abs(signed_list[b]) <= threshold)
         for ring in cap:
             faces.append(ring)
             if not batch_topology:
@@ -916,10 +981,14 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
         ids = np.flatnonzero(retained)
         coordinates = coords
         if len(ids) == len(coords):
-            return BisectResult(coordinates, mesh_edges, faces)
+            result = BisectResult(coordinates, mesh_edges, faces)
+            return (_attach_masks(result, sides, None, cap_count, section_before_fill)
+                    if with_masks else result)
         mapping = (np.cumsum(retained, dtype=np.int64) - 1)
-        return BisectResult(coordinates[ids], mapping[mesh_edges],
-                            _remap_face_indices(faces, corners, mapping))
+        result = BisectResult(coordinates[ids], mapping[mesh_edges],
+                              _remap_face_indices(faces, corners, mapping))
+        return (_attach_masks(result, sides, ids, cap_count, section_before_fill)
+                if with_masks else result)
 
     if clear_inner and clear_outer:
         # Retain section edges and on-plane vertices, including isolated ones.
@@ -934,18 +1003,22 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
     retain.update(i for face in faces for i in face)
     retain.update(i for edge in edges_set for i in edge)
     if not retain:
-        return _empty()
+        return _empty(with_masks)
     sorted_edges = sorted(edges_set)
     if len(retain) == len(coords):
-        return BisectResult(coords,
-                            np.asarray(sorted_edges, dtype=np.int64).reshape(-1, 2),
-                            faces)
+        result = BisectResult(coords,
+                              np.asarray(sorted_edges, dtype=np.int64).reshape(-1, 2),
+                              faces)
+        return (_attach_masks(result, sides, None, cap_count, section_before_fill)
+                if with_masks else result)
     ids = sorted(retain)
     mapping = {old: new for new, old in enumerate(ids)}
     # The mapping is monotonic and edges are already sorted and canonical.
-    return BisectResult(
+    result = BisectResult(
         coords[ids],
         np.asarray([(mapping[a], mapping[b]) for a, b in sorted_edges],
                    dtype=np.int64).reshape(-1, 2),
         [[mapping[i] for i in face] for face in faces],
     )
+    return (_attach_masks(result, sides, ids, cap_count, section_before_fill)
+            if with_masks else result)

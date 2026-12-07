@@ -14,6 +14,10 @@ from sverchok.utils.mesh.mesh_bisect_numpy import (
     bisect_mesh, PreparedBisectMesh, BisectResult)
 
 
+MASK_OUTPUTS = ('Cut Vertices Mask', 'Cut Edges Mask', 'New Vertices Mask',
+                'Cap Faces Mask', 'Face Side')
+
+
 class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
     """Triggers: bisect numpy plane cut; Tooltip: Cut a mesh with an infinite plane"""
     bl_idname = 'SvBisectNodeMK2'
@@ -72,6 +76,8 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
         self.outputs.new('SvVerticesSocket', 'vertices')
         self.outputs.new('SvStringsSocket', 'edges')
         self.outputs.new('SvStringsSocket', 'polygons')
+        for name in MASK_OUTPUTS:
+            self.outputs.new('SvStringsSocket', name)
 
     @property
     def sv_internal_links(self):
@@ -119,11 +125,11 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
         edges = result.edges if self.out_np[1] else result.edges.tolist()
         return vertices, edges, result.faces
 
-    def _bisect(self, vertices, edge_pol, cut_mat, prepared=None):
+    def _bisect(self, vertices, edge_pol, cut_mat, prepared=None, with_masks=False):
         pp = cut_mat.to_translation()
         pno = Vector((0.0, 0.0, 1.0)) @ cut_mat.to_3x3().transposed()
         options = dict(clear_inner=self.inner, clear_outer=self.outer,
-                       fill=self.fill, threshold=self.threshold)
+                       fill=self.fill, threshold=self.threshold, with_masks=with_masks)
         if self.implementation == 'BMESH':
             # Keep the original clipping operation and index update order.
             # Import the legacy helper only when the alternative is selected.
@@ -148,32 +154,40 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
     def process_data(self, params):
         verts_s, edge_pol_s, cut_mats_s = params
         verts_out, edges_out, polys_out = [], [], []
+        masks_out = [[] for _ in MASK_OUTPUTS]
+        with_masks = any(self.outputs[name].is_linked for name in MASK_OUTPUTS)
+        if with_masks and self.implementation != 'NUMPY':
+            raise ValueError('Topological masks require the NumPy implementation')
+
+        def append_masks(result, destination):
+            if with_masks:
+                for out, data in zip(destination, result.masks.as_lists()):
+                    out.append(data)
+
         if self.slice_mode:
             for vertices, edge_pol, mat in zip(verts_s, edge_pol_s, cut_mats_s):
-                result = self._bisect(vertices, edge_pol, mat)
+                result = self._bisect(vertices, edge_pol, mat, with_masks=with_masks)
                 if self.remove_empty and not len(result.vertices):
                     continue
                 v, e, f = self._output(result)
                 verts_out.append(v)
                 edges_out.append(e)
                 polys_out.append(f)
+                append_masks(result, masks_out)
         else:
             for vertices, edge_pol, cut_mats in zip(verts_s, edge_pol_s, cut_mats_s):
                 vs, es, ps = [], [], []
-                # Preserve support for iterable matrix groups while preparing
-                # only once within this evaluation: no stale socket cache.
+                local_masks = [[] for _ in MASK_OUTPUTS] if with_masks else None
                 if not hasattr(cut_mats, '__len__'):
                     cut_mats = list(cut_mats)
                 prepared = (PreparedBisectMesh(vertices, edge_pol)
                             if self.implementation == 'NUMPY' and len(cut_mats) > 1
                             else None)
                 for mat in cut_mats:
-                    result = self._bisect(vertices, edge_pol, mat, prepared)
+                    result = self._bisect(vertices, edge_pol, mat, prepared, with_masks)
                     if self.remove_empty and not len(result.vertices):
                         continue
                     if self.correct_output == 'JOIN':
-                        # mesh_join expects list geometry; convert only after
-                        # joining to honor the independent NumPy output toggles.
                         v, e, f = result.vertices.tolist(), result.edges.tolist(), result.faces
                     else:
                         v, e, f = self._output(result)
@@ -181,14 +195,19 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
                         verts_out.append(v)
                         edges_out.append(e)
                         polys_out.append(f)
+                        append_masks(result, masks_out)
                     else:
                         vs.append(v)
                         es.append(e)
                         ps.append(f)
+                        append_masks(result, local_masks)
                 if self.correct_output == 'NONE':
                     verts_out.append(vs)
                     edges_out.append(es)
                     polys_out.append(ps)
+                    if with_masks:
+                        for out, data in zip(masks_out, local_masks):
+                            out.append(data)
                 elif self.correct_output == 'JOIN' and vs:
                     joined = mesh_join(vs, es, ps)
                     verts_out.extend(np.asarray(v, dtype=np.float64) if self.out_np[0] else v
@@ -196,7 +215,10 @@ class SvBisectNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
                     edges_out.extend(np.asarray(e, dtype=np.int64).reshape(-1, 2)
                                      if self.out_np[1] else e for e in joined[1])
                     polys_out.extend(joined[2])
-        return verts_out, edges_out, polys_out
+                    if with_masks:
+                        for out, data in zip(masks_out, local_masks):
+                            out.append([item for group in data for item in group])
+        return (verts_out, edges_out, polys_out, *masks_out)
 
 
 def register():

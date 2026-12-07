@@ -22,11 +22,16 @@ from sverchok import old_nodes
 from sverchok.utils.sv_bmesh_utils import bmesh_from_pydata
 from sverchok.utils.sv_json_export import JSONExporter
 from sverchok.utils.sv_json_import import JSONImporter
+from sverchok.nodes.modifier_make.bisect_mk2 import MASK_OUTPUTS
 
 V = [(-1,-1,-1), (1,-1,-1), (1,1,-1), (-1,1,-1),
      (-1,-1,1), (1,-1,1), (1,1,1), (-1,1,1)]
 F = [[0,3,2,1], [4,5,6,7], [0,1,5,4],
      [1,2,6,5], [2,3,7,6], [3,0,4,7]]
+
+def geometry(node, params):
+    return node.process_data(params)[:3]
+
 
 # Enable through Blender so AddonPreferences exists during registration.
 assert bpy.ops.preferences.addon_enable(module='sverchok') == {'FINISHED'}
@@ -53,7 +58,7 @@ try:
                     n.inner,n.outer,n.fill = inner,outer,fill
                 mats = [Matrix.Identity(4),Matrix.Translation((0,0,.137))]
                 expected = legacy.process_data([[bm],[mats]])
-                actual = candidate.process_data([[V],[F],[mats]])
+                actual = geometry(candidate, [[V],[F],[mats]])
                 for a,b in zip(expected,actual):
                     assert [list(map(list,g)) for g in a] == [list(map(list,g)) for g in b]
         finally:
@@ -73,11 +78,12 @@ try:
         candidate.inner = candidate.outer = candidate.fill = False
         for node in (legacy, candidate):
             assert [sock.name for sock in node.inputs] == ['vertices', 'edg_pol', 'cut_matrix']
-            assert [sock.name for sock in node.outputs] == ['vertices', 'edges', 'polygons']
+            assert [sock.name for sock in node.outputs][:3] == ['vertices', 'edges', 'polygons']
+        assert tuple(s.name for s in candidate.outputs[3:]) == MASK_OUTPUTS
         assert candidate.bl_idname != legacy.bl_idname
         candidate.inner = True
         candidate.fill = True
-        verts, edges, faces = candidate.process_data(
+        verts, edges, faces = geometry(candidate, 
             [[V], [F], [[Matrix.Identity(4)]]])
         assert len(verts) == len(edges) == len(faces) == 1
         assert len(verts[0]) == 8 and len(faces[0]) == 6
@@ -86,7 +92,7 @@ try:
         from collections import Counter
         hollow_v = V + [tuple(.4*x for x in v) for v in V]
         hollow_f = F + [[i+8 for i in reversed(f)] for f in F]
-        hv, he, hf = candidate.process_data(
+        hv, he, hf = geometry(candidate, 
             [[hollow_v], [hollow_f], [[Matrix.Identity(4)]]])
         assert len(hv[0]) == 16
         incidence = Counter(tuple(sorted((a,b))) for face in hf[0]
@@ -96,25 +102,25 @@ try:
         assert len(cap) == 8 and all(len(face) == 3 for face in cap)
         candidate.correct_output = 'FLAT'
         mats = [Matrix.Translation((0, 0, z)) for z in (-0.5, 0.5, 2.)]
-        many = candidate.process_data([[V], [F], [mats]])
-        expected = [candidate.process_data([[V], [F], [[mat]]]) for mat in mats]
+        many = geometry(candidate, [[V], [F], [mats]])
+        expected = [geometry(candidate, [[V], [F], [[mat]]]) for mat in mats]
         for output, single in zip(many, zip(*expected)):
             assert output == [x[0] for x in single]
         candidate.out_np = (True, True)
-        many = candidate.process_data([[V], [F], [mats]])
+        many = geometry(candidate, [[V], [F], [mats]])
         assert all(hasattr(v, 'shape') for v in many[0] + many[1])
         # All output modes preserve list matching and index offsets.
         candidate.out_np = (False, False)
         candidate.remove_empty = True
-        flat = candidate.process_data([[V], [F], [mats]])
+        flat = geometry(candidate, [[V], [F], [mats]])
         assert [len(x) for x in flat] == [2,2,2]
         candidate.correct_output = 'NONE'
-        nested = candidate.process_data([[V], [F], [mats]])
+        nested = geometry(candidate, [[V], [F], [mats]])
         assert nested == tuple([x] for x in flat)
         candidate.correct_output = 'JOIN'
         for flags in ((False,False),(True,False),(False,True),(True,True)):
             candidate.out_np = flags
-            jv,je,jf = candidate.process_data([[V], [F], [mats]])
+            jv,je,jf = geometry(candidate, [[V], [F], [mats]])
             assert len(jv) == len(je) == len(jf) == 1
             assert isinstance(jv[0], np.ndarray) == flags[0]
             assert isinstance(je[0], np.ndarray) == flags[1]
@@ -125,17 +131,46 @@ try:
         candidate.out_np = (False,False)
         candidate.correct_output = 'FLAT'
         candidate.slice_mode = True
-        per_object = candidate.process_data([[V,V], [F,F], mats[:2]])
+        per_object = geometry(candidate, [[V,V], [F,F], mats[:2]])
         assert per_object == flat
         candidate.slice_mode = False
-        from_iterator = candidate.process_data([[V], [F], [iter(mats)]])
+        from_iterator = geometry(candidate, [[V], [F], [iter(mats)]])
         assert from_iterator == flat
         candidate.inner = candidate.outer = True
         candidate.fill = False
-        section = candidate.process_data([[V], [F], [[Matrix.Identity(4)]]])
+        section = geometry(candidate, [[V], [F], [[Matrix.Identity(4)]]])
         assert len(section[0][0]) == len(section[1][0]) == 4
         assert section[2] == [[]]
-        print('BLENDER BISECT NODE SMOKE: OK (registration, sockets, hollow cube, multiple planes, output modes, section)')
+        # Attach sinks to the new outputs to activate metadata. Masks must
+        # align with all geometry modes, even after dropping empty cuts.
+        sink = tree.nodes.new('SvViewerDrawMk4')
+        tree.links.new(candidate.outputs['Cap Faces Mask'], sink.inputs['Edges'])
+        candidate.outer = False
+        candidate.fill = True
+        flat = candidate.process_data([[V],[F],[mats]])
+        assert [len(x) for x in flat] == [2]*8
+        for v,e,f,cv,ce,nv,cap,side in zip(*flat):
+            assert [len(cv),len(ce),len(nv),len(cap),len(side)] == [
+                len(v),len(e),len(v),len(f),len(f)]
+            assert sum(cv) == sum(ce) == sum(nv) == 4
+            assert sum(cap) == 1 and side.count(0) == 1
+        candidate.correct_output = 'NONE'
+        assert candidate.process_data([[V],[F],[mats]]) == tuple([x] for x in flat)
+        candidate.correct_output = 'JOIN'
+        joined = candidate.process_data([[V],[F],[mats]])
+        for i in range(3,8):
+            assert joined[i] == [[item for group in flat[i] for item in group]]
+        candidate.correct_output = 'FLAT'
+        candidate.slice_mode = True
+        assert candidate.process_data([[V,V],[F,F],mats[:2]]) == flat
+        candidate.implementation = 'BMESH'
+        try:
+            candidate.process_data([[V],[F],[mats[0]]])
+        except ValueError as exc:
+            assert 'NumPy' in str(exc)
+        else:
+            raise AssertionError('BMesh must not emit inaccurate masks')
+        print('BLENDER BISECT NODE SMOKE: OK (registration, sockets, hollow cube, multiple planes, output modes, section, masks)')
     finally:
         bpy.data.node_groups.remove(tree)
 finally:
