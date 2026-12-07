@@ -81,10 +81,12 @@ class TestAdvancedCaps(unittest.TestCase):
             self.assertFalse(np.any(p.section_surface((0,0,0),(0,0,1)).vertices==99))
         for v,f,point in ((V,F,(0,0,3)),(V,F,(0,0,1)),
                           (V,[[0,4]],(0,0,0)),(V,[F[2]],(0,0,0)),([],[],(0,0,0))):
-            r=core.section_surface(v,f,point,(0,0,1),with_masks=True,with_provenance=True)
-            self.assertEqual(len(r.vertices),0)
-            self.assertEqual(r.masks.as_lists(),([],[],[],[],[]))
-            self.assertEqual(r.provenance.as_lists(),([],[],[],[]))
+            for mode in ('NGONS','TRIANGLES'):
+                r=core.section_surface(v,f,point,(0,0,1),cap_mode=mode,
+                                       with_masks=True,with_provenance=True)
+                self.assertEqual(len(r.vertices),0)
+                self.assertEqual(r.masks.as_lists(),([],[],[],[],[]))
+                self.assertEqual(r.provenance.as_lists(),([],[],[],[]))
 
     def test_split_sequence_and_fill_disabled(self):
         p=core.PreparedBisectMesh(V,F)

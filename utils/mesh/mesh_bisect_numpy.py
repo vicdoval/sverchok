@@ -1320,7 +1320,7 @@ def _bisect_prepared(xyz, geometries_array, polys, wire_edges, is_faces,
             except ImportError:
                 from mesh_bisect_caps import triangulate_cap_faces
             cap = triangulate_cap_faces(cap, coords, normal)
-        elif cap_mode != 'NGONS':
+        elif cap_mode not in ('NGONS','TRIANGLES'):
             raise ValueError('Unknown cap mode: ' + str(cap_mode))
         if with_masks and cap:
             cap_count = len(cap)
