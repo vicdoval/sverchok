@@ -148,10 +148,13 @@ for name, (v, e, p) in [
                                np.array([[0, 2*i+1, 2*i+2] for i in range(3000)], dtype=np.intp)))]:
     expected = 1 if name == 'edge-grid' else 3000
     for backend in ('PYTHON', 'NUMPY', 'NUMBA'):
-        for mode, mask in [('count', (False,)*6), ('native', (True,)*6)]:
+        for mode, mask, ids in [('count', (False,)*6, False),
+                                ('component-id', (False,)*6, True),
+                                ('native', (True,)*6, True)]:
             data, first, warm = timed(lambda: separate_mesh_with_analysis(
                 v, e, p, backend=backend, outputs=mask, numpy_output=True,
-                connectivity='EDGE', component_ids=True))
+                connectivity='EDGE', component_ids=ids))
             assert data[1] == expected
-            assert data[2][0] == (0 if expected == 1 else -2)
+            if ids:
+                assert data[2][0] == (0 if expected == 1 else -2)
             print(f'SEPARATE_LOOSE_BENCHMARK {name} {backend}-{mode} {len(v)} {len(e)} {len(p)} {expected} {first:.3f} {warm:.3f}', flush=True)

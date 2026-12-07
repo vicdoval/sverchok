@@ -622,12 +622,99 @@ def _element_labels(faces, wires, backend):
     return _numpy_labels(parent, pairs, np).tolist()
 
 
+def _dense_element_labels(polygons, edges, backend, np):
+    """Match undirected boundary edges in bulk, preserving face/wire rules.
+
+    Within a sorted boundary group the first owner is a face whenever
+    one exists. Link adjacent owners only in these groups. Unmatched
+    explicit edges are connected separately by their endpoint incidence.
+    No packed integer key is used, avoiding overflow with large indices.
+    """
+    nf, width = polygons.shape
+    ne = len(edges)
+    a = polygons.ravel()
+    b = np.roll(polygons, -1, axis=1).ravel()
+    valid = a != b
+    owners = np.repeat(np.arange(nf, dtype=np.intp), width)[valid]
+    a, b = a[valid], b[valid]
+    if ne:
+        a = np.concatenate((a, edges[:, 0]))
+        b = np.concatenate((b, edges[:, 1]))
+        owners = np.concatenate((owners, np.arange(nf, nf+ne, dtype=np.intp)))
+    lo, hi = np.minimum(a, b), np.maximum(a, b)
+    order = np.lexsort((owners, hi, lo))
+    lo, hi, owners = lo[order], hi[order], owners[order]
+    same = (lo[1:] == lo[:-1]) & (hi[1:] == hi[:-1])
+    if ne:
+        # The first owner per group determines whether it is a boundary
+        # of a face. Explicit edges with no face owner are free wires.
+        starts = np.empty(len(owners), dtype=bool)
+        starts[0] = True
+        starts[1:] = ~same
+        first = np.maximum.accumulate(np.where(
+            starts, np.arange(len(owners), dtype=np.intp), 0))
+        on_face = owners[first] < nf
+        free = owners[(owners >= nf) & ~on_face] - nf
+        same &= on_face[1:]
+    else:
+        free = np.empty(0, dtype=np.intp)
+    pairs = np.column_stack((owners[:-1][same], owners[1:][same]))
+    if len(free):
+        endpoints = edges[free].ravel()
+        wire_owners = np.repeat(free + nf, 2)
+        order = np.argsort(endpoints, kind='stable')
+        endpoints, wire_owners = endpoints[order], wire_owners[order]
+        same = endpoints[1:] == endpoints[:-1]
+        wire_pairs = np.column_stack((wire_owners[:-1][same], wire_owners[1:][same]))
+        pairs = np.concatenate((pairs, wire_pairs))
+    parent = np.arange(nf + ne, dtype=np.intp)
+    if backend == 'NUMBA':
+        return _numba_kernel()(parent, pairs)
+    return _numpy_labels(parent, pairs, np)
+
+
 def _edge_connected_result(vertices, edges, polygons, outputs, backend,
                            numpy_output, include_isolated, component_ids):
     want_v, want_e, want_p, want_vi, want_ei, want_pi = outputs
+    # Dense regular topology can resolve connectivity without creating
+    # millions of Python tuples, including for analysis-only requests.
+    dense = (backend != 'PYTHON' and not isinstance(polygons, list)
+             and (not isinstance(edges, list) or not edges))
+    if dense:
+        import numpy as np
+        e = np.empty((0, 2), dtype=np.intp) if isinstance(edges, list) else edges
+        labels = _dense_element_labels(polygons, e, backend, np)
+        count = np.count_nonzero(labels == np.arange(len(labels), dtype=np.intp))
+        if not any(outputs) and not component_ids:
+            if include_isolated:
+                used = np.zeros(len(vertices), dtype=bool)
+                used[polygons.ravel()] = True
+                used[e.ravel()] = True
+                count += len(vertices) - np.count_nonzero(used)
+            return ([],)*6, int(count), None
+        if count == 1:
+            used = np.zeros(len(vertices), dtype=bool)
+            used[polygons.ravel()] = True
+            used[e.ravel()] = True
+            if used.all():
+                # With a single component and all vertices used, the
+                # local indices are identical to the input indices.
+                vertex_labels = np.zeros(len(vertices), dtype=np.intp)
+                ids = _component_ids(vertex_labels, None, numpy_output) if component_ids else None
+                if numpy_output:
+                    data, count = _native_result(vertices, edges, polygons,
+                                                 vertex_labels, outputs, backend, None)
+                elif any(outputs):
+                    data, count = _list_result(vertices, edges, polygons,
+                                               vertex_labels, outputs, None)
+                else:
+                    data, count = ([],)*6, 1
+                return data, count, ids
+        labels = labels.tolist()
     faces = list(_iter_rows(polygons))
     wires = list(_iter_rows(edges))
-    labels = _element_labels(faces, wires, backend)
+    if not dense:
+        labels = _element_labels(faces, wires, backend)
     used = bytearray(len(vertices))
     if not any(outputs) and not component_ids:
         count = sum(i == root for i, root in enumerate(labels))

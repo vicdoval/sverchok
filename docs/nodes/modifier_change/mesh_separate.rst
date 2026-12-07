@@ -74,8 +74,8 @@ Connectivity
 any common vertex connects two elements.
 
 **Shared Edges** separates surface islands that only touch at a vertex.
-Two polygons connect only when they share an undirected nonzero-length
-boundary edge (two consecutive distinct vertex indices, including the
+Two polygons connect only when they share an undirected boundary edge with distinct
+vertex indices (two consecutive distinct vertex indices, including the
 closing edge). A diagonal does not count. All faces on a non-manifold
 edge are connected. Explicit edges matching a face boundary belong to that
 surface island. Other explicit edges form separate wire components by
@@ -86,9 +86,9 @@ A shared vertex may be duplicated across output pieces. Vertex Indices
 preserves the original index in each such piece; Vertex Component ID
 uses -2 for an ambiguous membership. Every edge and polygon still belongs
 to exactly one piece. Ties in minimum original vertex index are ordered
-by first polygon index, then first explicit edge index. Boundary matching
-currently uses a shared Python dictionary for all backends; backend choice
-accelerates the subsequent graph connectivity, not that dictionary step.
+by first polygon index, then first explicit edge index. Boundary matching uses sorted NumPy arrays for regular topology in NumPy
+and Numba modes. Ragged topology and the Python backend use a dictionary.
+Both paths follow the same connectivity and ordering rules.
 
 Additional options
 ------------------

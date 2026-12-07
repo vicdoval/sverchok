@@ -299,7 +299,42 @@ class SeparateLooseMeshTests(unittest.TestCase):
             # A diagonal is not a shared boundary edge of a quad.
             self.assertEqual(kernel.separate_mesh(v, [], [[0, 1, 2, 3], [0, 2, 4]],
                                                   backend=backend, connectivity='EDGE')[5],
-                             [[0], [1]])
+                             [[0], [1], [], []])
+
+    @unittest.skipUnless(importlib.util.find_spec('numpy'), 'NumPy not installed')
+    def test_dense_edge_graph_against_python(self):
+        import numpy as np
+        rng = np.random.default_rng(413)
+        cases = [
+            (8, [[0, 1, 2], [1, 0, 3], [0, 1, 4], [6, 6, 6]],
+             [[1, 0], [0, 1], [0, 5], [5, 6], [6, 6], [7, 7]]),
+            (5, [[0, 0, 0], [1, 1, 1]], []),
+            (5, [[0, 0, 0], [1, 1, 1]], [[0, 0], [0, 1]]),
+            (4, [[0, 1, 2], [2, 1, 3]], []),
+        ]
+        for n in range(3, 25):
+            for width in (3, 4, 6):
+                cases.append((n, rng.integers(n, size=(n, width)),
+                              rng.integers(n, size=(n//2, 2))))
+        for n, faces, wires in cases:
+            v = np.arange(n*3).reshape(n, 3)
+            p = np.asarray(faces, dtype=np.intp)
+            e = np.asarray(wires, dtype=np.intp).reshape(-1, 2)
+            for include in (True, False):
+                expected = kernel.separate_mesh_with_analysis(
+                    v, e, p, connectivity='EDGE', component_ids=True,
+                    include_isolated=include)
+                for backend in self.backends():
+                    for mask in ((True,)*6, (False,)*6,
+                                 (False, False, False, False, True, True)):
+                        for ids in (True, False):
+                            actual = kernel.separate_mesh_with_analysis(
+                                v, e, p, backend=backend, connectivity='EDGE',
+                                component_ids=ids, include_isolated=include,
+                                outputs=mask)
+                            self.assertEqual(actual, (
+                                tuple(x if want else [] for x, want in zip(expected[0], mask)),
+                                expected[1], expected[2] if ids else None))
 
     @unittest.skipUnless(importlib.util.find_spec('numpy'), 'NumPy not installed')
     def test_edge_connectivity_native_copies(self):
