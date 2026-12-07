@@ -42,7 +42,7 @@ jobs:
               rows = list(csv.DictReader(f))
           assert len(rows) == 40
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
-              f.write('| Faces | Mixed | Mode | Metadata | NumPy ms | Numba ms | Grouped ms | Speedup | Packed/grouped | Array ms | Array/list speedup | Parallel ms | Parallel array ms | Parallel speedup | Parallel array speedup |\n|---:|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n')
+              f.write('| Faces | Mixed | Mode | Metadata | NumPy ms | Numba ms | Grouped ms | Speedup | Packed/grouped | Array ms | Array/list speedup | Parallel ms | Parallel array ms | Parallel speedup | Parallel array speedup | NumPy full array ms | NumPy list/full array | Numba full array ms | NumPy/Numba full array |\n|---:|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n')
               for r in rows:
                   f.write('| ' + ' | '.join(r.values()) + ' |\n')
           PY
