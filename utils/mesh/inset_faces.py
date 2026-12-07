@@ -32,7 +32,8 @@ def vector_length(arr):
 def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inners, custom_normals, matrices,
                      zero_mode="SKIP", offset_mode='CENTER', proportional=False, concave_support=True,
                      output_old_face_id=False, output_old_v_id=False,
-                     output_pols_groups=False, output_new_verts_mask=False, use_numba=False):
+                     output_pols_groups=False, output_new_verts_mask=False, use_numba=False,
+                     output_numpy_vertices=False):
 
     # The grouped backend is retained only for same-runner performance comparisons.
     grouped_numba = use_numba == 'grouped'
@@ -77,7 +78,8 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
             np.ascontiguousarray(normals, dtype=float), zero_mode,
             output_old_face_id, output_old_v_id, output_pols_groups,
             output_new_verts_mask, sides_mode=offset_mode == 'SIDES',
-            concave=concave_support, proportional=proportional, matrices=packed_matrices)
+            concave=concave_support, proportional=proportional, matrices=packed_matrices,
+            output_numpy_vertices=output_numpy_vertices)
 
     np_faces = np_array(faces, dtype=object)
     np_faces_id = np.arange(len(faces)) if output_old_face_id else []
@@ -248,6 +250,8 @@ def inset_special_np(vertices, faces, inset_rates, distances, ignores, make_inne
             if output_new_verts_mask:
                 new_verts_mask.extend([1]*len(res[0]))
 
+    if output_numpy_vertices:
+        new_verts = np.asarray(new_verts, dtype=float).reshape(-1, 3)
     return (new_verts,
             new_faces + new_ignores,
             new_ignores,
