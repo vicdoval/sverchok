@@ -240,10 +240,13 @@ class SvAttractorsForce():
 
 
 
+_directed_prange = numba.prange if numba is not None else range
+
+
 def _accumulate_directed_attractors(verts, points, directions, strength,
                                    inflow, forward, cutoffs, decays, mode, resultant):
     # Each particle owns its output; no scatter or shared endpoint writes.
-    for i in range(len(verts)):
+    for i in _directed_prange(len(verts)):
         sx = sy = sz = 0.0
         for j in range(len(points)):
             nx, ny, nz = directions[j, 0], directions[j, 1], directions[j, 2]
@@ -287,9 +290,12 @@ def _accumulate_directed_attractors(verts, points, directions, strength,
 
 
 _directed_attractors_numba = None
+_directed_attractors_parallel = None
 if numba is not None and not numba.config.DISABLE_JIT:
     _directed_attractors_numba = numba.njit(
         cache=True, boundscheck=True, error_model="numpy")(_accumulate_directed_attractors)
+    _directed_attractors_parallel = numba.njit(
+        cache=True, parallel=True, boundscheck=True, error_model="numpy")(_accumulate_directed_attractors)
 HAS_NUMBA_DIRECTED_ATTRACTORS = _directed_attractors_numba is not None
 
 
