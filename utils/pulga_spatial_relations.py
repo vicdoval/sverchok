@@ -134,13 +134,64 @@ def spatial_pairs(points, radius, use_numba=False):
     return pairs[np.lexsort((pairs[:,1],pairs[:,0]))]
 
 
+class VerletPairCache:
+    """Bounded, solver-owned neighbor cache for slowly moving particles.
+
+    A list built at radius R can answer radius r when every particle has
+    moved less than (R-r)/2. Always filter using the current snapshot.
+    Large/dense lists are not retained, and unusually scaled queries fall
+    back to the exact spatial query.
+    """
+    def __init__(self, skin_fraction=0.25, max_entries=4):
+        self.skin_fraction = skin_fraction
+        self.max_entries = max_entries
+        self.entries = []
+        self.rebuilds = 0
+        self.hits = 0
+
+    def query(self, points, radius):
+        radius = abs(float(radius))
+        if (len(points) < 2 or not np.isfinite(radius) or radius <= 1e-150
+                or radius >= 1e150 or not np.isfinite(points).all()
+                or np.max(np.abs(points)) > 1e150):
+            return spatial_pairs(points,radius,use_numba=True)
+        for index in range(len(self.entries)-1,-1,-1):
+            reference, coverage, pairs = self.entries[index]
+            # Avoid using a very large list for a much smaller cutoff.
+            if reference.shape != points.shape or not radius < coverage <= 2*radius:
+                continue
+            displacement = np.linalg.norm(points-reference,axis=1)
+            if np.max(displacement) <= 0.49*(coverage-radius):
+                self.hits += 1
+                self.entries.append(self.entries.pop(index))
+                return self._filter(points,pairs,radius)
+        coverage = radius*(1+self.skin_fraction)
+        pairs = spatial_pairs(points,coverage,use_numba=True)
+        self.rebuilds += 1
+        # The returned candidates can be large in dense systems; bound
+        # persistent storage separately from the required result size.
+        if len(pairs) <= min(32*len(points),1_000_000):
+            self.entries.append((points.copy(),coverage,pairs))
+            if len(self.entries) > self.max_entries:
+                self.entries.pop(0)
+        return self._filter(points,pairs,radius)
+
+    @staticmethod
+    def _filter(points,pairs,radius):
+        if not len(pairs):
+            return pairs.copy()
+        delta = points[pairs[:,0]]-points[pairs[:,1]]
+        return pairs[np.linalg.norm(delta,axis=1)<=radius]
+
+
 class SpatialPairQuery:
     """Iteration-local query adapter with a stable position snapshot.
 
     Repeated identical radii share candidates, but each force can still
     evaluate distances, masses and velocities according to its own rules.
     """
-    def __init__(self, points):
+    def __init__(self, points, verlet_cache=None):
+        self.verlet_cache = verlet_cache
         self.points = np.array(points, dtype=np.float64, copy=True, order='C')
         self._cache = {}
 
@@ -149,7 +200,8 @@ class SpatialPairQuery:
             raise ValueError('SpatialPairQuery only supports ndarray output')
         radius = float(r)
         if radius not in self._cache:
-            pairs = spatial_pairs(self.points, radius, use_numba=True)
+            pairs = (self.verlet_cache.query(self.points,radius) if self.verlet_cache is not None
+                     else spatial_pairs(self.points, radius, use_numba=True))
             pairs.setflags(write=False)
             self._cache[radius] = pairs
         return self._cache[radius]
