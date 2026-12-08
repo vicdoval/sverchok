@@ -13,6 +13,16 @@ except ImportError:
     numba = None
 
 
+def _refit_contact_bvh(bounds, tree, order, base):
+    """Update all leaf and parent bounds; never reuse stale geometry."""
+    for j in range(len(order)):
+        tree[base+j,:] = bounds[order[j],:6]
+    for j in range(base-1,0,-1):
+        for axis in range(3):
+            tree[j,axis] = min(tree[2*j,axis],tree[2*j+1,axis])
+            tree[j,axis+3] = max(tree[2*j,axis+3],tree[2*j+1,axis+3])
+
+
 def _build_contact_bvh(bounds, enabled):
     n = len(bounds)
     if not enabled or n < 32 or not np.isfinite(bounds[:, :6]).all():
@@ -40,12 +50,7 @@ def _build_contact_bvh(bounds, enabled):
     tree = np.empty((base*2,6),dtype=np.float64)
     tree[:,:3] = np.inf
     tree[:,3:] = -np.inf
-    for j in range(n):
-        tree[base+j,:] = bounds[order[j],:6]
-    for j in range(base-1,0,-1):
-        for axis in range(3):
-            tree[j,axis] = min(tree[2*j,axis],tree[2*j+1,axis])
-            tree[j,axis+3] = max(tree[2*j,axis+3],tree[2*j+1,axis+3])
+    _refit_contact_bvh(bounds,tree,order,base)
     return tree,order,base
 
 
@@ -74,5 +79,45 @@ def _query_contact_bvh(tree, order, base, px, py, pz, radius, stack, candidates)
 
 
 if numba is not None:
+    _refit_contact_bvh = numba.extending.register_jitable(_refit_contact_bvh)
     _build_contact_bvh = numba.extending.register_jitable(_build_contact_bvh)
     _query_contact_bvh = numba.extending.register_jitable(_query_contact_bvh)
+
+
+class ContactBVHCache:
+    """Owned by one force instance; rebuild periodically, refit otherwise.
+
+    Reordering only affects traversal cost, not correctness. A new solver
+    setup creates a new cache, so topology and mutable buffers never cross
+    independent simulations.
+    """
+    def __init__(self, rebuild_interval=16):
+        self.tree = np.empty((0,6), dtype=np.float64)
+        self.order = np.empty(0, dtype=np.int64)
+        self.base = 0
+        self.age = 0
+        self.rebuild_interval = rebuild_interval
+
+    def arguments(self):
+        if self.age >= self.rebuild_interval:
+            self.tree = np.empty((0,6), dtype=np.float64)
+            self.order = np.empty(0,dtype=np.int64)
+            self.base = 0
+            self.age = 0
+        return self.tree,self.order,self.base
+
+    def update(self, tree, order, base):
+        self.tree,self.order,self.base = tree,order,base
+        self.age += 1
+
+
+def _prepare_contact_bvh(bounds, enabled, tree, order, base):
+    if (enabled and base > 0 and len(order) == len(bounds)
+            and np.isfinite(bounds[:,:6]).all()):
+        _refit_contact_bvh(bounds,tree,order,base)
+        return tree,order,base
+    return _build_contact_bvh(bounds,enabled)
+
+
+if numba is not None:
+    _prepare_contact_bvh = numba.extending.register_jitable(_prepare_contact_bvh)
