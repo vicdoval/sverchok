@@ -94,6 +94,23 @@ jobs:
         path: mesh_deformation_benchmark.csv
         if-no-files-found: error
 
+    - name: Mesh workflow benchmark (fresh Blender per case)
+      if: github.event_name == 'workflow_dispatch' || startsWith(github.ref_name, 'mesh-socket/benchmarks-workflow')
+      run: |
+        rm -f mesh_workflow_benchmark.csv
+        for n in 16 64 128; do
+          for mode in lists numpy mesh; do
+            ./installation/blender/blender-softwaregl -b --addons sverchok --python-exit-code 1 --python tests/benchmark_mesh_workflow.py -- "$mode" "$n"
+          done
+        done
+    - name: Upload workflow benchmark CSV
+      if: github.event_name == 'workflow_dispatch' || startsWith(github.ref_name, 'mesh-socket/benchmarks-workflow')
+      uses: actions/upload-artifact@v4
+      with:
+        name: mesh-workflow-benchmark
+        path: mesh_workflow_benchmark.csv
+        if-no-files-found: error
+
     - name: Pulga optional dependency routes (fresh Blender processes)
       run: |
         for mode in neither scipy numba both jit-off; do
