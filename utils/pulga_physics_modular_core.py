@@ -968,7 +968,7 @@ class SvFitForce():
 
     def setup(self, ps):
         ps.aware = True
-        self.all_range = np.arange(ps.v_len, dtype=np.intp)
+        self._touch_mask = np.zeros(ps.v_len, dtype=bool)
 
         for need in self.needs:
             ps.relations.needed[need] = True
@@ -977,12 +977,16 @@ class SvFitForce():
         else:
             self.f_magnitude = numpy_fit_long_repeat([self.magnitude], ps.v_len)[0]
 
-    def add_brute_force(self, ps):
-        rel = ps.relations
-        touch = np.unique(rel.index_inter)
-        free = np.setdiff1d(self.all_range, touch)
-        u_grow = self.uniform_magnitude
-        grow_un, grow_tou = [self.f_magnitude, self.f_magnitude] if u_grow else [self.f_magnitude[free], self.f_magnitude[touch]]
+    def _apply_contacts(self, ps, pairs):
+        # Mark both endpoints directly: sorting unique indices and computing
+        # their set difference is unnecessary, even with repeated contacts.
+        touch = self._touch_mask
+        touch.fill(False)
+        touch[pairs.reshape(-1)] = True
+        free = ~touch
+        grow_un, grow_tou = ((self.f_magnitude, self.f_magnitude)
+                             if self.uniform_magnitude
+                             else (self.f_magnitude[free], self.f_magnitude[touch]))
         if self.absolute:
             ps.rads[free] += grow_un
             ps.rads[touch] -= grow_tou
@@ -991,27 +995,19 @@ class SvFitForce():
             ps.rads[touch] -= grow_tou * ps.rads[touch]
         ps.rads = np.clip(ps.rads, self.min_radius, self.max_radius)
 
+    def add_brute_force(self, ps):
+        self._apply_contacts(ps, ps.relations.index_inter)
+
     def add_kdt(self, ps):
         relations = ps.relations.spatial if self.use_spatial else ps.relations
         if len(relations.kd_indexes) > 0:
-            touch = np.unique(relations.kd_indexes[relations.kd_mask])
-            free = np.setdiff1d(self.all_range, touch)
-            u_grow = self.uniform_magnitude
-            grow_un, grow_tou = [self.f_magnitude, self.f_magnitude] if u_grow else [self.f_magnitude[free], self.f_magnitude[touch]]
-            if self.absolute:
-                ps.rads[free] += grow_un
-                ps.rads[touch] -= grow_tou
-            else:
-                ps.rads[free] += grow_un * ps.rads[free]
-                ps.rads[touch] -= grow_tou * ps.rads[touch]
-            ps.rads = np.clip(ps.rads, self.min_radius, self.max_radius)
+            self._apply_contacts(ps, relations.kd_indexes[relations.kd_mask])
         else:
+            # Preserve the no-candidate fast path and its broadcasting.
             if self.absolute:
                 ps.rads += self.f_magnitude
-
             else:
                 ps.rads += self.f_magnitude * ps.rads
-
             ps.rads = np.clip(ps.rads, self.min_radius, self.max_radius)
 
 
@@ -1019,10 +1015,6 @@ class SvFitForceMk2(SvFitForce):
     def __init__(self, magnitude, min_radius, max_radius, mode, use_kdtree=False, use_spatial=False):
         super().__init__(np.asarray(magnitude, dtype=float), min_radius, max_radius,
                          mode, use_kdtree, use_spatial)
-
-    def setup(self, ps):
-        super().setup(ps)
-        self.all_range = np.arange(ps.v_len, dtype=np.intp)
 
     def add_brute_force(self, ps):
         super().add_brute_force(ps)
