@@ -158,7 +158,9 @@ class SvRecursiveNode():
         if native:
             from sverchok.utils.mesh.sv_mesh_core.adapters import mesh_components
             values = mesh_components(self.inputs['Mesh'].sv_get(deepcopy=False, default=[]))
-            components = dict(zip(geometry_names, values))
+            # Names are positional V/E/F; None skips an unused component.
+            components = {name: value for name, value in zip(geometry_names, values)
+                          if name is not None}
             if not values[0]:
                 for socket in self.outputs:
                     if socket.is_linked:
