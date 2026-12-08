@@ -1647,54 +1647,107 @@ class SvObstaclesBVHForce():
         ps.force_resultant[mask] = reflect(ps.force_resultant[mask], self.normals[mask]) * self.absorption
 
 
+def _inflate_faces(verts, corners, offsets, magnitude, targets, face_ids, resultant):
+    # Preserve the historical area convention: project onto the already
+    # magnitude-scaled normal, and round each cross product to float32.
+    contributions = np.empty((len(offsets)-1,3),dtype=np.float64)
+    for i in range(len(offsets)-1):
+        start,end = offsets[i],offsets[i+1]
+        a,b,c = corners[start],corners[start+1],corners[start+2]
+        x,y,z = verts[b,0]-verts[a,0],verts[b,1]-verts[a,1],verts[b,2]-verts[a,2]
+        u,v,w = verts[c,0]-verts[a,0],verts[c,1]-verts[a,1],verts[c,2]-verts[a,2]
+        nx,ny,nz = y*w-z*v,z*u-x*w,x*v-y*u
+        length = sqrt(nx*nx+ny*ny+nz*nz)
+        nx,ny,nz = nx/length*magnitude[i,0],ny/length*magnitude[i,1],nz/length*magnitude[i,2]
+        sx=sy=sz=np.float32(0.)
+        for k in range(start,end):
+            a=corners[k]
+            b=corners[k+1] if k+1<end else corners[start]
+            x,y,z=verts[a,0],verts[a,1],verts[a,2]
+            u,v,w=verts[b,0],verts[b,1],verts[b,2]
+            sx=np.float32(sx+np.float32(y*w-z*v))
+            sy=np.float32(sy+np.float32(z*u-x*w))
+            sz=np.float32(sz+np.float32(x*v-y*u))
+        area=abs((sx*nx+sy*ny+sz*nz)/2.)
+        contributions[i,0]=nx*area
+        contributions[i,1]=ny*area
+        contributions[i,2]=nz*area
+    # The reference visits all faces for corner 0, then corner 1, etc.
+    for j in range(len(targets)):
+        target,face=targets[j],face_ids[j]
+        for axis in range(3):
+            resultant[target,axis]+=contributions[face,axis]
+
+
+_inflate_numba = None
+if numba is not None and not numba.config.DISABLE_JIT:
+    _inflate_numba = numba.njit(cache=True,boundscheck=True,error_model="numpy")(_inflate_faces)
+HAS_NUMBA_INFLATE = _inflate_numba is not None
+
+
 class SvInflateForce():
-    def __init__(self, pols, inflate):
-
-        np_pols = np.array(pols)
-        p_len = len(pols)
-        if np_pols.dtype == object: #np.object:
-            np_len = np.vectorize(len)
-            pols_sides = np_len(np_pols)
-            pol_side_max = np.amax(pols_sides)
-            np_pols = expand_pols_numpy(np_pols, pol_side_max)
-            p_regular = False
-        else:
-            p_regular = True
-            pols_sides = np.array(p_len)
-            pol_side_max = len(pols[0])
-
-        self.pols = np_pols
-        self.pols_side_max = pol_side_max
-        self.pols_sides = pols_sides
-        self.inflate = inflate
-        self.p_regular = p_regular
-
+    def __init__(self, pols, inflate, use_numba=True):
+        self.use_numba=use_numba
+        self.inflate=inflate
+        self.pols_sides=np.asarray([len(p) for p in pols],dtype=np.intp)
+        self.pols_side_max=int(self.pols_sides.max()) if len(pols) else 0
+        self.p_regular=bool(np.all(self.pols_sides==self.pols_side_max))
+        if len(pols) and np.any(self.pols_sides<3):
+            raise ValueError("Inflate Force requires polygons with at least three vertices")
+        self.offsets=np.r_[0,np.cumsum(self.pols_sides)]
+        self.corners=np.asarray([v for p in pols for v in p],dtype=np.intp)
+        # Precompute the original scatter order without padding variable faces.
+        order=np.argsort(np.concatenate([np.arange(k) for k in self.pols_sides])
+                         if len(pols) else np.empty(0,dtype=np.intp),kind='stable')
+        self.targets=self.corners[order]
+        self.face_ids=np.repeat(np.arange(len(pols),dtype=np.intp),self.pols_sides)[order]
+        self.pols=None
 
     def setup(self, ps):
-        pass
-
+        self._numba_ready=False
+        self._magnitude=None
+        if not self.use_numba or not HAS_NUMBA_INFLATE:
+            return
+        try:
+            self._magnitude=np.array(np.broadcast_to(self.inflate,(len(self.pols_sides),3)),
+                                     dtype=np.float64,copy=True)
+        except (ValueError,TypeError):
+            pass
 
     def add(self, ps):
-
-        np_pols = self.pols
-        pol_side_max = self.pols_side_max
-        pols_sides = self.pols_sides
-        inflate = self.inflate
-        p_regular = self.p_regular
-
-        pol_v = ps.verts[np_pols, :]
-        pols_normal = pols_normals(pol_v, inflate)
-
-        if p_regular:
-            p_area = calc_area(pol_side_max, pol_v, pols_normal)[:, np.newaxis]
-            for i in range(pol_side_max):
-                np.add.at(ps.force_resultant, np_pols[:, i], pols_normal * p_area)
-
+        if not len(self.pols_sides):
+            return
+        if (self._magnitude is not None and ps.verts.shape==(ps.v_len,3)
+                and ps.verts.dtype==np.float64 and ps.force_resultant.shape==ps.verts.shape
+                and ps.force_resultant.dtype==np.float64 and ps.force_resultant.flags.writeable
+                and not np.may_share_memory(ps.verts,ps.force_resultant)):
+            args=(ps.verts,self.corners,self.offsets,self._magnitude,
+                  self.targets,self.face_ids,ps.force_resultant)
+            if not self._numba_ready:
+                self._numba_ready=_compile_numba(_inflate_numba,args)
+                if not self._numba_ready:
+                    self._magnitude=None
+            if self._numba_ready:
+                _inflate_numba(*args)
+                return
+        # Construct the padded reference only when needed. Explicit cycling
+        # also handles ragged polygon lists on modern NumPy.
+        if self.pols is None:
+            self.pols=np.empty((len(self.pols_sides),self.pols_side_max),dtype=np.intp)
+            for i,size in enumerate(self.pols_sides):
+                self.pols[i]=np.resize(self.corners[self.offsets[i]:self.offsets[i+1]],
+                                       self.pols_side_max)
+        pol_v=ps.verts[self.pols,:]
+        pols_normal=pols_normals(pol_v,self.inflate)
+        if self.p_regular:
+            area=calc_area(self.pols_side_max,pol_v,pols_normal)[:,None]
+            for i in range(self.pols_side_max):
+                np.add.at(ps.force_resultant,self.pols[:,i],pols_normal*area)
         else:
-            p_area = calc_area_var_sides(pol_side_max, pols_sides, pol_v, pols_normal)[:, np.newaxis]
-            for i in range(pol_side_max):
-                mask = pols_sides > i
-                np.add.at(ps.force_resultant, np_pols[mask, i], pols_normal[mask] * p_area[mask])
+            area=calc_area_var_sides(self.pols_side_max,self.pols_sides,pol_v,pols_normal)[:,None]
+            for i in range(self.pols_side_max):
+                mask=self.pols_sides>i
+                np.add.at(ps.force_resultant,self.pols[mask,i],pols_normal[mask]*area[mask])
 
 
 def limit_speed(np_vel, max_vel):
