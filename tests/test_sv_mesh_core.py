@@ -121,6 +121,19 @@ class MeshCoreTests(unittest.TestCase):
         self.assertEqual(mesh_component([self.mesh], 'FACES_OR_EDGES'), [self.f])
         self.assertEqual(mesh_component([SvMesh(self.v, faces=self.f)], 'EDGES'), [[]])
 
+    def test_dense_list_face_packing(self):
+        for rows in ([[0,1,2],[0,2,3]], [(0,1,2,3),(3,2,1,0)],
+                     [np.array([0,1,2],dtype=np.int32), np.array([0,2,3])],
+                     [[0,1,2],[0,1,2,3]]):
+            mesh = SvMesh(self.v, faces=rows)
+            self.assertEqual(mesh.faces.to_list(),[list(row) for row in rows])
+            self.assertEqual(mesh.faces.indices.tolist(),[int(i) for row in rows for i in row])
+        for rows in ([[0,1,2.0]], [[0,1,2],[0,1,2.0]],
+                     [[0,1,2],[0,1,2,3.0]], [[0,1,2],[0,1,4]],
+                     [[0,1],[1,2]]):
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                SvMesh(self.v, faces=rows)
+
     def test_bad_topology(self):
         for e, f in (([[0, 5]], []), ([[0, -1]], []), ([[0.2, 1]], []),
                      ([], [[0, 1]]), ([], [[0, 1, 8]]), ([], [[0, 1, 2.5]])):

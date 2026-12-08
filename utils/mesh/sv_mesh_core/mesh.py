@@ -40,6 +40,16 @@ def _faces(rows):
     if isinstance(rows, RaggedArray):
         ragged = RaggedArray(rows.indices, rows.offsets)
     else:
+        # BMesh and legacy modifiers often produce a list of equal-width
+        # faces. A single dense conversion avoids one ndarray allocation
+        # per polygon and the later concatenate of all those tiny arrays.
+        if isinstance(rows, (list, tuple)) and len(rows):
+            try:
+                dense = np.asarray(rows)
+            except (TypeError, ValueError):
+                dense = None
+            if dense is not None and dense.ndim == 2 and dense.dtype.kind in 'iu':
+                rows = dense
         if isinstance(rows, np.ndarray) and rows.ndim == 2:
             if rows.size and rows.dtype.kind not in 'iu':
                 raise ValueError('Faces must contain integer index sequences')

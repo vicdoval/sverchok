@@ -111,6 +111,17 @@ jobs:
         path: mesh_workflow_benchmark.csv
         if-no-files-found: error
 
+    - name: Mesh packing benchmark
+      if: github.event_name == 'workflow_dispatch' || startsWith(github.ref_name, 'mesh-socket/benchmarks-packing')
+      run: ./installation/blender/blender-softwaregl -b --addons sverchok --python-exit-code 1 --python tests/benchmark_mesh_packing.py
+    - name: Upload packing benchmark CSV
+      if: github.event_name == 'workflow_dispatch' || startsWith(github.ref_name, 'mesh-socket/benchmarks-packing')
+      uses: actions/upload-artifact@v4
+      with:
+        name: mesh-packing-benchmark
+        path: mesh_packing_benchmark.csv
+        if-no-files-found: error
+
     - name: Pulga optional dependency routes (fresh Blender processes)
       run: |
         for mode in neither scipy numba both jit-off; do
