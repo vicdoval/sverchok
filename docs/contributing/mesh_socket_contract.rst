@@ -4,6 +4,11 @@ Mesh Socket developer contract (experimental)
 Two interfaces, one geometry algorithm
 -------------------------------------
 
+Independent geometry algorithm improvements and bug fixes should be reviewed
+in separate upstream master PRs first. Mesh Socket changes should reuse the
+accepted implementation. See :doc:`mesh_socket_complexity_audit` for the
+refactoring priorities and acceptance gates.
+
 A hybrid node keeps its existing component sockets and defaults. It must
 execute the same geometric kernel for either representation. Preserve
 matching, nesting, output ordering, precision, and non-geometry parameters.
