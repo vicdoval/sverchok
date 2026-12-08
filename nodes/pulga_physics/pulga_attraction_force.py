@@ -74,7 +74,7 @@ class SvPulgaAttractionForceNode(SverchCustomTreeNode, bpy.types.Node):
         decay = self.inputs["Decay"].sv_get(deepcopy=False)
         max_distance = self.inputs["Max Distance"].sv_get(deepcopy=False)
         use_kdtree = self.mode == "Kd-tree" and scipy is not None
-        use_spatial = self.mode == "Spatial Hash"
+        use_spatial = self.mode == "Spatial_Hash"
         forces_out = []
         for force_params in zip_long_repeat(strength, decay, max_distance):
             forces_out.append(SvAttractionForce(*force_params, stop_on_collide=self.stop_on_collide, use_kdtree=use_kdtree, use_spatial=use_spatial))
