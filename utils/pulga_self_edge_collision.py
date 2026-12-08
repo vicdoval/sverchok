@@ -9,7 +9,7 @@ factor. Detection uses current, not initial, particle positions.
 
 import math
 import numpy as np
-from sverchok.utils.pulga_contact_bvh import _build_contact_bvh, _query_contact_bvh
+from sverchok.utils.pulga_contact_bvh import ContactBVHCache, _prepare_contact_bvh, _query_contact_bvh
 
 try:
     from sverchok.dependencies import numba
@@ -54,7 +54,7 @@ def _normal_at_zero(dx, dy, dz, rvx, rvy, rvz):
     return nx * scale, ny * scale, nz * scale
 
 
-def _contact_loop(verts, vel, rads, edges, strengths, edge_radii, dampings, use_bvh=True):
+def _contact_loop(verts, vel, rads, edges, strengths, edge_radii, dampings, use_bvh, cached_tree, cached_order, cached_base):
     """Reference implementation; also JIT-compiled by Numba when available.
 
     Intentionally serial: endpoint forces may receive simultaneous writes from
@@ -78,7 +78,7 @@ def _contact_loop(verts, vel, rads, edges, strengths, edge_radii, dampings, use_
         geometry[j, 7] = dy
         geometry[j, 8] = dz
         geometry[j, 9] = dx * dx + dy * dy + dz * dz
-    tree, order, base = _build_contact_bvh(geometry, use_bvh)
+    tree, order, base = _prepare_contact_bvh(geometry, use_bvh, cached_tree, cached_order, cached_base)
     stack = np.empty(64, dtype=np.int64)
     candidates = np.empty(len(edges), dtype=np.int64)
     for i in range(count):
@@ -132,7 +132,7 @@ def _contact_loop(verts, vel, rads, edges, strengths, edge_radii, dampings, use_
             out[b, 0] -= fx * w1
             out[b, 1] -= fy * w1
             out[b, 2] -= fz * w1
-    return out
+    return out, tree, order, base
 
 
 if HAS_NUMBA:
@@ -140,7 +140,7 @@ if HAS_NUMBA:
     _normal_at_zero_numba = numba.njit(cache=True)(_normal_at_zero)
 
     @numba.njit(cache=True)
-    def _numba_contacts(verts, vel, rads, edges, strengths, edge_radii, dampings, use_bvh=True):
+    def _numba_contacts(verts, vel, rads, edges, strengths, edge_radii, dampings, use_bvh, cached_tree, cached_order, cached_base):
         count = verts.shape[0]
         out = np.zeros((count, 3), dtype=np.float64)
         geometry = np.empty((len(edges), 10), dtype=np.float64)
@@ -159,7 +159,7 @@ if HAS_NUMBA:
             geometry[j, 7] = dy
             geometry[j, 8] = dz
             geometry[j, 9] = dx * dx + dy * dy + dz * dz
-        tree, order, base = _build_contact_bvh(geometry, use_bvh)
+        tree, order, base = _prepare_contact_bvh(geometry, use_bvh, cached_tree, cached_order, cached_base)
         stack = np.empty(64, dtype=np.int64)
         candidates = np.empty(len(edges), dtype=np.int64)
         for i in range(count):
@@ -213,11 +213,11 @@ if HAS_NUMBA:
                 out[b, 0] -= fx * w1
                 out[b, 1] -= fy * w1
                 out[b, 2] -= fz * w1
-        return out
+        return out, tree, order, base
 
 
 def contact_forces(verts, vel, rads, edges, strengths, edge_radii, dampings,
-                   engine='AUTO', use_bvh=True):
+                   engine='AUTO', use_bvh=True, bvh_cache=None):
     """Return contact forces for all particles as a (V, 3) array.
 
     Indices refer to the Pulga solver's *initial particle order*.
@@ -248,9 +248,12 @@ def contact_forces(verts, vel, rads, edges, strengths, edge_radii, dampings,
         raise RuntimeError('Numba engine selected but Numba is unavailable')
     if len(edges) == 0 or count == 0:
         return np.zeros((count, 3), dtype=np.float64)
-    if engine == 'NUMBA' or (engine == 'AUTO' and HAS_NUMBA):
-        return _numba_contacts(verts, vel, rads, edges, strengths, edge_radii, dampings, use_bvh)
-    return _contact_loop(verts, vel, rads, edges, strengths, edge_radii, dampings, use_bvh)
+    cache = bvh_cache if bvh_cache is not None else ContactBVHCache()
+    kernel = _numba_contacts if engine == 'NUMBA' or (engine == 'AUTO' and HAS_NUMBA) else _contact_loop
+    out, tree, order, base = kernel(verts, vel, rads, edges, strengths, edge_radii, dampings,
+                                    use_bvh, *cache.arguments())
+    cache.update(tree, order, base)
+    return out
 
 
 class SvSelfEdgeCollisionForce:
@@ -275,10 +278,12 @@ class SvSelfEdgeCollisionForce:
         self._strength = _fit_parameter(self.strength, ps.v_len, 'Strength')
         self._edge_radius = _fit_parameter(self.edge_radius, ps.v_len, 'Edge Radius')
         self._damping = _fit_parameter(self.damping, ps.v_len, 'Damping')
+        self._bvh_cache = ContactBVHCache()
 
     def add(self, ps):
         if not len(self._edges):
             return
         ps.force_resultant += contact_forces(
             ps.verts, ps.vel, ps.rads, self._edges,
-            self._strength, self._edge_radius, self._damping, self.engine)
+            self._strength, self._edge_radius, self._damping, self.engine,
+            bvh_cache=self._bvh_cache)
