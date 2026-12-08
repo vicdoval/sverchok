@@ -5,10 +5,10 @@ import numpy as np
 from sverchok.utils import pulga_physics_core as lite
 
 
-def prepare(verts, gates, varying, blocked=True):
+def prepare(verts, gates, varying, blocked=True, jit=False):
     n=len(verts)
     ps=lite.PulgaSystem([verts.copy(),np.linspace(.1,.4,n),
-                        [[0.,0.,0.]],[.01],[1.]])
+                        [[0.,0.,0.]],[.01],[1.]], use_numba=jit)
     collision=np.linspace(.01,.02,n) if varying else np.array([.01])
     attract=np.linspace(.001,.002,n) if varying else np.array([.001])
     grow=np.linspace(.001,.002,n) if varying else np.array([.001])
@@ -16,7 +16,8 @@ def prepare(verts, gates, varying, blocked=True):
     if blocked:
         composite=[[],[]]
         lite.self_react_setup(ps,(lite.self_react,gates,values),composite)
-        assert composite[0][0] is lite.self_react_blocked
+        expected = lite.self_react_accelerated if jit and lite.HAS_NUMBA_LITE else lite.self_react_blocked
+        assert composite[0][0] is expected
         return ps,composite[0][0],composite[1][0]
     ps.params['indexes']=lite.cross_indices3(n)
     a,b=ps.params['indexes'].T
@@ -75,3 +76,57 @@ class LitePerformanceTests(unittest.TestCase):
         self.assertTrue(np.isfinite(ps.r).all())
         self.assertNotIn('indexes',ps.params)
         print(f'PULGA lite bounded n={n} seconds={perf_counter()-t:.6f} avoided_result_bytes={24*n*n}')
+
+
+    @unittest.skipUnless(lite.HAS_NUMBA_LITE,'Numba unavailable')
+    def test_numba_self_reaction_parity(self):
+        rng=np.random.default_rng(2026)
+        verts=rng.normal(size=(137,3))
+        verts[1]=verts[0]
+        for gates in ((True,False,False),(False,True,False),
+                      (False,False,True),(True,True,True)):
+            for varying in (False,True):
+                ref,old,old_args=prepare(verts,gates,varying,False)
+                ps,new,new_args=prepare(verts,gates,varying,jit=True)
+                for _ in range(4):
+                    ref.r.fill(.03);ps.r.fill(.03)
+                    old(old_args);new(new_args)
+                    self.assertFalse(ps._lite_jit_failed)
+                    np.testing.assert_allclose(ps.r,ref.r,rtol=2e-10,atol=2e-12)
+                    np.testing.assert_allclose(ps.rads,ref.rads,atol=1e-14)
+                    np.testing.assert_allclose(ps.mass,ref.mass,atol=1e-14)
+                    delta=rng.normal(size=verts.shape)*.01
+                    ref.verts+=delta;ps.verts+=delta
+        self.assertTrue(lite._lite_pair_rows_jit.nopython_signatures)
+
+    @unittest.skipUnless(lite.HAS_NUMBA_LITE,'Numba unavailable')
+    def test_parallel_pair_rows(self):
+        rng=np.random.default_rng(84)
+        numba=lite.numba
+        original_threads=numba.get_num_threads()
+        try:
+            numba.set_num_threads(min(4,original_threads))
+            for n in (256,1024,4096):
+                verts=rng.uniform(0,n**(1/3),size=(n,3))
+                for gates in ((True,False,True),(True,True,True)):
+                    ps,run,params=prepare(verts,gates,True)
+                    _,collision,radii,_,att,_=params
+                    attraction,decay,mass=(att[0].reshape(-1),att[1],att[2]) if gates[1] else (np.zeros(1),0.,ps.mass)
+                    args=(verts,radii,mass,collision,attraction,decay,*gates)
+                    result=np.empty_like(verts);touch=np.empty(n,dtype=bool)
+                    expected=np.empty_like(verts);expected_touch=np.empty(n,dtype=bool)
+                    serial=lambda:lite._lite_pair_rows_jit(*args,0,n,expected,expected_touch)
+                    parallel=lambda:lite._lite_pair_parallel(*args,result,touch)
+                    serial();parallel()
+                    np.testing.assert_array_equal(result,expected)
+                    np.testing.assert_array_equal(touch,expected_touch)
+                    times=[]
+                    for kernel in (serial,parallel):
+                        samples=[]
+                        for _ in range(3):
+                            t=perf_counter();kernel();samples.append(perf_counter()-t)
+                        times.append(float(np.median(samples)))
+                    print(f'PULGA lite jit n={n} attraction={gates[1]} threads={numba.get_num_threads()} serial={times[0]:.6f}s parallel={times[1]:.6f}s speedup={times[0]/times[1]:.3f}x')
+            self.assertTrue(lite._lite_pair_parallel.nopython_signatures)
+        finally:
+            numba.set_num_threads(original_threads)
