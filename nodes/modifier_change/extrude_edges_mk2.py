@@ -19,6 +19,8 @@
 import bpy
 
 from sverchok.node_tree import SverchCustomTreeNode
+from sverchok.utils.nodes_mixins.mesh_socket import (
+    SvMeshSocketMixin, mesh_input_mode_property, mesh_output_mode_property)
 from sverchok.data_structure import updateNode
 from sverchok.utils.mesh.extrude_edges import extrude_edges, extrude_edges_bmesh
 from sverchok.utils.nodes_mixins.recursive_nodes import SvRecursiveNode
@@ -26,7 +28,7 @@ from sverchok.utils.nodes_mixins.sockets_config import ModifierNode
 
 
 class SvExtrudeEdgesNodeMk2(
-        ModifierNode, SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
+        SvMeshSocketMixin, ModifierNode, SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
     '''
     Triggers: Extrude edges
     Tooltip: Extrude some edges of the mesh
@@ -44,7 +46,33 @@ class SvExtrudeEdgesNodeMk2(
         default='NUMPY',
         update=updateNode
     )
+    mesh_component_inputs = ('Vertices', 'Edges', 'Faces')
+    mesh_component_outputs = mesh_component_inputs
+    recursive_mesh_inputs = mesh_component_inputs
+    recursive_mesh_outputs = mesh_component_outputs
+    mesh_input_mode: mesh_input_mode_property()
+    mesh_output_mode: mesh_output_mode_property()
+
+    def sv_update(self):
+        self.sync_mesh_inputs()
+        self.sync_mesh_outputs()
+        super().sv_update()
+
+    @property
+    def sv_internal_links(self):
+        links = super().sv_internal_links
+        if 'Mesh' in self.inputs and 'Mesh' in self.outputs:
+            links.append((self.inputs['Mesh'], self.outputs['Mesh']))
+        return links
+
+    def rclick_menu(self, context, layout):
+        layout.prop_menu_enum(self, 'mesh_input_mode', text='Geometry Input')
+        layout.prop_menu_enum(self, 'mesh_output_mode', text='Geometry Output')
+        layout.prop_menu_enum(self, 'list_match', text='List Match')
+
     def draw_buttons_ext(self, context, layout):
+        layout.prop(self, 'mesh_input_mode')
+        layout.prop(self, 'mesh_output_mode')
         layout.prop(self, 'implementation')
         layout.prop(self, 'list_match')
 
@@ -63,6 +91,8 @@ class SvExtrudeEdgesNodeMk2(
         self.outputs.new('SvStringsSocket', 'NewEdges')
         self.outputs.new('SvStringsSocket', 'NewFaces')
         self.outputs.new('SvStringsSocket', 'FaceData')
+        self.init_mesh_input()
+        self.init_mesh_output()
 
     def pre_setup(self):
         self.inputs[0].is_mandatory = True
@@ -73,7 +103,7 @@ class SvExtrudeEdgesNodeMk2(
 
     def process_data(self, params):
 
-        output_data = [[] for s in self.outputs]
+        output_data = [[] for s in self.outputs if s.name != 'Mesh']
 
         for vertices, edges, faces, edge_mask, face_data, matrices in zip(*params):
 
