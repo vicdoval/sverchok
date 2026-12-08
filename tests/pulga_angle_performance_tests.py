@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import unittest
+import os
 from time import perf_counter
 import numpy as np
 from sverchok.utils import pulga_physics_modular_core as core
@@ -76,3 +77,57 @@ class AnglePerformanceTests(unittest.TestCase):
             np.testing.assert_array_equal(old_faces,force.np_adjecent_faces)
             np.testing.assert_array_equal(old_edges,force.valid_edges)
             print(f"PULGA angle setup faces={len(faces)} old={elapsed:.6f}s new={new:.6f}s speedup={elapsed/new:.3f}x")
+
+
+    def test_numba_angle_parity(self):
+        rng=np.random.default_rng(42)
+        verts=np.array([[x,y,.15*rng.normal()] for y in range(5) for x in range(5)])
+        polys=[[y*5+x,y*5+x+1,(y+1)*5+x+1,(y+1)*5+x]
+               for y in range(4) for x in range(4)]
+        edges=core.polygons_to_edges_np([polys],True,False)[0]
+        for cls,topology in ((core.SvEdgesAngleForce,edges),(core.SvPolygonsAngleForce,polys)):
+            for fixed in (False,True):
+                for varying in (False,True):
+                    results=[]
+                    displacement=rng.normal(size=verts.shape)*.02
+                    for jit in (False,True):
+                        force=cls(topology,[.1],[.7 if fixed else 0.],fixed,use_numba=jit)
+                        ps=system(verts.copy(),[force])
+                        if varying:
+                            count=len(force.target_v) if cls is core.SvEdgesAngleForce else len(force.valid_edges)
+                            force.spring_k=np.linspace(.1,.3,count)
+                            force.setup(ps)
+                        ps.verts+=displacement
+                        ps.force_resultant[:]=.3
+                        for _ in range(3):
+                            force.add(ps)
+                        if jit and os.environ.get('PULGA_REQUIRE_NUMBA')=='1':
+                            self.assertTrue(force._numba_ready)
+                        results.append(ps.force_resultant.copy())
+                    np.testing.assert_allclose(*results,atol=2e-10,rtol=2e-10)
+
+    @unittest.skipUnless(core.HAS_NUMBA_ANGLES,'Numba unavailable')
+    def test_iteration_benchmark(self):
+        rng=np.random.default_rng(84)
+        for n in (16,64):
+            verts=np.array([[x,y,.2*rng.normal()] for y in range(n+1) for x in range(n+1)])
+            polys=[[y*(n+1)+x,y*(n+1)+x+1,(y+1)*(n+1)+x+1,(y+1)*(n+1)+x]
+                   for y in range(n) for x in range(n)]
+            edges=core.polygons_to_edges_np([polys],True,False)[0]
+            displacement=rng.normal(size=verts.shape)*.02
+            for cls,topology in ((core.SvEdgesAngleForce,edges),(core.SvPolygonsAngleForce,polys)):
+                times=[]
+                for jit in (False,True):
+                    force=cls(topology,[.1],[0.],False,use_numba=jit)
+                    ps=system(verts.copy(),[force])
+                    ps.verts+=displacement
+                    force.add(ps)
+                    if jit: self.assertTrue(force._numba_ready)
+                    samples=[]
+                    for _ in range(7):
+                        ps.force_resultant.fill(0.)
+                        t=perf_counter()
+                        force.add(ps)
+                        samples.append(perf_counter()-t)
+                    times.append(float(np.median(samples)))
+                print(f'PULGA angle iteration {cls.__name__} vertices={len(verts)} numpy={times[0]:.6f}s numba={times[1]:.6f}s speedup={times[0]/times[1]:.3f}x')
