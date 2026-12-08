@@ -122,7 +122,7 @@ class SvPulgaCollisionForceNode(SverchCustomTreeNode, bpy.types.Node):
 
         forces_out = []
         use_kdtree = self.mode == "Kd-tree" and scipy is not None
-        use_spatial = self.mode == "Spatial Hash"
+        use_spatial = self.mode == "Spatial_Hash"
         for force in forces_in:
             forces_out.append(SvCollisionForce(force, use_kdtree=use_kdtree, use_spatial=use_spatial))
         self.outputs[0].sv_set([forces_out])
