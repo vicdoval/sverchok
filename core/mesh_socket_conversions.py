@@ -30,6 +30,9 @@ def component_for_socket(socket):
             return 'FACES_OR_EDGES'
         if node == 'ListJoinNode' and re.fullmatch(r'data(?:\s*\d+)?', name):
             return 'MESH'
+        # Switch data lanes carry opaque values, never extract components.
+        if node == 'SvSwitchNodeMK2' and re.fullmatch(r'[ab]_\d+', name):
+            return 'MESH'
         # Only the data inputs of audited generic list nodes are lenient.
         # Indices, masks, counts, switch state and geometry data stay strict.
         if node in {'SvListItemNode', 'SvListSplitNode', 'ListReverseNode',
