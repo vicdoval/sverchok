@@ -309,6 +309,7 @@ HAS_NUMBA_DIRECTED_ATTRACTORS = _directed_attractors_numba is not None
 class _DirectedAttractor:
     def _setup_directed(self, direction, strength, inflow, forward, mode):
         self._numba_ready = False
+        self._parallel_ready = None
         self._numba_parameters = None
         if not self.use_numba or not HAS_NUMBA_DIRECTED_ATTRACTORS:
             return
@@ -333,6 +334,19 @@ class _DirectedAttractor:
             if not self._numba_ready:
                 self._numba_parameters = None
                 return False
+        # Parallel execution is worthwhile only with enough independent
+        # particle-attractor work and enough blocks to occupy the threads.
+        threads = numba.get_num_threads()
+        if (2 <= threads <= 8 and ps.v_len >= 256*threads
+                and ps.v_len*len(self.points) >= 16000
+                and ps.verts.flags.c_contiguous
+                and ps.force_resultant.flags.c_contiguous
+                and not np.may_share_memory(ps.verts, ps.force_resultant)):
+            if self._parallel_ready is None:
+                self._parallel_ready = _compile_numba(_directed_attractors_parallel, arguments)
+            if self._parallel_ready:
+                _directed_attractors_parallel(*arguments)
+                return True
         _directed_attractors_numba(*arguments)
         return True
 
