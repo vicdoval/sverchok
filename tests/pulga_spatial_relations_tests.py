@@ -47,3 +47,42 @@ class SpatialRelationsTests(unittest.TestCase):
                     run()
                     samples.append(perf_counter()-t)
                 print(f'PULGA spatial n={n} pairs={len(pairs)} engine={name} median={np.median(samples):.6f}s')
+
+
+    def test_solver_backend_parity(self):
+        from sverchok.utils import pulga_physics_modular_core as core
+        from sverchok.tests.pulga_springs_core_tests import system
+        rng = np.random.default_rng(2026)
+        vertices = rng.normal(size=(64,3))
+        velocities = rng.normal(size=(64,3)) * .001
+        radius = rng.uniform(.1,.4,size=64)
+        states = []
+        for engine in ('BRUTE','SPATIAL','KD') if scipy is not None else ('BRUTE','SPATIAL'):
+            kw = dict(use_kdtree=engine == 'KD', use_spatial=engine == 'SPATIAL')
+            forces = [
+                core.SvCollisionForce([.001,.002], **kw),
+                core.SvFitForceMk2([.0001],[.05],[.6],'Absolute', **kw),
+                core.SvAlignForce([.001,.002],[.5],[1.], **kw),
+                core.SvAttractionForce([.0001,.0002],[1.],[1.],True, **kw),
+            ]
+            ps = system(vertices.copy(),forces,velocity=velocities.copy(),
+                        radii=radius.copy(),limit=[.005])
+            if engine == 'SPATIAL':
+                self.assertNotIn('indexes',ps.relations.needed)
+                self.assertNotIn('kd_tree',ps.relations.needed)
+            for _ in range(20):
+                ps.iterate()
+            states.append((ps.verts.copy(),ps.vel.copy(),ps.rads.copy(),ps.mass.copy()))
+        for candidate in states[1:]:
+            for a,b in zip(states[0],candidate):
+                np.testing.assert_allclose(a,b,rtol=2e-10,atol=2e-10)
+
+    def test_query_snapshot_and_shared_candidates(self):
+        from sverchok.utils.pulga_spatial_relations import SpatialPairQuery
+        points=np.array([[0.,0.,0.],[.5,0.,0.],[2.,0.,0.]])
+        query=SpatialPairQuery(points)
+        first=query.query_pairs(.6)
+        self.assertIs(first,query.query_pairs(.6))
+        self.assertFalse(first.flags.writeable)
+        points[1,0]=10.
+        np.testing.assert_array_equal(query.query_pairs(.7),[[0,1]])
