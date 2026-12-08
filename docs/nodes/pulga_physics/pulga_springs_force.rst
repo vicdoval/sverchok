@@ -33,6 +33,18 @@ Input
 Options
 -------
 
+**Tension Only** makes springs behave like cables: they pull when their
+current length exceeds the rest length and exert no force at or below it.
+The option is off by default, preserving the original tension/compression
+behavior. Clamp still limits positive extension. Separate Springs Force
+nodes can mix normal springs and cables in the same model.
+
+Both the dynamic Pulga Physics Solver and the Pulga Equilibrium Solver
+support this option. Slack cables have zero stiffness until they stretch;
+a model with insufficient tension members or restraints may have no static
+equilibrium. The equilibrium solver does not simulate cable bending or
+buckling.
+
 **Use Numba** is in the node editor sidebar (N panel) and is enabled by default.
 Springs uses NumPy when this option is disabled, Numba JIT is unavailable,
 or the inputs require NumPy's broadcasting or data types.

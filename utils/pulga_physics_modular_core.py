@@ -1346,7 +1346,7 @@ class SvPinForce():
 
 
 def _accumulate_spring_forces(verts, first, second, rest, stiffness, limits,
-                              use_clamp, resultant, contributions):
+                              use_clamp, resultant, contributions, tension_only=False):
     for edge in range(len(first)):
         a, b = first[edge], second[edge]
         dx = verts[a, 0] - verts[b, 0]
@@ -1358,6 +1358,8 @@ def _accumulate_spring_forces(verts, first, second, rest, stiffness, limits,
             limit = limits[0 if len(limits) == 1 else edge]
             extension = np.minimum(np.maximum(extension, -limit), limit)
 
+        if tension_only:
+            extension = np.maximum(extension, 0.0)
         denominator = distance if distance != 0.0 else 1.0
         strength = extension * stiffness[0 if len(stiffness) == 1 else edge]
         fx = (dx / denominator) * strength
@@ -1388,11 +1390,12 @@ else:
 
 
 class SvSpringsForce():
-    def __init__(self, springs, spring_k, fixed_len, clamp, use_fix_len, use_numba=True):
+    def __init__(self, springs, spring_k, fixed_len, clamp, use_fix_len, use_numba=True, tension_only=False):
         self.springs = np.array(springs)
         self.spring_k = np.array(spring_k)
         self.use_fix_len = use_fix_len
         self.use_numba = use_numba
+        self.tension_only = tension_only
         self.fixed_len = fixed_len
         self.dist_rest = fixed_len
         self.clamp = np.array(clamp)
@@ -1435,7 +1438,8 @@ class SvSpringsForce():
             rest, stiffness, limits = self._numba_parameters
             arguments = (
                 ps.verts, id0, id1, rest, stiffness, limits,
-                self.use_clamp, ps.force_resultant, self._spring_contributions)
+                self.use_clamp, ps.force_resultant, self._spring_contributions,
+                self.tension_only)
             if not self._numba_ready:
                 self._numba_ready = _compile_numba(_accumulate_spring_forces_numba, arguments)
                 if not self._numba_ready:
@@ -1451,6 +1455,8 @@ class SvSpringsForce():
             dif_l = np.clip(dist - self.dist_rest, -self.clamp_distance, self.clamp_distance)
         else:
             dif_l = dist - self.dist_rest
+        if self.tension_only:
+            dif_l = np.maximum(dif_l, 0.0)
         dist[dist == 0] = 1
 
         dif_v /= dist[:, np.newaxis]

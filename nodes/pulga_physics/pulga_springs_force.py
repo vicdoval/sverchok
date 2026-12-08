@@ -48,6 +48,14 @@ class SvPulgaSpringsForceNode(SverchCustomTreeNode, bpy.types.Node):
 
     mass_dependent: BoolProperty(name='mass_dependent', update=updateNode)
 
+    tension_only: BoolProperty(
+        name='Tension Only',
+        description='Springs pull when stretched and exert no force in compression',
+        default=False, update=updateNode)
+
+    def draw_buttons(self, context, layout):
+        layout.prop(self, "tension_only")
+
     use_numba: BoolProperty(
         name='Use Numba',
         description='Accelerate spring calculations with Numba when available',
@@ -80,7 +88,8 @@ class SvPulgaSpringsForceNode(SverchCustomTreeNode, bpy.types.Node):
         use_fix_len = self.inputs["Length"].is_linked
         for force_params in zip_long_repeat(springs_in, stiffness_in, lengths_in, clamp_in):
 
-            forces_out.append(SvSpringsForce(*force_params, use_fix_len, use_numba=self.use_numba))
+            forces_out.append(SvSpringsForce(*force_params, use_fix_len, use_numba=self.use_numba,
+                                               tension_only=self.tension_only))
         self.outputs[0].sv_set([forces_out])
 
 
