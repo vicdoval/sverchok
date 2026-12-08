@@ -51,6 +51,37 @@ def areas_from_polygons(verts, polygons, sum_faces=False):
     return areas
 
 
+def areas_from_polygons_numpy(verts, polygons):
+    """Same triangle and fixed-diagonal quad convention as the legacy kernel.
+
+    Keep ngons/mixed/irregular inputs on the tessellation path. Coordinates
+    are cast to float32 as mathutils does; sums of two triangle areas use
+    float64, like the existing Python addition. Return ordinary Python lists.
+    """
+    try:
+        faces = np.asarray(polygons)
+    except (ValueError, TypeError):
+        return areas_from_polygons(verts, polygons)
+    if (faces.ndim != 2 or faces.shape[1] not in (3, 4)
+            or faces.dtype.kind not in 'iu'):
+        return areas_from_polygons(verts, polygons)
+    vertices = np.asarray(verts, dtype=np.float32)
+    if vertices.ndim != 2 or vertices.shape[1] != 3:
+        return areas_from_polygons(verts, polygons)
+    # Chunk to limit gathered coordinates and cross-product temporaries.
+    result = []
+    for start in range(0, len(faces), 65536):
+        xyz = vertices[faces[start:start+65536]]
+        def tri(i, j, k):
+            return (0.5 * np.linalg.norm(np.cross(
+                xyz[:, j] - xyz[:, i], xyz[:, k] - xyz[:, i]), axis=1)).astype(np.float64)
+        areas = tri(0, 1, 2)
+        if faces.shape[1] == 4:
+            areas += tri(0, 2, 3)
+        result.extend(areas.tolist())
+    return result
+
+
 def pols_perimeters(verts, polygons, sum_perimeters=False, output_numpy=False):
     '''
     returns pols perimeter as [float, float,...]

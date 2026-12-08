@@ -28,7 +28,7 @@ from sverchok.data_structure import updateNode
 
 from mathutils.geometry import area_tri as area
 from mathutils.geometry import tessellate_polygon as tessellate
-from sverchok.utils.modules.polygon_utils import areas_from_polygons
+from sverchok.utils.modules.polygon_utils import areas_from_polygons, areas_from_polygons_numpy
 
 class SvAreaNodeMK2(SverchCustomTreeNode, bpy.types.Node):
     ''' Area '''
@@ -38,6 +38,10 @@ class SvAreaNodeMK2(SverchCustomTreeNode, bpy.types.Node):
     sv_icon = 'SV_AREA'
 
     sum_faces: BoolProperty(name='sum faces', default=False, update=updateNode)
+
+    use_numpy: BoolProperty(name='Use NumPy', default=False,
+                            description='Vectorize triangle and quad areas; other faces use the legacy kernel',
+                            update=updateNode)
 
     def sv_init(self, context):
         self.inputs.new('SvVerticesSocket', "vertices")
@@ -55,6 +59,9 @@ class SvAreaNodeMK2(SverchCustomTreeNode, bpy.types.Node):
 
     def draw_buttons(self, context, layout):
         layout.prop(self, "sum_faces", text="Sum Faces")
+
+    def draw_buttons_ext(self, context, layout):
+        layout.prop(self, 'use_numpy')
 
     def process(self):
         inputs = self.inputs
@@ -79,7 +86,22 @@ class SvAreaNodeMK2(SverchCustomTreeNode, bpy.types.Node):
         for vertices, polygons, groups_id in zip(objs_vertices, objs_polygons, objs_groups_id):
             obj1_areas = []
             obj1_groups_id = []
-            if self.sum_faces==True:
+            if self.use_numpy:
+                # The legacy grouped route ignores polygons beyond the group
+                # IDs; do not evaluate unused faces in the fast route either.
+                selected = polygons[:len(groups_id)] if self.sum_faces else polygons
+                areas = areas_from_polygons_numpy(vertices, selected)
+                if self.sum_faces:
+                    grouped = {}
+                    for group_id, value in zip(groups_id, areas):
+                        grouped.setdefault(group_id, []).append(value)
+                    for key in sorted(grouped, key=lambda x: (x is not None, x)):
+                        obj1_areas.append(sum(grouped[key]))
+                        obj1_groups_id.append(key)
+                else:
+                    obj1_areas.extend(areas)
+                    obj1_groups_id.extend(groups_id)
+            elif self.sum_faces==True:
                 group_polygons=dict()
                 len_polygons = len(polygons)
                 for I, group_id in enumerate(groups_id):

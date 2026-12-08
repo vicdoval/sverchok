@@ -33,6 +33,12 @@ All parameters need to proceed from an external node.
 | **Summ Faces**   | Boolean       | True        | output individual faces or the sum of all     |
 +------------------+---------------+-------------+-----------------------------------------------+
 
+**Use NumPy** (N-panel) - optional vectorized calculation for uniform triangle or
+quad meshes. Quads use the same fixed diagonal as the original calculation.
+Mixed polygon sizes and ngons use the existing tessellation path. Results are
+Python lists; small floating-point rounding differences are possible. Disabled
+by default to preserve existing trees.
+
 Outputs
 -------
 
