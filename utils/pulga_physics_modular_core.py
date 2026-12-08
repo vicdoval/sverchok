@@ -7,7 +7,7 @@
 
 from math import sqrt
 from types import SimpleNamespace
-from sverchok.utils.pulga_spatial_relations import SpatialPairQuery
+from sverchok.utils.pulga_spatial_relations import SpatialPairQuery, VerletPairCache
 import warnings
 
 import numpy as np
@@ -1767,6 +1767,7 @@ class PulgaSystem():
         self.goal_pins = True
         self.relations = lambda: None
         self.relations.needed = {}
+        self._verlet_pairs = VerletPairCache()
         for force in self.forces:
             if hasattr(force, 'pin_force'):
                 self.pinned = True
@@ -1802,7 +1803,8 @@ class PulgaSystem():
         if 'kd_tree' in self.relations.needed:
             self.relations.kd_tree = scipy.spatial.cKDTree(self.verts)
         if 'spatial_tree' in self.relations.needed:
-            self.relations.spatial = SimpleNamespace(kd_tree=SpatialPairQuery(self.verts))
+            self.relations.spatial = SimpleNamespace(
+                kd_tree=SpatialPairQuery(self.verts,self._verlet_pairs))
         if 'spatial_collisions' in self.relations.needed:
             spatial = self.relations.spatial
             indexes = spatial.kd_tree.query_pairs(r=self.relations.max_radius*2)
