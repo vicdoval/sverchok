@@ -8,6 +8,7 @@ accumulation as Python, avoiding races on shared face vertices.
 """
 import math
 import numpy as np
+from sverchok.utils.pulga_contact_bvh import _build_contact_bvh, _query_contact_bvh
 
 try:
     from sverchok.dependencies import numba, scipy
@@ -440,7 +441,7 @@ def _ngon_mean_value_weights(pos, face, size, qx, qy, qz):
 
 
 def _polygon_forces_loop(pos, vel, rads, triangles, faces, sizes, offsets,
-                         strength, thickness, damping):
+                         strength, thickness, damping, use_bvh=True):
     """Bilateral vertex/face forces: one contact per source point and face.
 
     Quad contact positions and four reaction weights are derived from the same
@@ -464,12 +465,18 @@ def _polygon_forces_loop(pos, vel, rads, triangles, faces, sizes, offsets,
             hi_x=max(hi_x,x);hi_y=max(hi_y,y);hi_z=max(hi_z,z)
         bounds[j,0]=lo_x;bounds[j,1]=lo_y;bounds[j,2]=lo_z
         bounds[j,3]=hi_x;bounds[j,4]=hi_y;bounds[j,5]=hi_z
+    tree,order,base=_build_contact_bvh(bounds,use_bvh)
+    stack=np.empty(64,dtype=np.int64)
+    candidates=np.empty(len(faces),dtype=np.int64)
     for i in range(n):
         px,py,pz=pos[i,0],pos[i,1],pos[i,2]
         radius=rads[i]+thickness[i]
         if radius<=0.0 or (strength[i]<=0.0 and damping[i]<=0.0):
             continue
-        for j in range(len(faces)):
+        candidate_count=(_query_contact_bvh(tree,order,base,px,py,pz,radius,stack,candidates)
+                         if base else len(faces))
+        for candidate in range(candidate_count):
+            j=candidates[candidate] if base else candidate
             # Reject distant faces before checking their vertex incidence.
             if (px<bounds[j,0]-radius or px>bounds[j,3]+radius or
                 py<bounds[j,1]-radius or py>bounds[j,4]+radius or
@@ -646,7 +653,7 @@ if HAS_NUMBA:
 
 def polygon_contact_forces(positions, velocity, radii, triangles, excluded,
                            strength, thickness, damping, engine='AUTO',
-                           grouping=None):
+                           grouping=None, use_bvh=True):
     accelerated=_validate_engine(engine)
     pos=_points(positions); vel=_points(velocity)
     if len(pos)!=len(vel): raise ValueError('Position/velocity mismatch')
@@ -666,7 +673,7 @@ def polygon_contact_forces(positions, velocity, radii, triangles, excluded,
     if len(faces) and (np.min(faces[faces>=0])<0 or np.max(faces)>=len(pos)):
         raise ValueError('Polygon vertex index out of range')
     kernel=_polygon_forces_jit if accelerated else _polygon_forces_loop
-    return kernel(pos,vel,r,triangles,faces,sizes,offsets,s,t,d)
+    return kernel(pos,vel,r,triangles,faces,sizes,offsets,s,t,d,use_bvh)
 
 
 class SvSelfPolygonCollisionForce:
