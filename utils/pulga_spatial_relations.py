@@ -2,6 +2,54 @@
 """Exact finite-radius particle pairs without SciPy or dense pair matrices."""
 import numpy as np
 
+try:
+    from sverchok.dependencies import numba
+except ImportError:
+    numba = None
+
+HAS_NUMBA = numba is not None and not numba.config.DISABLE_JIT
+
+
+def _cell_pairs_loop(points, keys, order, starts, radius):
+    # The dictionary is local to this evaluation. Each unordered cell pair
+    # is visited once, with a first pass counting and a second filling.
+    lookup = {(keys[g,0], keys[g,1], keys[g,2]): g for g in range(len(keys))}
+    count = 0
+    pairs = np.empty((0,2), dtype=np.int64)
+    for phase in range(2):
+        cursor = 0
+        for g in range(len(keys)):
+            x,y,z = keys[g,0],keys[g,1],keys[g,2]
+            for dx in range(0,2):
+                for dy in range(-1,2):
+                    for dz in range(-1,2):
+                        if dx == 0 and (dy < 0 or (dy == 0 and dz < 0)):
+                            continue
+                        other = lookup.get((x+dx,y+dy,z+dz), -1)
+                        if other < 0:
+                            continue
+                        for a in range(starts[g],starts[g+1]):
+                            i = order[a]
+                            begin = a+1 if other == g else starts[other]
+                            for b in range(begin,starts[other+1]):
+                                j = order[b]
+                                vx = points[i,0]-points[j,0]
+                                vy = points[i,1]-points[j,1]
+                                vz = points[i,2]-points[j,2]
+                                if np.sqrt(vx*vx+vy*vy+vz*vz) <= radius:
+                                    if phase == 1:
+                                        pairs[cursor,0] = min(i,j)
+                                        pairs[cursor,1] = max(i,j)
+                                    cursor += 1
+        if phase == 0:
+            count = cursor
+            pairs = np.empty((count,2), dtype=np.int64)
+    return pairs
+
+
+_cell_pairs_numba = numba.njit(cache=True)(_cell_pairs_loop) if HAS_NUMBA else None
+
+
 
 def _pairs_in_block(points, left, right, radius, same_cell):
     # Bound temporary allocations even in densely populated cells.
@@ -21,7 +69,7 @@ def _pairs_in_block(points, left, right, radius, same_cell):
                                        np.maximum(first[i], second[j])))
 
 
-def spatial_pairs(points, radius):
+def spatial_pairs(points, radius, use_numba=False):
     """Return unique i<j pairs in lexicographic order, including cutoff ties.
 
     The hash uses cells of width twice the radius and tests the 27 neighboring cells.
@@ -42,7 +90,7 @@ def spatial_pairs(points, radius):
         return empty
     with np.errstate(over='ignore', invalid='ignore', divide='ignore'):
         scaled = (points - points.min(axis=0)) / radius
-    if radius == 0 or not np.isfinite(scaled).all() or scaled.max() >= 2**50:
+    if radius < np.sqrt(np.finfo(np.float64).tiny) or not np.isfinite(radius) or not np.isfinite(scaled).all() or scaled.max() >= 2**50:
         ids = np.arange(n, dtype=np.intp)
         chunks = list(_pairs_in_block(points, ids, ids, radius, True))
     else:
@@ -51,6 +99,10 @@ def spatial_pairs(points, radius):
         order = np.lexsort((cells[:, 2], cells[:, 1], cells[:, 0]))
         sorted_cells = cells[order]
         starts = np.r_[0, np.flatnonzero(np.any(sorted_cells[1:] != sorted_cells[:-1], axis=1))+1, n]
+        if use_numba and HAS_NUMBA:
+            keys = np.ascontiguousarray(sorted_cells[starts[:-1]])
+            pairs = _cell_pairs_numba(points, keys, order, starts, radius)
+            return pairs[np.lexsort((pairs[:,1],pairs[:,0]))].astype(np.intp,copy=False)
         groups = {tuple(sorted_cells[a]): order[a:b] for a,b in zip(starts[:-1],starts[1:])}
         offsets = [(x,y,z) for x in (-1,0,1) for y in (-1,0,1) for z in (-1,0,1)
                    if (x,y,z) > (0,0,0)]
