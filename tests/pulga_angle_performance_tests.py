@@ -18,7 +18,14 @@ class AnglePerformanceTests(unittest.TestCase):
                         old[edges.index(edge)].append(i)
             self.assertEqual(force.adjacent_faces,old)
             np.testing.assert_array_equal(force.np_adjecent_faces,
-                np.array([x[:2] for x in old if len(x)>1]))
+                np.asarray([x[:2] for x in old if len(x)>1], dtype=np.intp).reshape(-1,2))
+
+    def test_single_polygon_has_no_angle_force(self):
+        force = core.SvPolygonsAngleForce([[0,1,2]],[1.],[0.],False)
+        ps = system([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]],[force])
+        self.assertEqual(force.valid_edges.shape,(0,2))
+        force.add(ps)
+        np.testing.assert_array_equal(ps.force_resultant,0.)
 
     def test_edge_rest_angles_and_order(self):
         vertices=np.array([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.],[-1.,0.,0.],[0.,0.,0.]])
