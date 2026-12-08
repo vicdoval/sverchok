@@ -69,7 +69,7 @@ class SvPulgaAlignForceNode(SverchCustomTreeNode, bpy.types.Node):
         decay = self.inputs["Decay"].sv_get(deepcopy=False)
         max_distance = self.inputs["Max. Distance"].sv_get(deepcopy=False)
         use_kdtree = self.mode == "Kd-tree" and scipy is not None
-        use_spatial = self.mode == "Spatial Hash"
+        use_spatial = self.mode == "Spatial_Hash"
 
         forces_out = []
 
