@@ -48,7 +48,7 @@ class SvPulgaFitForceNodeMk2(SverchCustomTreeNode, bpy.types.Node):
     algorithm: EnumProperty(
         name='Algorithm',
         description='Algorithm used for calculation',
-        items=enum_item_4(['Brute Force', 'Kd-tree']),
+        items=enum_item_4(['Brute Force', 'Kd-tree', 'Spatial Hash']),
         default='Kd-tree', update=updateNode)
 
     def sv_init(self, context):
@@ -60,8 +60,7 @@ class SvPulgaFitForceNodeMk2(SverchCustomTreeNode, bpy.types.Node):
 
     def draw_buttons(self, context, layout):
         layout.prop(self, 'mode')
-        if scipy is not None:
-            layout.prop(self, 'algorithm')
+        layout.prop(self, 'algorithm')
 
     def process(self):
 
@@ -72,8 +71,9 @@ class SvPulgaFitForceNodeMk2(SverchCustomTreeNode, bpy.types.Node):
         max_rad_in = self.inputs["Max Radius"].sv_get(deepcopy=False)
         forces_out = []
         use_kdtree = self.algorithm == "Kd-tree" and scipy is not None
+        use_spatial = self.algorithm == "Spatial Hash"
         for force in zip_long_repeat(forces_in, min_rad_in, max_rad_in):
-            forces_out.append(SvFitForceMk2(*force, self.mode, use_kdtree=use_kdtree))
+            forces_out.append(SvFitForceMk2(*force, self.mode, use_kdtree=use_kdtree, use_spatial=use_spatial))
         self.outputs[0].sv_set([forces_out])
 
 
