@@ -17,7 +17,7 @@ import bpy
 import numpy as np
 from sverchok.core.update_system import prepare_input_data
 
-MODES = ('lists', 'numpy', 'mesh', 'mesh_direct')
+MODES = ('lists', 'numpy', 'mesh', 'mesh_direct', 'mesh_viewer')
 
 
 def build(mode, n):
@@ -59,7 +59,7 @@ def build(mode, n):
     viewer.is_active = True
     # Compare exact topology rebuild in every mode; legacy sampling is not
     # equivalent to Mesh's correctness guarantee.
-    viewer.fast_mesh_update = False
+    viewer.fast_mesh_update = mode == 'mesh_viewer'
 
     def link(a, out, b, inp):
         tree.links.new(a.outputs[out], b.inputs[inp])

@@ -99,7 +99,7 @@ jobs:
       run: |
         rm -f mesh_workflow_benchmark.csv
         for n in 16 64 128; do
-          for mode in lists numpy mesh mesh_direct; do
+          for mode in lists numpy mesh mesh_direct mesh_viewer; do
             ./installation/blender/blender-softwaregl -b --addons sverchok --python-exit-code 1 --python tests/benchmark_mesh_workflow.py -- "$mode" "$n"
           done
         done
