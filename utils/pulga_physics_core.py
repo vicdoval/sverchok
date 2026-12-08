@@ -155,8 +155,15 @@ def self_react_accelerated(params):
     args=(ps.verts,radii,mass,collision,attract,decay,
           use_collide,use_attract,use_grow)
     try:
-        # Keep serial as default until the parallel benchmark is validated.
-        _lite_pair_rows_jit(*args,0,n,result,touch)
+        threads = numba.get_num_threads()
+        if 2 <= threads <= 8 and n >= max(256,64*threads):
+            try:
+                _lite_pair_parallel(*args,result,touch)
+            except numba.core.errors.NumbaError:
+                # A failed parallel compilation has no solver-state effects.
+                _lite_pair_rows_jit(*args,0,n,result,touch)
+        else:
+            _lite_pair_rows_jit(*args,0,n,result,touch)
     except numba.core.errors.NumbaError as error:
         # Only scratch arrays have been written, never solver state.
         ps._lite_jit_failed=True
@@ -424,7 +431,8 @@ def calc_rest_length(np_verts, np_springs):
 def spring_setup(ps, dicti, forces_composite):
     '''prepare spring system and data'''
     local_func, local_gates, local_params = dicti
-    use_springs, use_fix_len = local_gates
+    use_springs, use_fix_len = local_gates[:2]
+    tension_only = len(local_gates)>2 and local_gates[2]
     if use_springs:
         springs, fixed_len, spring_k = local_params
         spring_k = np.array(spring_k)
@@ -435,19 +443,22 @@ def spring_setup(ps, dicti, forces_composite):
                 dist_rest = fixed_len
             else:
                 dist_rest = calc_rest_length(ps.verts, springs)
-            spring_params = [ps, springs, dist_rest, spring_k]
+            spring_params = [ps, springs, dist_rest, spring_k, tension_only]
             forces_composite[0].append(local_func)
             forces_composite[1].append(spring_params)
 
 
 def spring_force(spring_params):
     '''apply spring forces related to edges resistance'''
-    ps, np_springs, dist_rest, spring_k = spring_params
+    ps, np_springs, dist_rest, spring_k = spring_params[:4]
+    tension_only = len(spring_params)>4 and spring_params[4]
 
     pairs = ps.verts[np_springs, :]
     dif_v = pairs[:, 0, :] - pairs[:, 1, :]
     dist = np.linalg.norm(dif_v, axis=1)
     dif_l = dist - dist_rest
+    if tension_only:
+        dif_l = np.maximum(dif_l, 0.)
     dist[dist == 0] = 1
     normal_v = dif_v / dist[:, np.newaxis]
     x = dif_l[:, np.newaxis]
