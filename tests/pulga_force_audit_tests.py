@@ -261,12 +261,12 @@ class ForceAuditNodeTests(unittest.TestCase):
                     node.process()
                     self.assertFalse(node.outputs[0].sv_get()[0][0].use_kdtree)
                     prop = 'algorithm' if name == 'fit' else 'mode'
-                    setattr(node, prop, 'Spatial Hash')
+                    setattr(node, prop, 'Spatial_Hash')
                     node.process()
                     force = node.outputs[0].sv_get()[0][0]
                     self.assertTrue(force.use_spatial)
                     self.assertFalse(force.use_kdtree)
-                    setattr(node, prop, 'Brute Force')
+                    setattr(node, prop, 'Brute_Force')
                     node.process()
                     force = node.outputs[0].sv_get()[0][0]
                     self.assertFalse(force.use_spatial)
