@@ -18,37 +18,42 @@ def _cell_pairs_loop(points, keys, order, starts, radius):
     lookup = numba.typed.Dict.empty(key_type=_CELL_KEY, value_type=numba.types.int64)
     for g in range(len(keys)):
         lookup[(keys[g,0], keys[g,1], keys[g,2])] = g
-    count = 0
+    # Resolve each cell neighborhood once instead of hashing the same
+    # coordinates again in the fill pass. At most 14 entries per cell.
+    neighbors = np.empty((len(keys),14), dtype=np.int64)
+    counts = np.zeros(len(keys), dtype=np.int64)
+    for g in range(len(keys)):
+        x,y,z = keys[g,0],keys[g,1],keys[g,2]
+        for dx in range(0,2):
+            for dy in range(-1,2):
+                for dz in range(-1,2):
+                    if dx == 0 and (dy < 0 or (dy == 0 and dz < 0)):
+                        continue
+                    key = (x+dx,y+dy,z+dz)
+                    if key in lookup:
+                        neighbors[g,counts[g]] = lookup[key]
+                        counts[g] += 1
     pairs = np.empty((0,2), dtype=np.int64)
     for phase in range(2):
         cursor = 0
         for g in range(len(keys)):
-            x,y,z = keys[g,0],keys[g,1],keys[g,2]
-            for dx in range(0,2):
-                for dy in range(-1,2):
-                    for dz in range(-1,2):
-                        if dx == 0 and (dy < 0 or (dy == 0 and dz < 0)):
-                            continue
-                        key = (x+dx,y+dy,z+dz)
-                        if key not in lookup:
-                            continue
-                        other = lookup[key]
-                        for a in range(starts[g],starts[g+1]):
-                            i = order[a]
-                            begin = a+1 if other == g else starts[other]
-                            for b in range(begin,starts[other+1]):
-                                j = order[b]
-                                vx = points[i,0]-points[j,0]
-                                vy = points[i,1]-points[j,1]
-                                vz = points[i,2]-points[j,2]
-                                if np.sqrt(vx*vx+vy*vy+vz*vz) <= radius:
-                                    if phase == 1:
-                                        pairs[cursor,0] = min(i,j)
-                                        pairs[cursor,1] = max(i,j)
-                                    cursor += 1
+            for neighbor in range(counts[g]):
+                other = neighbors[g,neighbor]
+                for a in range(starts[g],starts[g+1]):
+                    i = order[a]
+                    begin = a+1 if other == g else starts[other]
+                    for b in range(begin,starts[other+1]):
+                        j = order[b]
+                        vx = points[i,0]-points[j,0]
+                        vy = points[i,1]-points[j,1]
+                        vz = points[i,2]-points[j,2]
+                        if np.sqrt(vx*vx+vy*vy+vz*vz) <= radius:
+                            if phase == 1:
+                                pairs[cursor,0] = min(i,j)
+                                pairs[cursor,1] = max(i,j)
+                            cursor += 1
         if phase == 0:
-            count = cursor
-            pairs = np.empty((count,2), dtype=np.int64)
+            pairs = np.empty((cursor,2), dtype=np.int64)
     return pairs
 
 
