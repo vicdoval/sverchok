@@ -43,13 +43,19 @@ def _faces(rows):
         # BMesh and legacy modifiers often produce a list of equal-width
         # faces. A single dense conversion avoids one ndarray allocation
         # per polygon and the later concatenate of all those tiny arrays.
-        if isinstance(rows, (list, tuple)) and len(rows):
-            try:
-                dense = np.asarray(rows)
-            except (TypeError, ValueError):
-                dense = None
-            if dense is not None and dense.ndim == 2 and dense.dtype.kind in 'iu':
-                rows = dense
+        if (isinstance(rows, (list, tuple)) and len(rows)
+                and isinstance(rows[0], (list, tuple))):
+            width = len(rows[0])
+            # Do not let NumPy promote invalid per-row dtypes (e.g. a
+            # boolean-only row alongside integer rows) into valid integers.
+            if (all(type(row) in (list, tuple) and len(row) == width for row in rows)
+                    and all(type(i) is int for row in rows for i in row)):
+                try:
+                    dense = np.asarray(rows)
+                except (TypeError, ValueError):
+                    dense = None
+                if dense is not None and dense.ndim == 2 and dense.dtype.kind in 'iu':
+                    rows = dense
         if isinstance(rows, np.ndarray) and rows.ndim == 2:
             if rows.size and rows.dtype.kind not in 'iu':
                 raise ValueError('Faces must contain integer index sequences')

@@ -130,7 +130,7 @@ class MeshCoreTests(unittest.TestCase):
             self.assertEqual(mesh.faces.indices.tolist(),[int(i) for row in rows for i in row])
         for rows in ([[0,1,2.0]], [[0,1,2],[0,1,2.0]],
                      [[0,1,2],[0,1,2,3.0]], [[0,1,2],[0,1,4]],
-                     [[0,1],[1,2]]):
+                     [[0,1],[1,2]], [[True,False,True],[0,1,2]]):
             with self.subTest(rows=rows), self.assertRaises(ValueError):
                 SvMesh(self.v, faces=rows)
 
