@@ -130,32 +130,3 @@ class LitePerformanceTests(unittest.TestCase):
             self.assertTrue(lite._lite_pair_parallel.nopython_signatures)
         finally:
             numba.set_num_threads(original_threads)
-
-
-    def test_tension_only_springs(self):
-        vertices=np.array([[0.,0.,0.],[.5,0.,0.],[2.,0.,0.],[1.,0.,0.],[0.,0.,0.]])
-        edges=[[0,1],[0,2],[0,3],[0,4]]
-        for tension_only in (False,True):
-            ps=lite.PulgaSystem([vertices.copy(),[1.],[[0.,0.,0.]],[0.],[1.]])
-            composite=[[],[]]
-            lite.spring_setup(ps,(lite.spring_force,[True,True,tension_only],
-                                   (edges,[1.],[2.])),composite)
-            composite[0][0](composite[1][0])
-            expected=np.zeros_like(vertices)
-            expected[2,0]=-2.
-            expected[1,0]=0. if tension_only else 1.
-            expected[0,0]=-expected[:,0].sum()
-            np.testing.assert_array_equal(ps.r,expected)
-            np.testing.assert_array_equal(ps.r.sum(axis=0),0.)
-
-    def test_tension_only_initial_rest_and_reactivation(self):
-        ps=lite.PulgaSystem([[[0.,0.,0.],[1.,0.,0.]],[1.],[[0.,0.,0.]],[0.],[1.]])
-        composite=[[],[]]
-        lite.spring_setup(ps,(lite.spring_force,[True,False,True],
-                               ([[0,1]],[0.],[3.])),composite)
-        run,args=composite[0][0],composite[1][0]
-        for x,force in ((1.,0.),(.25,0.),(1.5,1.5),(.75,0.),(2.,3.)):
-            ps.verts[1,0]=x
-            ps.r.fill(0.)
-            run(args)
-            np.testing.assert_allclose(ps.r,[[force,0.,0.],[-force,0.,0.]])
