@@ -270,6 +270,18 @@ def enum_options(node, property_name):
 
 
 def operation_variants(node):
+    """Index the default geometry layout and its traditional component variant."""
+    geometry_settings = tuple((name, 'COMPONENTS')
+                              for name in ('mesh_input_mode', 'mesh_output_mode')
+                              if name in node.bl_rna.properties
+                              and getattr(node, name) != 'COMPONENTS')
+    for settings, operation in _operation_variants(node):
+        yield settings, operation
+        if geometry_settings:
+            yield settings + geometry_settings, operation
+
+
+def _operation_variants(node):
     """Read the node's existing RNA enums; no duplicate list of operations."""
     if node.bl_idname == 'SvComponentAnalyzerNode':
         for component, label in enum_options(node, 'mode'):

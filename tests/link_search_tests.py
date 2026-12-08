@@ -837,3 +837,16 @@ if __name__ == '__main__':
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     if not result.wasSuccessful():
         raise RuntimeError('Link Search tests failed')
+
+
+from sverchok.utils.testing import EmptyTreeTestCase
+
+class MeshLinkSearchVariantsTests(EmptyTreeTestCase):
+    def test_bevel_catalogue_includes_both_layouts(self):
+        from sverchok.ui.sv_link_search import collect_node_type
+        entries = collect_node_type('SvBevelNodeMK2')
+        self.assertTrue(any(e.socket.socket_type == 'SvMeshSocket' and not e.socket.is_output
+                            for e in entries))
+        self.assertTrue(any(e.socket.name == 'vertices' and not e.socket.is_output
+                            and ('mesh_input_mode', 'COMPONENTS') in e.settings
+                            for e in entries))

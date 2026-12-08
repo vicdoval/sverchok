@@ -99,6 +99,7 @@ def tick():
                     old.mesh_output_mode = 'COMPONENTS'
                     old.name = 'Old mesh'
                     target = tree.nodes.new('SvBevelNodeMK2')
+                    target.mesh_input_mode = 'COMPONENTS'
                     target.name = 'Destination'
                     for output, name in [('Vers', 'vertices'), ('Edgs', 'edges'), ('Pols', 'polygons')]:
                         tree.links.new(old.outputs[output], target.inputs[name])
