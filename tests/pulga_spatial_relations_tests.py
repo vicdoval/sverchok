@@ -140,3 +140,69 @@ class SpatialRelationsTests(unittest.TestCase):
             for p in snapshots:
                 np.testing.assert_array_equal(cache.query(p,.5),spatial_pairs(p,.5,use_numba=True))
             print(f'PULGA Verlet n={n} spatial={times[0]:.6f}s verlet={times[1]:.6f}s speedup={times[0]/times[1]:.3f}x hits={cache.hits} rebuilds={cache.rebuilds}')
+
+
+    def test_fit_contact_mask_matches_set_operations(self):
+        from sverchok.utils import pulga_physics_modular_core as core
+        from sverchok.tests.pulga_springs_core_tests import system
+        rng=np.random.default_rng(42)
+        n=200
+        initial=rng.uniform(.1,.8,n)
+        pairs=rng.integers(0,n//2,size=(600,2),dtype=np.intp)
+        for cls in (core.SvFitForce,core.SvFitForceMk2):
+            for mode in ('Absolute','Percent'):
+                for magnitude in ([.1],np.linspace(.01,.1,n)):
+                    for kw in ({},{'use_kdtree':True},{'use_spatial':True}):
+                        force=cls(magnitude,[.08],[.9],mode,**kw)
+                        # Avoid constructing the solver's KDTree; inject contacts.
+                        ps=system(np.zeros((n,3)),[force],radii=initial.copy())
+                        for contacts in (pairs,np.empty((0,2),dtype=np.intp),pairs[:30]):
+                            touch=np.unique(contacts)
+                            free=np.setdiff1d(np.arange(n),touch)
+                            expected=ps.rads.copy()
+                            grow=force.f_magnitude
+                            gu,gt=(grow,grow) if force.uniform_magnitude else (grow[free],grow[touch])
+                            if mode=='Absolute':
+                                expected[free]+=gu
+                                expected[touch]-=gt
+                            else:
+                                expected[free]+=gu*expected[free]
+                                expected[touch]-=gt*expected[touch]
+                            expected=np.clip(expected,.08,.9)
+                            if kw:
+                                rel=ps.relations
+                                if kw.get('use_spatial'):
+                                    from types import SimpleNamespace
+                                    rel=SimpleNamespace()
+                                    ps.relations.spatial=rel
+                                rel.kd_indexes=contacts
+                                rel.kd_mask=np.ones(len(contacts),dtype=bool)
+                            else:
+                                ps.relations.index_inter=contacts
+                            force.add(ps)
+                            np.testing.assert_array_equal(ps.rads,expected)
+                            if cls is core.SvFitForceMk2:
+                                np.testing.assert_allclose(ps.mass,ps.density*expected**3)
+
+    def test_fit_mask_benchmark(self):
+        rng=np.random.default_rng(43)
+        n=10000
+        for count in (3000,100000):
+            pairs=rng.integers(0,n,size=(count,2),dtype=np.intp)
+            mask=np.zeros(n,dtype=bool)
+            times=[]
+            for use_mask in (False,True):
+                samples=[]
+                for _ in range(7):
+                    t=perf_counter()
+                    if use_mask:
+                        mask.fill(False)
+                        mask[pairs.reshape(-1)]=True
+                        free=~mask
+                    else:
+                        touch=np.unique(pairs)
+                        free_ids=np.setdiff1d(np.arange(n),touch)
+                    samples.append(perf_counter()-t)
+                times.append(float(np.median(samples)))
+            np.testing.assert_array_equal(np.flatnonzero(free),free_ids)
+            print(f'PULGA Fit mask n={n} contacts={count} sets={times[0]:.6f}s mask={times[1]:.6f}s speedup={times[0]/times[1]:.3f}x')
