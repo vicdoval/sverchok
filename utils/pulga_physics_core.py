@@ -116,7 +116,7 @@ def self_react_blocked(params):
             row,col = np.nonzero(active)
             strength = attract[0] if len(attract)==1 else attract[col,None]
             direction = normal[row,col] / np.power(corrected[row,col],decay)[:,None]
-            direction *= (mass[ids[row]]*mass[col])[:,None]
+            direction = direction * (mass[ids[row]]*mass[col])[:,None]
             result[row,col] = -direction * strength
         ps.r[start:end] += result.sum(axis=1)
     if use_grow:
