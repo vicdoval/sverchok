@@ -160,3 +160,56 @@ class SelfCollisionPerformanceTests(unittest.TestCase):
                     samples.append(perf_counter()-t)
                 times.append(float(np.median(samples)))
             print(f'PULGA self-{name} refit vertices={len(pos)} rebuild={times[0]:.6f}s refit={times[1]:.6f}s speedup={times[0]/times[1]:.3f}x')
+
+
+    def test_static_edge_contact_bvh_matches_exhaustive(self):
+        from types import SimpleNamespace
+        rng=np.random.default_rng(42)
+        verts=np.array([[float(i),0.,0.] for i in range(100)])
+        eds=[[i,i+1] for i in range(99)]+[[1,0],[0,0]]
+        points=np.vstack((rng.uniform([0,-1,-1],[99,1,1],size=(100,3)),
+                          [[.5,0,0],[0,0,0],[1,0,0],[200,0,0]]))
+        velocity=rng.normal(size=points.shape)*.1
+        velocity[-4:]=0.
+        radii=rng.uniform(.1,.8,len(points))
+        for engine in ('NUMPY','NUMBA') if faces.HAS_NUMBA else ('NUMPY',):
+            states=[]
+            for use_bvh in (False,True):
+                force=faces.SvStaticPointEdgeObstacleForce(verts,eds,[.2],[.1],'EDGES',engine)
+                self.assertGreater(force.edge_base,0)
+                if not use_bvh:
+                    force.edge_base=0
+                ps=SimpleNamespace(verts=points.copy(),vel=velocity.copy(),
+                    rads=radii.copy(),v_len=len(points),force_resultant=np.ones_like(points))
+                force.setup(ps)
+                force.add(ps)
+                states.append(ps)
+            for attr in ('verts','vel','force_resultant'):
+                np.testing.assert_array_equal(getattr(states[0],attr),getattr(states[1],attr))
+
+    @unittest.skipUnless(faces.HAS_NUMBA,'Numba unavailable')
+    def test_static_edge_bvh_benchmark(self):
+        rng=np.random.default_rng(43)
+        n=4096
+        verts=np.array([[float(i),0.,0.] for i in range(n+1)])
+        eds=[[i,i+1] for i in range(n)]
+        force=faces.SvStaticPointEdgeObstacleForce(verts,eds,[.2],[.1],'EDGES','NUMBA')
+        points=rng.uniform([0,-2,-2],[n,2,2],size=(n,3))
+        radii=np.full(n,.2)
+        args=(points,radii,force.starts,force.ends,force.edge_tree,force.edge_order)
+        times=[]
+        for base in (0,force.edge_base):
+            q,d,ids=faces._edge_contacts_bvh_jit(*args,base)
+            if base==0:
+                reference=d<radii*radii
+                expected=q[reference].copy()
+                expected_ids=ids[reference].copy()
+            else:
+                np.testing.assert_array_equal(d<radii*radii,reference)
+                np.testing.assert_array_equal(q[reference],expected)
+                np.testing.assert_array_equal(ids[reference],expected_ids)
+            samples=[]
+            for _ in range(5):
+                t=perf_counter();faces._edge_contacts_bvh_jit(*args,base);samples.append(perf_counter()-t)
+            times.append(float(np.median(samples)))
+        print(f'PULGA static edges n={n} exhaustive={times[0]:.6f}s bvh={times[1]:.6f}s speedup={times[0]/times[1]:.3f}x')
