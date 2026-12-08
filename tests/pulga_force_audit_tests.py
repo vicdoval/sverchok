@@ -260,6 +260,17 @@ class ForceAuditNodeTests(unittest.TestCase):
                 with patch.object(module, 'scipy', None):
                     node.process()
                     self.assertFalse(node.outputs[0].sv_get()[0][0].use_kdtree)
+                    prop = 'algorithm' if name == 'fit' else 'mode'
+                    setattr(node, prop, 'Spatial Hash')
+                    node.process()
+                    force = node.outputs[0].sv_get()[0][0]
+                    self.assertTrue(force.use_spatial)
+                    self.assertFalse(force.use_kdtree)
+                    setattr(node, prop, 'Brute Force')
+                    node.process()
+                    force = node.outputs[0].sv_get()[0][0]
+                    self.assertFalse(force.use_spatial)
+                    self.assertFalse(force.use_kdtree)
                 tree.nodes.clear()
         finally:
             bpy.data.node_groups.remove(tree)
