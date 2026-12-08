@@ -17,12 +17,12 @@ import bpy
 import numpy as np
 from sverchok.core.update_system import prepare_input_data
 
-MODES = ('lists', 'numpy', 'mesh', 'mesh_direct')
+MODES = ('lists', 'numpy', 'mesh', 'mesh_direct', 'numpy_area', 'mesh_area')
 
 
 def build(mode, n):
     native = mode.startswith('mesh')
-    numpy = mode == 'numpy'
+    numpy = mode.startswith('numpy')
     tree = bpy.data.node_groups.new('Mesh workflow benchmark', 'SverchCustomTreeType')
     tree.sv_process = False
     def node(kind):
@@ -55,6 +55,7 @@ def build(mode, n):
     normals.output_numpy = native or numpy
     area = node('SvAreaNodeMK2')
     area.sum_faces = True
+    area.use_numpy = mode in ('numpy_area', 'mesh_area')
     viewer = node('SvMeshViewer')
     viewer.is_active = True
     # Compare exact topology rebuild in every mode; legacy sampling is not

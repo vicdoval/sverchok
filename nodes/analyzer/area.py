@@ -29,7 +29,7 @@ from sverchok.data_structure import updateNode
 
 from mathutils.geometry import area_tri as area
 from mathutils.geometry import tessellate_polygon as tessellate
-from sverchok.utils.modules.polygon_utils import areas_from_polygons
+from sverchok.utils.modules.polygon_utils import areas_from_polygons, areas_from_polygons_numpy
 
 class SvAreaNodeMK2(SvMeshSocketMixin, SverchCustomTreeNode, bpy.types.Node):
     ''' Area '''
@@ -39,6 +39,10 @@ class SvAreaNodeMK2(SvMeshSocketMixin, SverchCustomTreeNode, bpy.types.Node):
     sv_icon = 'SV_AREA'
 
     sum_faces: BoolProperty(name='sum faces', default=False, update=updateNode)
+
+    use_numpy: BoolProperty(name='Use NumPy', default=False,
+                            description='Vectorize triangle and quad areas; other faces use the legacy kernel',
+                            update=updateNode)
 
     mesh_component_inputs = ('vertices', 'polygons')
     mesh_input_mode: mesh_input_mode_property()
@@ -67,11 +71,16 @@ class SvAreaNodeMK2(SvMeshSocketMixin, SverchCustomTreeNode, bpy.types.Node):
 
     def draw_buttons_ext(self, context, layout):
         layout.prop(self, 'mesh_input_mode')
+        layout.prop(self, 'use_numpy')
 
     def process(self):
         inputs = self.inputs
         if self.uses_mesh_input():
-            objs_vertices, _, objs_polygons = self.mesh_input_pydata()
+            if self.use_numpy:
+                objs_vertices, _, objs_polygons = self.read_geometry_components(
+                    representation='NUMPY_DENSE_READONLY', flatten=True)
+            else:
+                objs_vertices, _, objs_polygons = self.mesh_input_pydata()
             if not objs_vertices:
                 for socket in self.outputs:
                     socket.sv_set([])
@@ -98,7 +107,19 @@ class SvAreaNodeMK2(SvMeshSocketMixin, SverchCustomTreeNode, bpy.types.Node):
         for vertices, polygons, groups_id in zip(objs_vertices, objs_polygons, objs_groups_id):
             obj1_areas = []
             obj1_groups_id = []
-            if self.sum_faces==True:
+            if self.use_numpy:
+                areas = areas_from_polygons_numpy(vertices, polygons)
+                if self.sum_faces:
+                    grouped = {}
+                    for group_id, value in zip(groups_id, areas):
+                        grouped.setdefault(group_id, []).append(value)
+                    for key in sorted(grouped, key=lambda x: (x is not None, x)):
+                        obj1_areas.append(sum(grouped[key]))
+                        obj1_groups_id.append(key)
+                else:
+                    obj1_areas.extend(areas)
+                    obj1_groups_id.extend(groups_id)
+            elif self.sum_faces==True:
                 group_polygons=dict()
                 len_polygons = len(polygons)
                 for I, group_id in enumerate(groups_id):
