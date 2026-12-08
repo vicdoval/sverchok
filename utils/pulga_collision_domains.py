@@ -8,7 +8,7 @@ accumulation as Python, avoiding races on shared face vertices.
 """
 import math
 import numpy as np
-from sverchok.utils.pulga_contact_bvh import ContactBVHCache, _prepare_contact_bvh, _query_contact_bvh
+from sverchok.utils.pulga_contact_bvh import ContactBVHCache, _build_contact_bvh, _prepare_contact_bvh, _query_contact_bvh
 
 try:
     from sverchok.dependencies import numba, scipy
@@ -605,6 +605,31 @@ def _nearest_edges_loop(points, starts, ends):
     return q,dist2
 
 
+def _edge_contacts_bvh(points, radii, starts, ends, tree, order, base):
+    """Nearest segment among possible contacts, with legacy tie ordering."""
+    q=np.zeros((len(points),3),dtype=np.float64)
+    dist2=np.full(len(points),np.inf,dtype=np.float64)
+    ids=np.full(len(points),-1,dtype=np.int64)
+    stack=np.empty(64,dtype=np.int64)
+    candidates=np.empty(len(starts),dtype=np.int64)
+    for i in range(len(points)):
+        px,py,pz=points[i,0],points[i,1],points[i,2]
+        radius=abs(radii[i])
+        count=(_query_contact_bvh(tree,order,base,px,py,pz,radius,stack,candidates)
+               if base else len(starts))
+        for k in range(count):
+            j=candidates[k] if base else k
+            ax,ay,az=starts[j,0],starts[j,1],starts[j,2]
+            bx,by,bz=ends[j,0],ends[j,1],ends[j,2]
+            x,y,z,_=_segment_closest(px,py,pz,ax,ay,az,bx,by,bz)
+            ds=(px-x)**2+(py-y)**2+(pz-z)**2
+            if ds<dist2[i]:
+                dist2[i]=ds
+                q[i,0]=x;q[i,1]=y;q[i,2]=z
+                ids[i]=j
+    return q,dist2,ids
+
+
 def _nearest_points_loop(points, obstacles):
     q=np.zeros((len(points),3),dtype=np.float64)
     dist2=np.full(len(points),np.inf,dtype=np.float64)
@@ -649,6 +674,10 @@ if HAS_NUMBA:
                                         '_nearest_edges_loop')
     _nearest_edges_jit=numba.njit(cache=True)(_compiled_edges)
     _nearest_points_jit=numba.njit(cache=True)(_nearest_points_loop)
+    _g_contact=_edge_contacts_bvh.__globals__.copy()
+    _g_contact['_segment_closest']=_segment_closest_jit
+    _edge_contacts_bvh_jit=numba.njit(cache=True)(types.FunctionType(
+        _edge_contacts_bvh.__code__,_g_contact,'_edge_contacts_bvh'))
 
 
 def polygon_contact_forces(positions, velocity, radii, triangles, excluded,
@@ -721,6 +750,13 @@ class SvStaticPointEdgeObstacleForce:
         if domain=='EDGES':
             self.starts=np.ascontiguousarray(self.verts[self.edges[:,0]])
             self.ends=np.ascontiguousarray(self.verts[self.edges[:,1]])
+            bounds=np.column_stack((np.minimum(self.starts,self.ends),np.maximum(self.starts,self.ends)))
+            # The segment interpolation can round slightly outside its endpoints.
+            # Expand boxes conservatively before testing contact radii.
+            padding=8*np.finfo(np.float64).eps*np.maximum(np.abs(bounds[:,:3]),np.abs(bounds[:,3:]))
+            bounds[:,:3]-=padding
+            bounds[:,3:]+=padding
+            self.edge_tree,self.edge_order,self.edge_base=_build_contact_bvh(bounds,True)
 
     def setup(self, ps):
         self._validate=_validate_engine(self.engine)
@@ -742,8 +778,14 @@ class SvStaticPointEdgeObstacleForce:
         return fn(p,self.starts,self.ends)
 
     def add(self, ps):
-        closest,ds2=self.nearest(ps.verts)
         radii=ps.rads + self._thickness
+        edge_ids=None
+        if self.domain=='EDGES' and len(self.edges):
+            fn=_edge_contacts_bvh_jit if _validate_engine(self.engine) else _edge_contacts_bvh
+            closest,ds2,edge_ids=fn(_points(ps.verts),radii,self.starts,self.ends,
+                                    self.edge_tree,self.edge_order,self.edge_base)
+        else:
+            closest,ds2=self.nearest(ps.verts)
         mask=np.where(ds2 < radii*radii)[0]
         for i in mask:
             d=math.sqrt(max(ds2[i],0.0))
@@ -755,16 +797,8 @@ class SvStaticPointEdgeObstacleForce:
                 if norm>1.e-12:
                     n=-v/norm
                 elif self.domain=='EDGES' and len(self.edges):
-                    # Find the segment responsible for the exact overlap.
-                    best_j=0
-                    best_d2=math.inf
-                    for j in range(len(self.edges)):
-                        qx,qy,qz,_=_segment_closest(
-                            *ps.verts[i], *self.starts[j], *self.ends[j])
-                        ds=(ps.verts[i,0]-qx)**2+(ps.verts[i,1]-qy)**2+(ps.verts[i,2]-qz)**2
-                        if ds < best_d2:
-                            best_j=j
-                            best_d2=ds
+                    # The contact search already selected the first closest edge.
+                    best_j=edge_ids[i]
                     e=self.ends[best_j]-self.starts[best_j]
                     p=np.cross(e,[0.,0.,1.])
                     if np.linalg.norm(p)<=1.e-12:p=np.cross(e,[0.,1.,0.])
