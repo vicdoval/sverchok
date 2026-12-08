@@ -21,6 +21,7 @@ from bpy.props import BoolProperty, EnumProperty
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode
 from sverchok.utils.nodes_mixins.recursive_nodes import SvRecursiveNode
+from sverchok.utils.nodes_mixins.mesh_socket import SvMeshSocketMixin, mesh_input_mode_property
 from sverchok.utils.modules.polygon_utils import faces_modes_dict, pols_origin_modes_dict, tangent_modes_dict
 
 from sverchok.utils.modules.edge_utils import edges_modes_dict
@@ -58,7 +59,7 @@ op_dict = { #signature : (prop_name, e for enum and b for boolean)
 }
 
 
-class SvComponentAnalyzerNode(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
+class SvComponentAnalyzerNode(SvMeshSocketMixin, SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
     """
     Triggers: Center/Matrix/Length
     Tooltip: Data from vertices/edges/faces as Orientation, Location, Length, Normal, Center...
@@ -128,6 +129,8 @@ class SvComponentAnalyzerNode(SverchCustomTreeNode, bpy.types.Node, SvRecursiveN
         if len(output_socket_type) < len(self.outputs):
             for s in self.outputs[len(output_socket_type):]:
                 s.hide_safe = True
+        if 'Mesh' in self.inputs and self.mesh_input_mode == 'MESH':
+            self.sync_mesh_inputs()
         updateNode(self, context)
 
     mode: EnumProperty(
@@ -268,6 +271,7 @@ class SvComponentAnalyzerNode(SverchCustomTreeNode, bpy.types.Node, SvRecursiveN
             layout.prop(self, 'wrap')
 
     def draw_buttons_ext(self, context, layout):
+        layout.prop(self, 'mesh_input_mode')
         layout.prop(self, 'list_match')
         self.draw_buttons(context, layout)
         info = modes_dicts[self.mode][self.actual_mode().replace("_", " ")]
@@ -277,6 +281,7 @@ class SvComponentAnalyzerNode(SverchCustomTreeNode, bpy.types.Node, SvRecursiveN
 
 
     def rclick_menu(self, context, layout):
+        layout.prop_menu_enum(self, 'mesh_input_mode', text='Geometry Input')
         layout.prop_menu_enum(self, "list_match", text="List Match")
         layout.prop_menu_enum(self, "mode", text=self.mode)
         if self.mode == 'Verts':
@@ -300,6 +305,14 @@ class SvComponentAnalyzerNode(SverchCustomTreeNode, bpy.types.Node, SvRecursiveN
         else:
             layout.prop(self, 'wrap')
 
+    mesh_component_inputs = ('Vertices', 'Edges', 'Faces')
+    recursive_mesh_inputs = mesh_component_inputs
+    mesh_input_mode: mesh_input_mode_property()
+
+    def sv_update(self):
+        self.sync_mesh_inputs()
+        super().sv_update()
+
     def sv_init(self, context):
         new_input = self.inputs.new
         new_input('SvVerticesSocket', "Vertices")
@@ -312,6 +325,7 @@ class SvComponentAnalyzerNode(SverchCustomTreeNode, bpy.types.Node, SvRecursiveN
         new_output('SvVerticesSocket', "Mask")
 
         self.update_mode(context)
+        self.init_mesh_input()
 
     def post_process(self, result_vals, unwrap):
         if unwrap:

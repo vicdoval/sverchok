@@ -143,7 +143,10 @@ class SvRecursiveNode():
 
         self.pre_setup()
 
-        if not all([s.is_linked for s in self.inputs if s.is_mandatory]):
+        geometry_names = getattr(self, 'recursive_mesh_inputs', ())
+        native = bool(geometry_names and self.uses_mesh_input())
+        if not all(s.is_linked for s in self.inputs if s.is_mandatory
+                   and not (native and s.name in geometry_names)):
             return
 
         if not any([s.is_linked for s in self.outputs]):
@@ -151,8 +154,23 @@ class SvRecursiveNode():
 
         params = []
         input_nesting = []
+        components = {}
+        if native:
+            from sverchok.utils.mesh.sv_mesh_core.adapters import mesh_components
+            values = mesh_components(self.inputs['Mesh'].sv_get(deepcopy=False, default=[]))
+            components = dict(zip(geometry_names, values))
+            if not values[0]:
+                for socket in self.outputs:
+                    if socket.is_linked:
+                        socket.sv_set([])
+                return
         for s in self.inputs:
+            if geometry_names and s.name == 'Mesh':
+                continue
             input_nesting.append(s.nesting_level)
+            if s.name in components:
+                params.append(components[s.name])
+                continue
             default = DEFAULT_TYPES[s.default_mode]
             if s.pre_processing == 'ONE_ITEM':
                 p = one_item_list(ensure_min_nesting(s.sv_get(deepcopy=False, default=default), 2))
@@ -161,16 +179,22 @@ class SvRecursiveNode():
 
             params.append(p)
 
-        one_output = len(self.outputs) == 1
+        geometry_outputs = getattr(self, 'recursive_mesh_outputs', ())
+        outputs = [s for s in self.outputs if not (geometry_outputs and s.name == 'Mesh')]
+        one_output = len(outputs) == 1
 
         if self.build_bmesh:
             params, input_nesting = self.update_params_to_bmesh(params, input_nesting)
 
-        result = process_matched(params, self.process_data, self.list_match, input_nesting, len(self.outputs))
+        result = process_matched(params, self.process_data, self.list_match, input_nesting, len(outputs))
+        if geometry_outputs and self.mesh_output_linked():
+            from sverchok.utils.mesh.sv_mesh_core.adapters import pack_components
+            by_name = dict(zip((s.name for s in outputs), result))
+            self.outputs['Mesh'].sv_set(pack_components(*(by_name[name] for name in geometry_outputs)))
 
         if one_output:
             self.outputs[0].sv_set(result)
         else:
-            for s, r in zip(self.outputs, result):
+            for s, r in zip(outputs, result):
                 if s.is_linked:
                     s.sv_set(r)

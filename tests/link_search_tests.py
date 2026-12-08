@@ -632,6 +632,7 @@ class LinkSearchContextTests(unittest.TestCase):
         new = self.tree.nodes.new('SvBoxNodeMk2')
         old.mesh_output_mode = new.mesh_output_mode = 'COMPONENTS'
         receiver = self.tree.nodes.new('SvBevelNodeMK2')
+        receiver.mesh_input_mode = 'COMPONENTS'
         self.tree.links.new(old.outputs['Edgs'], receiver.inputs['edges'])
         entries = ext.existing_entries(self.tree, receiver.inputs['vertices'])
         full = next(e for e in entries if e.node_name == new.name and e.socket.name == 'Vers' and e.replace_all)
