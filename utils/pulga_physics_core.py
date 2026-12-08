@@ -11,7 +11,7 @@ def cross_indices3(n):
     '''create crossed indices'''
 
     nu = np.sum(np.arange(n, dtype=np.int64))
-    ind = np.zeros((nu, 2), dtype=np.int16)
+    ind = np.zeros((nu, 2), dtype=np.int16 if n <= 32768 else np.int32)
     c = 0
     for i in range(n-1):
         l = n-i-1
@@ -68,6 +68,69 @@ def expand_pols_numpy(p, len_max):
     for i in range(len(p)):
         new_pols[i, :] = p[i]
     return new_pols
+
+
+def self_react_blocked(params):
+    """Compute the original directed force rows in bounded-size blocks.
+
+    Each row retains vertex order (including a zero diagonal), just as the
+    dense result.sum(axis=1) did. No persistent pair indices or pair matrices
+    are needed. Forces are evaluated before Fit changes masses and radii.
+    """
+    ps, collision, initial_radii, gates, att_params, fit_params = params
+    use_collide, use_attract, use_grow = gates
+    radii = ps.rads if use_grow else initial_radii
+    n = ps.v_len
+    if not n:
+        return
+    touch = np.zeros(n, dtype=bool)
+    # Keep at most roughly 65536 pair slots, except for one unavoidable row.
+    rows = max(1, min(64, 65536 // n))
+    if use_attract:
+        attract, decay, initial_mass = att_params
+        mass = ps.mass if use_grow else initial_mass
+        attract = attract.reshape(-1)
+    for start in range(0,n,rows):
+        end = min(start+rows,n)
+        ids = np.arange(start,end)
+        diagonal = (np.arange(end-start),ids)
+        dif = ps.verts[start:end,None,:] - ps.verts[None,:,:]
+        dist = np.linalg.norm(dif,axis=2)
+        sum_rad = radii[start:end,None]+radii[None,:]
+        colliding = sum_rad > dist
+        colliding[diagonal] = False
+        if use_grow:
+            touch[start:end] = np.any(colliding,axis=1)
+        if not (use_collide or use_attract):
+            continue
+        corrected = np.clip(dist,1e-6,1e4)
+        normal = dif / corrected[:,:,None]
+        result = np.zeros((end-start,n,3),dtype=np.float64)
+        if use_collide:
+            row,col = np.nonzero(colliding)
+            strength = collision[0] if len(collision)==1 else collision[col,None]
+            result[row,col] = -normal[row,col] * (dist[row,col]-sum_rad[row,col])[:,None] * strength
+        if use_attract:
+            active = ~colliding
+            active[diagonal] = False
+            row,col = np.nonzero(active)
+            strength = attract[0] if len(attract)==1 else attract[col,None]
+            direction = normal[row,col] / np.power(corrected[row,col],decay)[:,None]
+            direction *= (mass[ids[row]]*mass[col])[:,None]
+            result[row,col] = -direction * strength
+        ps.r[start:end] += result.sum(axis=1)
+    if use_grow:
+        _fit_touch_mask(ps,touch,fit_params)
+        ps.mass = ps.density * np.power(ps.rads,3)
+
+
+def _fit_touch_mask(ps, touch, fit_params):
+    grow,min_rad,max_rad = fit_params
+    free = ~touch
+    grow_un,grow_tou = (grow[free],grow[touch]) if len(grow)>1 else (grow,grow)
+    ps.rads[free] += grow_un*0.1
+    ps.rads[touch] -= grow_tou*0.1
+    ps.rads = np.clip(ps.rads,min_rad,max_rad)
 
 
 def self_react(params):
@@ -145,7 +208,7 @@ def fit_force(ps, index_inter, fit_params):
     '''the untouched particles will grow, the ones that collide will shrink'''
     grow, min_rad, max_rad = fit_params
     touch = np.unique(index_inter)
-    free = np.setdiff1d(np.arange(ps.v_len, dtype=np.int16), touch)
+    free = np.setdiff1d(np.arange(ps.v_len, dtype=np.intp), touch)
     v_grow = len(grow) > 1
     grow_un, grow_tou = [grow[free], grow[touch]] if v_grow else [grow, grow]
     ps.rads[free] += grow_un*0.1
@@ -172,15 +235,21 @@ def self_react_setup(ps, dicti, forces_composite):
     if not use_self_react:
         return
 
-    ps.params['indexes'] = cross_indices3(ps.v_len)
-    sum_rad = ps.rads[ps.params['indexes'][:, 0]] + ps.rads[ps.params['indexes'][:, 1]]
-
-    att_params = att_setup(use_attract, ps, np_attract, att_decay)
     fit_params = fit_setup(use_grow, np_grow, min_rad, max_rad)
-
     gates = [use_self_collision, use_attract, use_grow]
-    params = [ps, np_collision, sum_rad, gates, att_params, fit_params]
-    forces_composite[0].append(local_func)
+    # The old NumPy implementation also accepted per-pair decay through
+    # broadcasting; retain it for that unusual input instead of reinterpreting it.
+    decay = np.asarray(att_decay)
+    if not use_attract or (decay.ndim == 1 and decay.size == 1):
+        att_params = [np_attract, decay[0], ps.mass.copy()] if use_attract else []
+        params = [ps, np_collision, ps.rads.copy(), gates, att_params, fit_params]
+        forces_composite[0].append(self_react_blocked)
+    else:
+        ps.params['indexes'] = cross_indices3(ps.v_len)
+        sum_rad = ps.rads[ps.params['indexes'][:, 0]] + ps.rads[ps.params['indexes'][:, 1]]
+        att_params = att_setup(use_attract, ps, np_attract, att_decay)
+        params = [ps, np_collision, sum_rad, gates, att_params, fit_params]
+        forces_composite[0].append(local_func)
     forces_composite[1].append(params)
 
 
@@ -636,6 +705,7 @@ class PulgaSystem():
     v_len = []
     params = {}
     def __init__(self, init_params):
+        self.params = {}
         self.main_setup(init_params)
         self.mass = self.density * np.power(self.rads, 3)
         self.random_v = []
