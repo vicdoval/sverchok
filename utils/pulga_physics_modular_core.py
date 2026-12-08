@@ -1459,11 +1459,106 @@ class SvSpringsForce():
         np.add.at(ps.force_resultant, id1, force)
 
 
-class SvPolygonsAngleForce():
-    def __init__(self, polygons, polygons_k, fixed_angle, use_fix_angle):
+def _accumulate_edge_angles(verts, targets, pairs, rest, stiffness, resultant):
+    # The reference applies contributions in target order, including repeated
+    # targets. Keep the loop serial rather than racing on shared vertices.
+    for i in range(len(targets)):
+        center = targets[i]
+        a, b = pairs[i, 0], pairs[i, 1]
+        x = verts[a, 0] - verts[center, 0]
+        y = verts[a, 1] - verts[center, 1]
+        z = verts[a, 2] - verts[center, 2]
+        u = verts[b, 0] - verts[center, 0]
+        v = verts[b, 1] - verts[center, 1]
+        w = verts[b, 2] - verts[center, 2]
+        length = sqrt(x*x + y*y + z*z)
+        other = sqrt(u*u + v*v + w*w)
+        if length == 0.0:
+            length = 1.0
+        if other == 0.0:
+            other = 1.0
+        x, y, z = x/length, y/length, z/length
+        u, v, w = u/other, v/other, w/other
+        angle = np.arccos(np.minimum(1.0, np.maximum(-1.0, x*u+y*v+z*w)))
+        scale = (rest[i] - angle) * stiffness[i] * 0.5
+        resultant[center, 0] += (x+u)*scale
+        resultant[center, 1] += (y+v)*scale
+        resultant[center, 2] += (z+w)*scale
+
+
+def _accumulate_polygon_angles(verts, polygons, adjacent, edges, rest, stiffness, resultant):
+    # As in pols_normals, use the first three vertices even for quads/n-gons.
+    normals = np.empty((len(polygons), 3), dtype=np.float64)
+    for i in range(len(polygons)):
+        a,b,c = polygons[i,0],polygons[i,1],polygons[i,2]
+        x,y,z = verts[b,0]-verts[a,0],verts[b,1]-verts[a,1],verts[b,2]-verts[a,2]
+        u,v,w = verts[c,0]-verts[a,0],verts[c,1]-verts[a,1],verts[c,2]-verts[a,2]
+        nx,ny,nz = y*w-z*v,z*u-x*w,x*v-y*u
+        length = sqrt(nx*nx+ny*ny+nz*nz)
+        normals[i,0],normals[i,1],normals[i,2] = nx/length,ny/length,nz/length
+    contributions = np.empty((len(edges), 3), dtype=np.float64)
+    for i in range(len(edges)):
+        a,b = adjacent[i,0],adjacent[i,1]
+        x,y,z = normals[a,0],normals[a,1],normals[a,2]
+        u,v,w = normals[b,0],normals[b,1],normals[b,2]
+        angle = np.arccos(np.minimum(1.0, np.maximum(-1.0, x*u+y*v+z*w)))
+        scale = (rest[i]-angle)*stiffness[i]*0.5
+        contributions[i,0] = (x+u)*scale
+        contributions[i,1] = (y+v)*scale
+        contributions[i,2] = (z+w)*scale
+    # Match the two separate np.add.at calls in the reference implementation.
+    for endpoint in range(2):
+        for i in range(len(edges)):
+            target = edges[i,endpoint]
+            for axis in range(3):
+                resultant[target,axis] += contributions[i,axis]
+
+
+_edge_angles_numba = _polygon_angles_numba = None
+if numba is not None and not numba.config.DISABLE_JIT:
+    _edge_angles_numba = numba.njit(cache=True, boundscheck=True, error_model="numpy")(_accumulate_edge_angles)
+    _polygon_angles_numba = numba.njit(cache=True, boundscheck=True, error_model="numpy")(_accumulate_polygon_angles)
+HAS_NUMBA_ANGLES = _edge_angles_numba is not None
+
+
+class _AngleAcceleration:
+    def _prepare_angle_kernel(self, rest, count):
+        self._numba_ready = False
+        self._angle_parameters = None
+        if not self.use_numba or not HAS_NUMBA_ANGLES or not count:
+            return
+        arrays = (np.asarray(rest), self.spring_k)
+        # Keep existing NumPy broadcasting/error behavior for unusual inputs.
+        if any(a.ndim != 1 or a.size not in (1,count)
+               or a.dtype.kind not in "bifu" for a in arrays):
+            return
+        self._angle_parameters = tuple(
+            np.array(np.broadcast_to(a,(count,)),dtype=np.float64,copy=True)
+            for a in arrays)
+
+    def _add_angle_kernel(self, ps, kernel, topology):
+        if (self._angle_parameters is None or ps.verts.shape != (ps.v_len,3)
+                or ps.force_resultant.shape != ps.verts.shape
+                or ps.verts.dtype != np.float64 or ps.force_resultant.dtype != np.float64
+                or not ps.force_resultant.flags.writeable
+                or np.may_share_memory(ps.verts,ps.force_resultant)):
+            return False
+        arguments = (ps.verts,*topology,*self._angle_parameters,ps.force_resultant)
+        if not self._numba_ready:
+            self._numba_ready = _compile_numba(kernel,arguments)
+            if not self._numba_ready:
+                self._angle_parameters = None
+                return False
+        kernel(*arguments)
+        return True
+
+
+class SvPolygonsAngleForce(_AngleAcceleration):
+    def __init__(self, polygons, polygons_k, fixed_angle, use_fix_angle, use_numba=True):
         self.polygons = np.array(polygons)
         self.spring_k = np.array(polygons_k)
         self.use_fix_angle = use_fix_angle
+        self.use_numba = use_numba
         self.fixed_angle = fixed_angle
         self.rest_angles = np.array(fixed_angle)
         self.edges = polygons_to_edges_np([polygons], True, False)[0]
@@ -1498,8 +1593,12 @@ class SvPolygonsAngleForce():
             rest_angles = np.arccos(np.clip(dot_p, -1.0, 1.0))
 
             self.rest_angles = rest_angles
+        self._prepare_angle_kernel(self.rest_angles,len(self.valid_edges))
 
     def add(self, ps):
+        if self._add_angle_kernel(ps,_polygon_angles_numba,
+                                  (self.polygons,self.np_adjecent_faces,self.valid_edges)):
+            return
         pol_v = ps.verts[self.polygons, :]
         pols_normal = pols_normals(pol_v, 1)
         v1 = pols_normal[self.np_adjecent_faces[:, 0]]
@@ -1514,11 +1613,12 @@ class SvPolygonsAngleForce():
         np.add.at(ps.force_resultant, self.valid_edges[:, 1], force)
 
 
-class SvEdgesAngleForce():
-    def __init__(self, springs, spring_k, fixed_angle, use_fix_angle):
+class SvEdgesAngleForce(_AngleAcceleration):
+    def __init__(self, springs, spring_k, fixed_angle, use_fix_angle, use_numba=True):
         self.springs = np.array(springs)
         self.spring_k = np.array(spring_k)
         self.use_fix_angle = use_fix_angle
+        self.use_numba = use_numba
         self.fixed_angle = fixed_angle
         self.rest_ang = fixed_angle
 
@@ -1546,9 +1646,11 @@ class SvEdgesAngleForce():
             self.rest_ang = angle_between(
                 ps.verts[self.rel_idx[:, 0]] - centers,
                 ps.verts[self.rel_idx[:, 1]] - centers)
-
+        self._prepare_angle_kernel(self.rest_ang,len(self.target_v))
 
     def add(self, ps):
+        if self._add_angle_kernel(ps,_edge_angles_numba,(self.target_v,self.rel_idx)):
+            return
 
 
         vs = ps.verts[self.target_v, :]
