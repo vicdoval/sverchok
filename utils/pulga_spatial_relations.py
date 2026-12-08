@@ -29,9 +29,10 @@ def _cell_pairs_loop(points, keys, order, starts, radius):
                     for dz in range(-1,2):
                         if dx == 0 and (dy < 0 or (dy == 0 and dz < 0)):
                             continue
-                        other = lookup.get((x+dx,y+dy,z+dz), -1)
-                        if other < 0:
+                        key = (x+dx,y+dy,z+dz)
+                        if key not in lookup:
                             continue
+                        other = lookup[key]
                         for a in range(starts[g],starts[g+1]):
                             i = order[a]
                             begin = a+1 if other == g else starts[other]
