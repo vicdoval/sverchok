@@ -62,6 +62,37 @@ class PulgaSpringsCoreTests(unittest.TestCase):
             ps.forces[0].add(ps)
             np.testing.assert_allclose(ps.force_resultant, [[4, 4, 0], [-4, 0, 0], [0, -4, 0]])
 
+    def test_tension_only_springs(self):
+        for jit in (False, True):
+            for clamp in (0., .25):
+                force = core.SvSpringsForce([[0,1],[0,2],[0,3],[0,4]],
+                    [2.],[1.],[clamp],True,jit,tension_only=True)
+                ps = system([[0.,0.,0.],[.5,0.,0.],[2.,0.,0.],[1.,0.,0.],[0.,0.,0.]], [force])
+                force.add(ps)
+                pull = .5 if clamp else 2.
+                np.testing.assert_array_equal(ps.force_resultant,
+                    [[pull,0,0],[0,0,0],[-pull,0,0],[0,0,0],[0,0,0]])
+                if jit and os.environ.get('PULGA_REQUIRE_NUMBA') == '1':
+                    self.assertTrue(force._numba_ready)
+                ps.verts[2,0] = .25
+                ps.force_resultant.fill(0.)
+                force.add(ps)
+                np.testing.assert_array_equal(ps.force_resultant,0.)
+                ps.verts[1,0] = 2.
+                force.add(ps)
+                np.testing.assert_array_equal(ps.force_resultant,
+                    [[pull,0,0],[-pull,0,0],[0,0,0],[0,0,0],[0,0,0]])
+
+    def test_tension_only_initial_rest(self):
+        for jit in (False,True):
+            force=core.SvSpringsForce([[0,1]],[3.],[0.],[0.],False,jit,tension_only=True)
+            ps=system([[0.,0.,0.],[1.,0.,0.]],[force])
+            for length,pull in ((1.,0.),(.25,0.),(1.5,1.5),(.75,0.),(2.,3.)):
+                ps.verts[1,0]=length
+                ps.force_resultant.fill(0.)
+                force.add(ps)
+                np.testing.assert_allclose(ps.force_resultant,[[pull,0,0],[-pull,0,0]])
+
     def test_symmetric_grid_stays_symmetric(self):
         n = 7
         vertices = [[float(x-3), float(y-3), 0.] for y in range(n) for x in range(n)]
