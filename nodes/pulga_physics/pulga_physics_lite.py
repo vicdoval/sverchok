@@ -379,10 +379,6 @@ class SvPulgaPhysicsNode(SverchCustomTreeNode, bpy.types.Node):
         default=False,
         update=update_sockets)
 
-    springs_tension_only : BoolProperty(name="Tension Only",
-        description="Springs pull when stretched and exert no force in compression",
-        default=False, update=updateNode)
-
     use_numba : BoolProperty(name="Use Numba",
         description="Accelerate self-reaction when Numba is available",
         default=True, update=updateNode)
@@ -451,8 +447,6 @@ class SvPulgaPhysicsNode(SverchCustomTreeNode, bpy.types.Node):
         self.draw_buttons(context, layout)
         layout.prop(self, "output_numpy", toggle=False)
         layout.prop(self, "use_numba")
-        if self.springs_M or self.inputs["Springs"].is_linked:
-            layout.prop(self, "springs_tension_only")
 
 
     def get_data(self):
@@ -475,8 +469,7 @@ class SvPulgaPhysicsNode(SverchCustomTreeNode, bpy.types.Node):
         gates_dict = {}
         gates_dict["accumulate"] = self.accumulative
         gates_dict["self_react"] = [self.self_react_M, self.self_attract_M, self.fit_M]
-        gates_dict["Springs"] = [si["Springs"].is_linked, si["fixed_len"].is_linked,
-                                  self.springs_tension_only]
+        gates_dict["Springs"] = [si["Springs"].is_linked, si["fixed_len"].is_linked]
         gates_dict["Pins"] = [si["Pins"].is_linked, si["Pins Goal Position"].is_linked]
         gates_dict["drag"] = [self.drag_M, self.fit_M]
         gates_dict["inflate"] = si["Pols"].is_linked
