@@ -6,6 +6,8 @@
 # License-Filename: LICENSE
 
 from math import sqrt
+from types import SimpleNamespace
+from sverchok.utils.pulga_spatial_relations import SpatialPairQuery
 import warnings
 
 import numpy as np
@@ -710,14 +712,16 @@ class SvRandomForce():
 
 
 class SvCollisionForce():
-    def __init__(self, magnitude, use_kdtree=False):
+    def __init__(self, magnitude, use_kdtree=False, use_spatial=False):
 
         self.magnitude = np.array(magnitude)
         self.uniform_magnitude = len(magnitude) < 2
         self.needs = ['dif_v', 'dist', 'dist_cor', 'collide', 'normal_v']
         self.use_kdtree = use_kdtree
-        if self.use_kdtree:
-            self.needs = ['kd_tree', 'max_radius', 'kd_collisions']
+        self.use_spatial = use_spatial
+        if self.use_kdtree or self.use_spatial:
+            self.needs = (['spatial_tree', 'max_radius', 'spatial_collisions'] if self.use_spatial
+                          else ['kd_tree', 'max_radius', 'kd_collisions'])
             self.add = self.add_kdt
         else:
             self.needs = ['indexes', 'sum_rad', 'dif_v', 'dist', 'dist_cor', 'collide', 'normal_v']
@@ -747,7 +751,7 @@ class SvCollisionForce():
         np.add.at(ps.force_resultant, id1, no * le * len1)
 
     def add_kdt(self, ps):
-        relations = ps.relations
+        relations = ps.relations.spatial if self.use_spatial else ps.relations
         if len(relations.kd_indexes) > 0:
 
             id0 = relations.kd_indexes[:, 0]
@@ -774,17 +778,18 @@ class SvCollisionForce():
 
 
 class SvAttractionForce():
-    def __init__(self, magnitude, decay, max_distance, stop_on_collide=False, use_kdtree=False):
+    def __init__(self, magnitude, decay, max_distance, stop_on_collide=False, use_kdtree=False, use_spatial=False):
 
         self.magnitude = np.array(magnitude)
         self.uniform_magnitude = len(magnitude) < 2
 
         self.decay = np.array(decay[0])
         self.use_kdtree = use_kdtree
+        self.use_spatial = use_spatial
         self.max_distance = max_distance[0]
         self.stop_on_collide = stop_on_collide
-        if self.use_kdtree:
-            self.needs = ['kd_tree']
+        if self.use_kdtree or self.use_spatial:
+            self.needs = ['spatial_tree'] if self.use_spatial else ['kd_tree']
             self.add = self.add_kdt
         else:
             self.needs = ['indexes', 'sum_rad', 'mass_product', 'dif_v', 'dist', 'dist_cor', 'normal_v']
@@ -830,7 +835,7 @@ class SvAttractionForce():
         np.add.at(ps.force_resultant, id1, direction * len1)
 
     def add_kdt(self, ps):
-        relations = ps.relations
+        relations = ps.relations.spatial if self.use_spatial else ps.relations
         indexes = relations.kd_tree.query_pairs(r=self.max_distance, output_type='ndarray')
         if len(indexes) > 0:
 
@@ -859,7 +864,7 @@ class SvAttractionForce():
 
 
 class SvAlignForce():
-    def __init__(self, strength, decay, max_distance, use_kdtree=False):
+    def __init__(self, strength, decay, max_distance, use_kdtree=False, use_spatial=False):
 
         self.strength = np.array(strength)
         self.uniform_strength = len(strength) < 2
@@ -869,8 +874,9 @@ class SvAlignForce():
         self.f_strength = self.strength
         self.max_distance = np.array(max_distance[0])
         self.use_kdtree = use_kdtree
-        if self.use_kdtree:
-            self.needs = ['kd_tree']
+        self.use_spatial = use_spatial
+        if self.use_kdtree or self.use_spatial:
+            self.needs = ['spatial_tree'] if self.use_spatial else ['kd_tree']
             self.add = self.add_kdt
         else:
             self.needs = ['indexes', 'dif_v', 'dist', 'dist_cor']
@@ -910,7 +916,7 @@ class SvAlignForce():
 
     def add_kdt(self, ps):
 
-        relations = ps.relations
+        relations = ps.relations.spatial if self.use_spatial else ps.relations
         indexes = relations.kd_tree.query_pairs(r=self.max_distance, output_type='ndarray')
         if len(indexes) > 0:
             dif_v = ps.verts[indexes[:, 0], :] - ps.verts[indexes[:, 1], :]
@@ -936,7 +942,7 @@ class SvAlignForce():
 
 
 class SvFitForce():
-    def __init__(self, magnitude, min_radius, max_radius, mode, use_kdtree=False):
+    def __init__(self, magnitude, min_radius, max_radius, mode, use_kdtree=False, use_spatial=False):
 
         self.magnitude = np.array(magnitude)
         self.uniform_magnitude = len(magnitude) < 2
@@ -951,8 +957,10 @@ class SvFitForce():
 
         self.size_changer = True
         self.use_kdtree = use_kdtree
-        if self.use_kdtree:
-            self.needs = ['kd_tree', 'max_radius', 'kd_collisions']
+        self.use_spatial = use_spatial
+        if self.use_kdtree or self.use_spatial:
+            self.needs = (['spatial_tree', 'max_radius', 'spatial_collisions'] if self.use_spatial
+                          else ['kd_tree', 'max_radius', 'kd_collisions'])
             self.add = self.add_kdt
         else:
             self.needs = ['indexes', 'sum_rad', 'dif_v', 'dist', 'collide']
@@ -984,9 +992,9 @@ class SvFitForce():
         ps.rads = np.clip(ps.rads, self.min_radius, self.max_radius)
 
     def add_kdt(self, ps):
-        relations = ps.relations
+        relations = ps.relations.spatial if self.use_spatial else ps.relations
         if len(relations.kd_indexes) > 0:
-            touch = np.unique(relations.kd_indexes[ps.relations.kd_mask])
+            touch = np.unique(relations.kd_indexes[relations.kd_mask])
             free = np.setdiff1d(self.all_range, touch)
             u_grow = self.uniform_magnitude
             grow_un, grow_tou = [self.f_magnitude, self.f_magnitude] if u_grow else [self.f_magnitude[free], self.f_magnitude[touch]]
@@ -1008,9 +1016,9 @@ class SvFitForce():
 
 
 class SvFitForceMk2(SvFitForce):
-    def __init__(self, magnitude, min_radius, max_radius, mode, use_kdtree=False):
+    def __init__(self, magnitude, min_radius, max_radius, mode, use_kdtree=False, use_spatial=False):
         super().__init__(np.asarray(magnitude, dtype=float), min_radius, max_radius,
-                         mode, use_kdtree)
+                         mode, use_kdtree, use_spatial)
 
     def setup(self, ps):
         super().setup(ps)
@@ -1793,6 +1801,17 @@ class PulgaSystem():
             self.relations.max_radius = np.amax(self.rads)
         if 'kd_tree' in self.relations.needed:
             self.relations.kd_tree = scipy.spatial.cKDTree(self.verts)
+        if 'spatial_tree' in self.relations.needed:
+            self.relations.spatial = SimpleNamespace(kd_tree=SpatialPairQuery(self.verts))
+        if 'spatial_collisions' in self.relations.needed:
+            spatial = self.relations.spatial
+            indexes = spatial.kd_tree.query_pairs(r=self.relations.max_radius*2)
+            spatial.kd_indexes = indexes
+            if len(indexes) > 0:
+                spatial.kd_dif_v = self.verts[indexes[:, 0], :] - self.verts[indexes[:, 1], :]
+                spatial.kd_sum_rad = self.rads[indexes[:, 0]] + self.rads[indexes[:, 1]]
+                spatial.kd_dist = np.linalg.norm(spatial.kd_dif_v, axis=1)
+                spatial.kd_mask = spatial.kd_dist < spatial.kd_sum_rad
         if 'kd_collisions' in self.relations.needed:
             indexes = self.relations.kd_tree.query_pairs(r=self.relations.max_radius*2, output_type='ndarray')
             self.relations.kd_indexes = indexes
