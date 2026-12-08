@@ -168,9 +168,9 @@ _AUTO_NEWTON_MAX_FREE_DOFS = 20_000
 
 class _SparseTangent:
     def __init__(self, count, free, first, second):
-        from scipy.sparse import coo_matrix
+        from scipy.sparse import csc_matrix
         from scipy.sparse.linalg import MatrixRankWarning, spsolve
-        self.coo_matrix, self.spsolve, self.rank_warning = coo_matrix, spsolve, MatrixRankWarning
+        self.csc_matrix, self.spsolve, self.rank_warning = csc_matrix, spsolve, MatrixRankWarning
         indices = np.full(count * 3, -1, dtype=np.intp)
         indices[free] = np.arange(len(free))
         a, b = (indices.reshape(count, 3)[endpoint] for endpoint in (first, second))
@@ -178,15 +178,40 @@ class _SparseTangent:
         rows = np.concatenate([np.broadcast_to(i[:, :, None], shape).ravel() for i in (a, b, a, b)])
         cols = np.concatenate([np.broadcast_to(i[:, None, :], shape).ravel() for i in (a, b, b, a)])
         self.keep = (rows >= 0) & (cols >= 0)
-        self.rows, self.cols = rows[self.keep], cols[self.keep]
         self.size = len(free)
+        rows, cols = rows[self.keep], cols[self.keep]
+        # Sort structural entries once, in CSC order. Each original block
+        # component maps to exactly one slot; repeated springs and shared
+        # endpoints are reduced without sorting on each Newton iteration.
+        order = np.lexsort((rows, cols))
+        sr, sc = rows[order], cols[order]
+        starts = np.empty(len(order), dtype=bool)
+        if len(order):
+            starts[0] = True
+            starts[1:] = (sr[1:] != sr[:-1]) | (sc[1:] != sc[:-1])
+        self.slots = np.empty(len(order), dtype=np.intp)
+        self.slots[order] = np.cumsum(starts, dtype=np.intp) - 1
+        self.indices = sr[starts].copy()
+        counts = np.bincount(sc[starts], minlength=self.size)
+        self.indptr = np.r_[0, np.cumsum(counts, dtype=np.intp)]
+        # Avoid storing the four complete signed copies of all edge blocks.
+        raw = np.flatnonzero(self.keep)
+        block_size = len(first)*9
+        self.source = raw % block_size if block_size else raw
+        self.sign = np.where(raw < 2*block_size, 1., -1.)
+
+    def assemble(self, blocks):
+        values = blocks.ravel()[self.source] * self.sign
+        data = np.bincount(self.slots, weights=values, minlength=len(self.indices))
+        # eliminate_zeros mutates the sparse structure: copy the template
+        # indices so a slack spring or cancellation cannot corrupt future steps.
+        return self.csc_matrix((data, self.indices.copy(), self.indptr.copy()),
+                               shape=(self.size, self.size))
 
     def direction(self, blocks, gradient):
         if not np.isfinite(blocks).all() or not np.isfinite(gradient).all():
             return None
-        data = np.concatenate((blocks.ravel(), blocks.ravel(), -blocks.ravel(), -blocks.ravel()))
-        matrix = self.coo_matrix((data[self.keep], (self.rows, self.cols)),
-                                 shape=(self.size, self.size)).tocsc()
+        matrix = self.assemble(blocks)
         # A numerically empty column makes the tangent singular. Assembly
         # stores the zeros of each 3-by-3 block unless we remove them here.
         matrix.eliminate_zeros()
