@@ -8,6 +8,7 @@
 from itertools import cycle
 
 import bpy
+import numpy as np
 from bpy.props import BoolProperty
 from mathutils import Matrix
 
@@ -19,6 +20,44 @@ from sverchok.utils.nodes_mixins.show_3d_properties import Show3DProperties
 import sverchok.utils.meshes as me
 from sverchok.utils.sv_logging import fix_error_msg
 from sverchok.utils.nodes_mixins.mesh_socket import SvMeshSocketMixin, mesh_input_mode_property
+
+# One bounded runtime entry per generated object; never persisted to .blend.
+_mesh_topology_cache = {}
+
+
+def _mesh_topology_snapshot(mesh):
+    """Read actual Blender connectivity, not a sampled topology heuristic."""
+    arrays = []
+    for collection, name, width in ((mesh.edges, 'vertices', 2),
+                                    (mesh.polygons, 'loop_start', 1),
+                                    (mesh.polygons, 'loop_total', 1),
+                                    (mesh.loops, 'vertex_index', 1)):
+        data = np.empty(len(collection)*width, dtype=np.int32)
+        collection.foreach_get(name, data)
+        arrays.append(data)
+    return tuple(arrays)
+
+
+def _mesh_cache_entry(source, target):
+    return (source, target.session_uid, _mesh_topology_snapshot(target))
+
+
+def _try_update_mesh_vertices(data, source, previous):
+    """Exact reuse only for shared input topology and unchanged Blender topology."""
+    target = data.mesh
+    if (previous is None or target is None or target.is_editmode
+            or target.shape_keys is not None
+            or target.session_uid != previous[1]
+            or len(target.vertices) != len(source.vertices)
+            or not source.shares_topology(previous[0])):
+        return False
+    current = _mesh_topology_snapshot(target)
+    if not all(np.array_equal(a,b) for a,b in zip(current,previous[2])):
+        return False
+    data.update_vertices(source.vertices)
+    target.update()
+    return True
+
 
 class SV_PT_SvMeshViewerVieweportDsiplayOptionsMenu(bpy.types.Panel):
     bl_label = "Like Object Viewport Display properties"
@@ -275,14 +314,28 @@ class SvMeshViewer(SvMeshSocketMixin, Show3DProperties, SvViewerNode, SverchCust
         super().sv_copy(other)
         self.mesh_data.clear()
 
+    def sv_free(self):
+        _mesh_topology_cache.pop(self.node_id, None)
+        super().sv_free()
+
     def process(self):
 
         if not self.is_active:
+            _mesh_topology_cache.pop(self.node_id, None)
             return
 
         use_mesh = self.uses_mesh_input()
-        verts, edges, faces = self.read_geometry_components(
-            defaults=([], [[]], [[]]), flatten=True)
+        native_fast = use_mesh and self.fast_mesh_update and not self.is_merge
+        previous = _mesh_topology_cache.pop(self.node_id, ())
+        next_cache = []
+        if native_fast:
+            native_meshes = list(self.iter_input_meshes())
+            verts = [mesh.vertices for mesh in native_meshes]
+            # Delay conversion until a rebuild really is required.
+            edges = faces = [None]
+        else:
+            verts, edges, faces = self.read_geometry_components(
+                defaults=([], [[]], [[]]), flatten=True)
         mat_indexes = self.inputs['material_idx'].sv_get(deepcopy=False, default=[[]])
         matrices = self.inputs['matrix'].sv_get(deepcopy=False, default=[])
 
@@ -340,12 +393,23 @@ class SvMeshViewer(SvMeshSocketMixin, Show3DProperties, SvViewerNode, SverchCust
         correct_collection_length(self.mesh_data, objects_number)
         create_mesh_data = zip(self.mesh_data, cycle(verts), cycle(edges), cycle(faces), cycle(mesh_matrices),
                                cycle(mat_indexes))
-        for me_data, v, e, f, m, mat_i in create_mesh_data:
-            # The legacy fast topology heuristic samples only a few faces.
-            # Mesh values can have changed connectivity with identical counts.
-            # Use the exact rebuild route until a topology identity cache exists.
-            me_data.regenerate_mesh(self.base_data_name, v, e, f, m,
-                                    self.fast_mesh_update and not use_mesh)
+        for i, (me_data, v, e, f, m, mat_i) in enumerate(create_mesh_data):
+            if native_fast:
+                source = native_meshes[i % len(native_meshes)]
+                entry = previous[i] if i < len(previous) else None
+                # Matrix-to-mesh and edit mode retain the original BMesh path.
+                if m is None and _try_update_mesh_vertices(me_data, source, entry):
+                    next_cache.append(entry)
+                else:
+                    v, e, f = source.to_pydata()
+                    me_data.regenerate_mesh(self.base_data_name, v, e, f, m, False)
+                    target = me_data.mesh
+                    next_cache.append(_mesh_cache_entry(source, target)
+                                      if m is None and not target.is_editmode
+                                      and target.shape_keys is None else None)
+            else:
+                me_data.regenerate_mesh(self.base_data_name, v, e, f, m,
+                                        self.fast_mesh_update and not use_mesh)
             if self.material:
                 me_data.mesh.materials.clear()
                 me_data.mesh.materials.append(self.material)
@@ -365,6 +429,9 @@ class SvMeshViewer(SvMeshSocketMixin, Show3DProperties, SvViewerNode, SverchCust
             #         pass
 
 
+
+        if native_fast:
+            _mesh_topology_cache[self.node_id] = next_cache
 
         # regenerate object data blocks
         self.regenerate_objects([self.base_data_name],

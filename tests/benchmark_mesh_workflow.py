@@ -17,12 +17,14 @@ import bpy
 import numpy as np
 from sverchok.core.update_system import prepare_input_data
 
-MODES = ('lists', 'numpy', 'mesh', 'mesh_direct', 'numpy_area', 'mesh_area')
+MODES = ('lists', 'numpy', 'mesh', 'mesh_direct', 'numpy_area', 'mesh_area',
+         'mesh_viewer', 'mesh_combined', 'numpy_fast', 'numpy_hybrid')
 
 
 def build(mode, n):
     native = mode.startswith('mesh')
     numpy = mode.startswith('numpy')
+    hybrid = mode == 'numpy_hybrid'
     tree = bpy.data.node_groups.new('Mesh workflow benchmark', 'SverchCustomTreeType')
     tree.sv_process = False
     def node(kind):
@@ -39,7 +41,7 @@ def build(mode, n):
     plane.out_np = (numpy,)*3
     sub = node('SvSubdivideNodeMK2')
     sub.cuts = 1
-    sub.out_np = (numpy,numpy,numpy,False)
+    sub.out_np = (numpy, numpy and not hybrid, numpy and not hybrid, False)
     move = node('SvMoveNodeMk3')
     move.movement_vectors = (0.25, 0.5, 1)
     rotate = node('SvRotationNodeMk3')
@@ -55,12 +57,12 @@ def build(mode, n):
     normals.output_numpy = native or numpy
     area = node('SvAreaNodeMK2')
     area.sum_faces = True
-    area.use_numpy = mode in ('numpy_area', 'mesh_area')
+    area.use_numpy = mode in ('numpy_area', 'mesh_area', 'mesh_combined', 'numpy_fast', 'numpy_hybrid')
     viewer = node('SvMeshViewer')
     viewer.is_active = True
-    # Compare exact topology rebuild in every mode; legacy sampling is not
-    # equivalent to Mesh's correctness guarantee.
-    viewer.fast_mesh_update = False
+    # Baseline modes rebuild exactly. numpy_fast/hybrid additionally measure
+    # legacy heuristic reuse (not a general exact-connectivity guarantee).
+    viewer.fast_mesh_update = mode in ('mesh_viewer', 'mesh_combined', 'numpy_fast', 'numpy_hybrid')
 
     def link(a, out, b, inp):
         tree.links.new(a.outputs[out], b.inputs[inp])
@@ -149,7 +151,8 @@ def main():
         for stage in trials[0]:
             row = dict(mode=mode,grid=n,vertices=count,faces=faces,phase=phase,
                        stage=stage,median_ms=round(median(t[stage] for t in trials),4),
-                       process_peak_rss_kib=rss)
+                       process_peak_rss_kib=rss,
+                       viewer_fast=nodes[-1].fast_mesh_update)
             rows.append(row)
             print('MESH_WORKFLOW',row,flush=True)
     file = Path('mesh_workflow_benchmark.csv')
