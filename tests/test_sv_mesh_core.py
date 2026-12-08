@@ -95,6 +95,26 @@ class MeshCoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             mesh_components(data, representation='UNKNOWN')
 
+    def test_dense_face_view_and_fallback(self):
+        mesh = SvMesh(self.v, self.e, [[0, 1, 2], [0, 2, 3]])
+        changed = mesh.with_vertices(self.v + 2)
+        dense = changed.uniform_face_indices()
+        self.assertEqual(dense.tolist(), [[0, 1, 2], [0, 2, 3]])
+        self.assertTrue(np.shares_memory(dense, mesh.faces.indices))
+        self.assertFalse(dense.flags.writeable)
+        with self.assertRaises(ValueError):
+            dense.setflags(write=True)
+        dense.shape = (6,)
+        self.assertEqual(changed.uniform_face_indices().shape, (2, 3))
+        self.assertIsNone(self.mesh.uniform_face_indices())
+        self.assertIsNone(SvMesh(self.v).uniform_face_indices())
+        v, e, f = mesh_components([[mesh], [self.mesh], []],
+                                  representation='NUMPY_DENSE_READONLY')
+        self.assertTrue(np.shares_memory(v[0][0], mesh.vertices))
+        self.assertTrue(np.shares_memory(f[0][0], mesh.faces.indices))
+        self.assertEqual(f[1][0], self.f)
+        self.assertEqual(f[2], [])
+
     def test_empty_and_wire(self):
         self.assertEqual(SvMesh([]).to_pydata(), ([], [], []))
         self.assertEqual(mesh_component([SvMesh(self.v, self.e)], 'FACES_OR_EDGES'), [self.e])

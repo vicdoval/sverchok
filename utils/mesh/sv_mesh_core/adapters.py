@@ -21,14 +21,20 @@ def mesh_components(data, *, representation='PYDATA', flatten=False):
     NUMPY_COPY: independent writable arrays and RaggedArray buffers.
     NUMPY_READONLY: independent read-only views for audited read-only kernels.
 
+    NUMPY_DENSE_READONLY: uniform nonempty faces as read-only 2D views;
+    otherwise fall back to PYDATA (including empty or mixed faces).
+
     Matching/broadcasting stays with the existing algorithm.
     """
-    if representation not in ('PYDATA', 'NUMPY_COPY', 'NUMPY_READONLY'):
+    if representation not in ('PYDATA', 'NUMPY_COPY', 'NUMPY_READONLY', 'NUMPY_DENSE_READONLY'):
         raise ValueError(f'Unsupported mesh representation: {representation}')
 
     def leaf(mesh):
         if representation == 'PYDATA':
             return mesh.to_pydata()
+        if representation == 'NUMPY_DENSE_READONLY':
+            dense = mesh.uniform_face_indices()
+            return mesh.to_pydata() if dense is None else (mesh.vertices, mesh.edges, dense)
         v, e, f = mesh.vertices, mesh.edges, mesh.faces
         if representation == 'NUMPY_COPY':
             return v.copy(), e.copy(), RaggedArray(f.indices.copy(), f.offsets.copy())

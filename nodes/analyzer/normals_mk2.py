@@ -99,6 +99,12 @@ class SvGetNormalsNodeMk2(SvMeshSocketMixin, SverchCustomTreeNode, bpy.types.Nod
         layout.prop_menu_enum(self, 'mesh_input_mode', text='Geometry Input')
         layout.prop_menu_enum(self, "list_match", text="List Match")
 
+    def recursive_mesh_components(self, data):
+        if self.implementation == 'BMESH':
+            return super().recursive_mesh_components(data)
+        from sverchok.utils.mesh.sv_mesh_core.adapters import mesh_components
+        return mesh_components(data, representation='NUMPY_DENSE_READONLY')
+
     def process_data(self, params):
         vertices, faces = params
         get_f_normals = self.outputs['Face Normals'].is_linked

@@ -17,11 +17,11 @@ import bpy
 import numpy as np
 from sverchok.core.update_system import prepare_input_data
 
-MODES = ('lists', 'numpy', 'mesh')
+MODES = ('lists', 'numpy', 'mesh', 'mesh_direct')
 
 
 def build(mode, n):
-    native = mode == 'mesh'
+    native = mode.startswith('mesh')
     numpy = mode == 'numpy'
     tree = bpy.data.node_groups.new('Mesh workflow benchmark', 'SverchCustomTreeType')
     tree.sv_process = False
@@ -125,6 +125,12 @@ def main():
     mode, raw_n = sys.argv[sys.argv.index('--')+1:]
     assert mode in MODES
     n = int(raw_n)
+    if mode == 'mesh':
+        # Benchmark-only control: retain the original PYDATA adapter on the
+        # same revision/runner. Never alter production node settings.
+        from sverchok.nodes.analyzer.normals_mk2 import SvGetNormalsNodeMk2
+        from sverchok.utils.nodes_mixins.recursive_nodes import SvRecursiveNode
+        SvGetNormalsNodeMk2.recursive_mesh_components = SvRecursiveNode.recursive_mesh_components
     tree,nodes = build(mode,n)
     rows = []
     for phase in ('full','update_move'):

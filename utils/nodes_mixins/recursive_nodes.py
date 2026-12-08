@@ -139,6 +139,10 @@ class SvRecursiveNode():
         '''
         # pass
 
+    def recursive_mesh_components(self, data):
+        from sverchok.utils.mesh.sv_mesh_core.adapters import mesh_components
+        return mesh_components(data)
+
     def process(self):
 
         self.pre_setup()
@@ -156,8 +160,8 @@ class SvRecursiveNode():
         input_nesting = []
         components = {}
         if native:
-            from sverchok.utils.mesh.sv_mesh_core.adapters import mesh_components
-            values = mesh_components(self.inputs['Mesh'].sv_get(deepcopy=False, default=[]))
+            values = self.recursive_mesh_components(
+                self.inputs['Mesh'].sv_get(deepcopy=False, default=[]))
             # Names are positional V/E/F; None skips an unused component.
             components = {name: value for name, value in zip(geometry_names, values)
                           if name is not None}

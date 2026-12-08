@@ -47,3 +47,16 @@ class MeshNormalsAnglesTests(EmptyTreeTestCase):
             for out in native.outputs:
                 self.assertEqual(out.sv_get(),[])
         self.assertEqual(mesh.to_pydata(),original)
+
+    def test_normals_direct_dense_view(self):
+        self.tree.sv_process = False
+        node = self.tree.nodes.new('SvGetNormalsNodeMk2')
+        mesh = SvMesh([[0,0,0],[1,0,0],[0,1,0]], faces=[[0,1,2]])
+        node.implementation = 'MWE'
+        v, _, f = node.recursive_mesh_components([mesh])
+        self.assertTrue(np.shares_memory(v[0],mesh.vertices))
+        self.assertTrue(np.shares_memory(f[0],mesh.faces.indices))
+        node.implementation = 'BMESH'
+        v, _, f = node.recursive_mesh_components([mesh])
+        self.assertIsInstance(v[0],list)
+        self.assertEqual(f[0],[[0,1,2]])

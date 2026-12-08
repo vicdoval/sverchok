@@ -70,6 +70,7 @@ class SvMesh:
     _edges: _FrozenBuffer
     _face_indices: _FrozenBuffer
     _face_offsets: _FrozenBuffer
+    _uniform_face_width: int | None
 
     @property
     def vertices(self):
@@ -89,6 +90,12 @@ class SvMesh:
         object.__setattr__(result, 'offsets', self._face_offsets.view())
         return result
 
+    def uniform_face_indices(self):
+        """Read-only dense view for nonempty uniform faces; None otherwise."""
+        if self._uniform_face_width is None:
+            return None
+        return self._face_indices.view().reshape(-1, self._uniform_face_width)
+
     def shares_topology(self, other):
         """Whether the same immutable topology buffers are shared."""
         return (isinstance(other, SvMesh) and self._edges is other._edges
@@ -105,6 +112,9 @@ class SvMesh:
         object.__setattr__(self, '_edges', _FrozenBuffer.from_array(e))
         object.__setattr__(self, '_face_indices', _FrozenBuffer.from_array(f.indices))
         object.__setattr__(self, '_face_offsets', _FrozenBuffer.from_array(f.offsets))
+        width = int(f.offsets[1]) if len(f) else 0
+        uniform = width if width and np.all(np.diff(f.offsets) == width) else None
+        object.__setattr__(self, '_uniform_face_width', uniform)
 
     def with_vertices(self, vertices):
         v = _matrix(vertices, 3, np.float64, 'Vertices')
@@ -115,6 +125,7 @@ class SvMesh:
         object.__setattr__(result, '_edges', self._edges)
         object.__setattr__(result, '_face_indices', self._face_indices)
         object.__setattr__(result, '_face_offsets', self._face_offsets)
+        object.__setattr__(result, '_uniform_face_width', self._uniform_face_width)
         return result
 
     def to_pydata(self):
