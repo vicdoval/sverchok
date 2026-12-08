@@ -6,12 +6,14 @@
 # License-Filename: LICENSE
 
 import numpy as np
+import warnings
+from sverchok.dependencies import numba
 
 def cross_indices3(n):
     '''create crossed indices'''
 
     nu = np.sum(np.arange(n, dtype=np.int64))
-    ind = np.zeros((nu, 2), dtype=np.int16)
+    ind = np.zeros((nu, 2), dtype=np.int16 if n <= 32768 else np.int32)
     c = 0
     for i in range(n-1):
         l = n-i-1
@@ -68,6 +70,173 @@ def expand_pols_numpy(p, len_max):
     for i in range(len(p)):
         new_pols[i, :] = p[i]
     return new_pols
+
+
+def _lite_pair_rows(verts, radii, mass, collision, attraction, decay,
+                    use_collide, use_attract, use_grow, start, end, result, touch):
+    """Independent directed rows, with all radii/masses frozen until Fit."""
+    n = len(verts)
+    for i in range(start,end):
+        fx = fy = fz = 0.0
+        touching = False
+        for j in range(n):
+            if i == j:
+                continue
+            x = verts[i,0]-verts[j,0]
+            y = verts[i,1]-verts[j,1]
+            z = verts[i,2]-verts[j,2]
+            distance = np.sqrt(x*x+y*y+z*z)
+            sum_rad = radii[i]+radii[j]
+            if sum_rad > distance:
+                touching = True
+                if not use_collide:
+                    if use_grow and not use_attract:
+                        break
+                    continue
+                corrected = np.minimum(1e4,np.maximum(1e-6,distance))
+                penetration = distance-sum_rad
+                strength = collision[0 if len(collision)==1 else j]
+                fx += -(x/corrected)*penetration*strength
+                fy += -(y/corrected)*penetration*strength
+                fz += -(z/corrected)*penetration*strength
+            elif use_attract:
+                corrected = np.minimum(1e4,np.maximum(1e-6,distance))
+                power = corrected**decay
+                product = mass[i]*mass[j]
+                strength = attraction[0 if len(attraction)==1 else j]
+                fx += -((x/corrected)/power*product)*strength
+                fy += -((y/corrected)/power*product)*strength
+                fz += -((z/corrected)/power*product)*strength
+        touch[i] = touching
+        result[i,0] = fx
+        result[i,1] = fy
+        result[i,2] = fz
+
+
+_lite_pair_rows_jit = _lite_pair_parallel = None
+if numba is not None and not numba.config.DISABLE_JIT:
+    _lite_pair_rows_jit = numba.njit(cache=True,boundscheck=True,error_model="numpy")(_lite_pair_rows)
+
+    @numba.njit(cache=True,parallel=True,boundscheck=True,error_model="numpy")
+    def _lite_pair_parallel(verts,radii,mass,collision,attraction,decay,
+                            use_collide,use_attract,use_grow,result,touch):
+        block_size=32
+        for block in numba.prange((len(verts)+block_size-1)//block_size):
+            start=block*block_size
+            _lite_pair_rows_jit(verts,radii,mass,collision,attraction,decay,
+                use_collide,use_attract,use_grow,start,min(start+block_size,len(verts)),result,touch)
+
+HAS_NUMBA_LITE = _lite_pair_rows_jit is not None
+
+
+def self_react_accelerated(params):
+    """JIT the normal float64 path; preserve blocked NumPy for other inputs."""
+    ps, collision, initial_radii, gates, att_params, fit_params = params
+    use_collide,use_attract,use_grow = gates
+    n = ps.v_len
+    radii = ps.rads if use_grow else initial_radii
+    if use_attract:
+        attract,decay,initial_mass = att_params
+        mass = ps.mass if use_grow else initial_mass
+        attract = attract.reshape(-1)
+    else:
+        attract,decay,mass = np.zeros(1),0.,np.ones(n)
+    if (not HAS_NUMBA_LITE or getattr(ps,'_lite_jit_failed',False)
+            or not n or ps.verts.shape!=(n,3) or ps.verts.dtype!=np.float64
+            or ps.r.shape!=(n,3) or ps.r.dtype!=np.float64
+            or radii.shape!=(n,) or mass.shape!=(n,)
+            or collision.ndim!=1 or (use_collide and len(collision)!=1 and len(collision)<n)
+            or (use_attract and len(attract)!=1 and len(attract)<n)
+            or any(a.dtype.kind not in "bifu" or a.dtype.itemsize>8
+                   for a in (radii,mass,collision,attract))):
+        return self_react_blocked(params)
+    result = np.empty((n,3),dtype=np.float64)
+    touch = np.empty(n,dtype=np.bool_)
+    args=(ps.verts,radii,mass,collision,attract,decay,
+          use_collide,use_attract,use_grow)
+    try:
+        threads = numba.get_num_threads()
+        if 2 <= threads <= 8 and n >= max(256,64*threads):
+            try:
+                _lite_pair_parallel(*args,result,touch)
+            except numba.core.errors.NumbaError:
+                # A failed parallel compilation has no solver-state effects.
+                _lite_pair_rows_jit(*args,0,n,result,touch)
+        else:
+            _lite_pair_rows_jit(*args,0,n,result,touch)
+    except numba.core.errors.NumbaError as error:
+        # Only scratch arrays have been written, never solver state.
+        ps._lite_jit_failed=True
+        warnings.warn(f"Pulga Lite JIT failed; using NumPy: {error}",
+                      RuntimeWarning,stacklevel=2)
+        return self_react_blocked(params)
+    ps.r += result
+    if use_grow:
+        _fit_touch_mask(ps,touch,fit_params)
+        ps.mass = ps.density * np.power(ps.rads,3)
+
+
+def self_react_blocked(params):
+    """Compute the original directed force rows in bounded-size blocks.
+
+    Each row retains vertex order (including a zero diagonal), just as the
+    dense result.sum(axis=1) did. No persistent pair indices or pair matrices
+    are needed. Forces are evaluated before Fit changes masses and radii.
+    """
+    ps, collision, initial_radii, gates, att_params, fit_params = params
+    use_collide, use_attract, use_grow = gates
+    radii = ps.rads if use_grow else initial_radii
+    n = ps.v_len
+    if not n:
+        return
+    touch = np.zeros(n, dtype=bool)
+    # Keep at most roughly 65536 pair slots, except for one unavoidable row.
+    rows = max(1, min(64, 65536 // n))
+    if use_attract:
+        attract, decay, initial_mass = att_params
+        mass = ps.mass if use_grow else initial_mass
+        attract = attract.reshape(-1)
+    for start in range(0,n,rows):
+        end = min(start+rows,n)
+        ids = np.arange(start,end)
+        diagonal = (np.arange(end-start),ids)
+        dif = ps.verts[start:end,None,:] - ps.verts[None,:,:]
+        dist = np.linalg.norm(dif,axis=2)
+        sum_rad = radii[start:end,None]+radii[None,:]
+        colliding = sum_rad > dist
+        colliding[diagonal] = False
+        if use_grow:
+            touch[start:end] = np.any(colliding,axis=1)
+        if not (use_collide or use_attract):
+            continue
+        corrected = np.clip(dist,1e-6,1e4)
+        normal = dif / corrected[:,:,None]
+        result = np.zeros((end-start,n,3),dtype=np.float64)
+        if use_collide:
+            row,col = np.nonzero(colliding)
+            strength = collision[0] if len(collision)==1 else collision[col,None]
+            result[row,col] = -normal[row,col] * (dist[row,col]-sum_rad[row,col])[:,None] * strength
+        if use_attract:
+            active = ~colliding
+            active[diagonal] = False
+            row,col = np.nonzero(active)
+            strength = attract[0] if len(attract)==1 else attract[col,None]
+            direction = normal[row,col] / np.power(corrected[row,col],decay)[:,None]
+            direction = direction * (mass[ids[row]]*mass[col])[:,None]
+            result[row,col] = -direction * strength
+        ps.r[start:end] += result.sum(axis=1)
+    if use_grow:
+        _fit_touch_mask(ps,touch,fit_params)
+        ps.mass = ps.density * np.power(ps.rads,3)
+
+
+def _fit_touch_mask(ps, touch, fit_params):
+    grow,min_rad,max_rad = fit_params
+    free = ~touch
+    grow_un,grow_tou = (grow[free],grow[touch]) if len(grow)>1 else (grow,grow)
+    ps.rads[free] += grow_un*0.1
+    ps.rads[touch] -= grow_tou*0.1
+    ps.rads = np.clip(ps.rads,min_rad,max_rad)
 
 
 def self_react(params):
@@ -145,7 +314,7 @@ def fit_force(ps, index_inter, fit_params):
     '''the untouched particles will grow, the ones that collide will shrink'''
     grow, min_rad, max_rad = fit_params
     touch = np.unique(index_inter)
-    free = np.setdiff1d(np.arange(ps.v_len, dtype=np.int16), touch)
+    free = np.setdiff1d(np.arange(ps.v_len, dtype=np.intp), touch)
     v_grow = len(grow) > 1
     grow_un, grow_tou = [grow[free], grow[touch]] if v_grow else [grow, grow]
     ps.rads[free] += grow_un*0.1
@@ -172,15 +341,22 @@ def self_react_setup(ps, dicti, forces_composite):
     if not use_self_react:
         return
 
-    ps.params['indexes'] = cross_indices3(ps.v_len)
-    sum_rad = ps.rads[ps.params['indexes'][:, 0]] + ps.rads[ps.params['indexes'][:, 1]]
-
-    att_params = att_setup(use_attract, ps, np_attract, att_decay)
     fit_params = fit_setup(use_grow, np_grow, min_rad, max_rad)
-
     gates = [use_self_collision, use_attract, use_grow]
-    params = [ps, np_collision, sum_rad, gates, att_params, fit_params]
-    forces_composite[0].append(local_func)
+    # The old NumPy implementation also accepted per-pair decay through
+    # broadcasting; retain it for that unusual input instead of reinterpreting it.
+    decay = np.asarray(att_decay)
+    if not use_attract or (decay.ndim == 1 and decay.size == 1):
+        att_params = [np_attract, decay[0], ps.mass.copy()] if use_attract else []
+        params = [ps, np_collision, ps.rads.copy(), gates, att_params, fit_params]
+        forces_composite[0].append(self_react_accelerated if ps.use_numba and HAS_NUMBA_LITE
+                                   else self_react_blocked)
+    else:
+        ps.params['indexes'] = cross_indices3(ps.v_len)
+        sum_rad = ps.rads[ps.params['indexes'][:, 0]] + ps.rads[ps.params['indexes'][:, 1]]
+        att_params = att_setup(use_attract, ps, np_attract, att_decay)
+        params = [ps, np_collision, sum_rad, gates, att_params, fit_params]
+        forces_composite[0].append(local_func)
     forces_composite[1].append(params)
 
 
@@ -635,7 +811,10 @@ class PulgaSystem():
     verts, rads, vel, density = [[], [], [], []]
     v_len = []
     params = {}
-    def __init__(self, init_params):
+    def __init__(self, init_params, use_numba=True):
+        self.params = {}
+        self.use_numba = use_numba
+        self._lite_jit_failed = False
         self.main_setup(init_params)
         self.mass = self.density * np.power(self.rads, 3)
         self.random_v = []
@@ -804,7 +983,7 @@ def pulga_system_init(params, parameters, gates, out_lists, cache):
     force_map = []
     force_parameters = []
     forces_composite = [force_map, force_parameters]
-    ps = PulgaSystem(dictionaries[2]["main"])
+    ps = PulgaSystem(dictionaries[2]["main"], use_numba=gates.get("use_numba",True))
     for force in FORCE_CHAIN:
         INIT_FUNC_DICT[force](ps, local_dict(dictionaries, force), forces_composite)
 
