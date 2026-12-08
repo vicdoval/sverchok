@@ -41,7 +41,9 @@ def build(mode, n):
     plane.out_np = (numpy,)*3
     sub = node('SvSubdivideNodeMK2')
     sub.cuts = 1
-    sub.out_np = (numpy, numpy and not hybrid, numpy and not hybrid, False)
+    # Legacy fast viewer expects Python polygon rows for its sampling test.
+    sub.out_np = (numpy, numpy and not hybrid,
+                  numpy and mode not in ('numpy_fast', 'numpy_hybrid'), False)
     move = node('SvMoveNodeMk3')
     move.movement_vectors = (0.25, 0.5, 1)
     rotate = node('SvRotationNodeMk3')
