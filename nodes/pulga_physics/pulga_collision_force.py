@@ -76,7 +76,7 @@ class SvPulgaCollisionForceNode(SverchCustomTreeNode, bpy.types.Node):
     mode: EnumProperty(
         name='Mode',
         description='Algorithm used for calculation',
-        items=enum_item_4(['Brute Force', 'Kd-tree']),
+        items=enum_item_4(['Brute Force', 'Kd-tree', 'Spatial Hash']),
         default='Kd-tree', update=updateNode)
 
 
@@ -88,7 +88,7 @@ class SvPulgaCollisionForceNode(SverchCustomTreeNode, bpy.types.Node):
 
     def draw_buttons(self, context, layout):
         layout.prop(self, 'collision_domain', text='')
-        if self.collision_domain == 'VERTS' and scipy is not None:
+        if self.collision_domain == 'VERTS':
             layout.prop(self, 'mode')
 
     def draw_buttons_ext(self, context, layout):
@@ -121,9 +121,10 @@ class SvPulgaCollisionForceNode(SverchCustomTreeNode, bpy.types.Node):
         forces_in = self.inputs["Strength"].sv_get(deepcopy=False)
 
         forces_out = []
-        use_kdtree = self.mode in "Kd-tree" and scipy is not None
+        use_kdtree = self.mode == "Kd-tree" and scipy is not None
+        use_spatial = self.mode == "Spatial Hash"
         for force in forces_in:
-            forces_out.append(SvCollisionForce(force, use_kdtree=use_kdtree))
+            forces_out.append(SvCollisionForce(force, use_kdtree=use_kdtree, use_spatial=use_spatial))
         self.outputs[0].sv_set([forces_out])
 
 
