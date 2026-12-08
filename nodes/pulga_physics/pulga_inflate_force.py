@@ -23,7 +23,7 @@ from bpy.props import BoolProperty, IntProperty, FloatProperty, FloatVectorPrope
 
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import (zip_long_repeat, updateNode)
-from sverchok.utils.pulga_physics_modular_core import SvInflateForce
+from sverchok.utils.pulga_physics_modular_core import SvInflateForce, HAS_NUMBA_INFLATE
 
 class SvPulgaInflateForceNode(SverchCustomTreeNode, bpy.types.Node):
     """
@@ -39,6 +39,14 @@ class SvPulgaInflateForceNode(SverchCustomTreeNode, bpy.types.Node):
     force : FloatProperty(
         name='Strength', description='push geometry along the normals proportional to polygon area',
         default=1.0, precision=3, update=updateNode)
+
+    use_numba: BoolProperty(name="Use Numba", default=True, update=updateNode,
+                            description="Accelerate Inflate Force when Numba is available")
+
+    def draw_buttons_ext(self, context, layout):
+        row=layout.row()
+        row.enabled=HAS_NUMBA_INFLATE
+        row.prop(self,"use_numba")
 
     def sv_init(self, context):
         self.inputs.new('SvStringsSocket', "Polygons")
@@ -58,7 +66,7 @@ class SvPulgaInflateForceNode(SverchCustomTreeNode, bpy.types.Node):
 
         for force_params in zip_long_repeat(pols_in, force_in):
 
-            forces_out.append(SvInflateForce(*force_params))
+            forces_out.append(SvInflateForce(*force_params, use_numba=self.use_numba))
         self.outputs[0].sv_set([forces_out])
 
 
