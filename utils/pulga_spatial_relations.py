@@ -132,3 +132,24 @@ def spatial_pairs(points, radius, use_numba=False):
         return empty
     pairs = np.concatenate(chunks)
     return pairs[np.lexsort((pairs[:,1],pairs[:,0]))]
+
+
+class SpatialPairQuery:
+    """Iteration-local query adapter with a stable position snapshot.
+
+    Repeated identical radii share candidates, but each force can still
+    evaluate distances, masses and velocities according to its own rules.
+    """
+    def __init__(self, points):
+        self.points = np.array(points, dtype=np.float64, copy=True, order='C')
+        self._cache = {}
+
+    def query_pairs(self, r, output_type='ndarray'):
+        if output_type != 'ndarray':
+            raise ValueError('SpatialPairQuery only supports ndarray output')
+        radius = float(r)
+        if radius not in self._cache:
+            pairs = spatial_pairs(self.points, radius, use_numba=True)
+            pairs.setflags(write=False)
+            self._cache[radius] = pairs
+        return self._cache[radius]
