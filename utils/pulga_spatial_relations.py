@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Exact finite-radius particle pairs without SciPy or dense pair matrices."""
 import numpy as np
+import warnings
 
 try:
     from sverchok.dependencies import numba
@@ -8,12 +9,15 @@ except ImportError:
     numba = None
 
 HAS_NUMBA = numba is not None and not numba.config.DISABLE_JIT
+_CELL_KEY = numba.types.UniTuple(numba.types.int64, 3) if HAS_NUMBA else None
 
 
 def _cell_pairs_loop(points, keys, order, starts, radius):
     # The dictionary is local to this evaluation. Each unordered cell pair
     # is visited once, with a first pass counting and a second filling.
-    lookup = {(keys[g,0], keys[g,1], keys[g,2]): g for g in range(len(keys))}
+    lookup = numba.typed.Dict.empty(key_type=_CELL_KEY, value_type=numba.types.int64)
+    for g in range(len(keys)):
+        lookup[(keys[g,0], keys[g,1], keys[g,2])] = g
     count = 0
     pairs = np.empty((0,2), dtype=np.int64)
     for phase in range(2):
@@ -101,8 +105,13 @@ def spatial_pairs(points, radius, use_numba=False):
         starts = np.r_[0, np.flatnonzero(np.any(sorted_cells[1:] != sorted_cells[:-1], axis=1))+1, n]
         if use_numba and HAS_NUMBA:
             keys = np.ascontiguousarray(sorted_cells[starts[:-1]])
-            pairs = _cell_pairs_numba(points, keys, order, starts, radius)
-            return pairs[np.lexsort((pairs[:,1],pairs[:,0]))].astype(np.intp,copy=False)
+            try:
+                pairs = _cell_pairs_numba(points, keys, order, starts, radius)
+            except numba.core.errors.NumbaError as error:
+                warnings.warn(f"Pulga spatial hash JIT failed; using NumPy: {error}",
+                              RuntimeWarning, stacklevel=2)
+            else:
+                return pairs[np.lexsort((pairs[:,1],pairs[:,0]))].astype(np.intp,copy=False)
         groups = {tuple(sorted_cells[a]): order[a:b] for a,b in zip(starts[:-1],starts[1:])}
         offsets = [(x,y,z) for x in (-1,0,1) for y in (-1,0,1) for z in (-1,0,1)
                    if (x,y,z) > (0,0,0)]
