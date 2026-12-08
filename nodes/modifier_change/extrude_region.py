@@ -24,6 +24,7 @@ from bpy.props import FloatProperty, BoolProperty, EnumProperty
 import bmesh.ops
 
 from sverchok.node_tree import SverchCustomTreeNode
+from sverchok.utils.nodes_mixins.mesh_socket import SvMeshSocketMixin, mesh_input_mode_property, mesh_output_mode_property
 from sverchok.data_structure import updateNode, match_long_repeat, repeat_last_for_length
 from sverchok.utils.sv_bmesh_utils import bmesh_from_pydata, pydata_from_bmesh
 from sverchok.utils.nodes_mixins.sockets_config import ModifierNode
@@ -55,7 +56,7 @@ IN = 2
 MASK_MEANING = {MASK: 'mask', OUT: 'out', IN: 'in'}
 
 
-class SvExtrudeRegionNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
+class SvExtrudeRegionNode(SvMeshSocketMixin, ModifierNode, SverchCustomTreeNode, bpy.types.Node):
     ''' Extrude region of faces '''
     bl_idname = 'SvExtrudeRegionNode'
     bl_label = 'Extrude Region'
@@ -113,6 +114,27 @@ class SvExtrudeRegionNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
             default = False,
             update = updateNode)
 
+    mesh_component_inputs = ('Vertices', 'Edges', 'Polygons')
+    mesh_component_outputs = mesh_component_inputs
+    mesh_input_mode: mesh_input_mode_property()
+    mesh_output_mode: mesh_output_mode_property()
+
+    def sv_update(self):
+        self.sync_mesh_inputs()
+        self.sync_mesh_outputs()
+        super().sv_update()
+
+    @property
+    def sv_internal_links(self):
+        links = list(super().sv_internal_links)
+        if 'Mesh' in self.inputs and 'Mesh' in self.outputs:
+            links.append((self.inputs['Mesh'], self.outputs['Mesh']))
+        return links
+
+    def rclick_menu(self, context, layout):
+        layout.prop_menu_enum(self, 'mesh_input_mode', text='Geometry Input')
+        layout.prop_menu_enum(self, 'mesh_output_mode', text='Geometry Output')
+
     def sv_init(self, context):
         self.inputs.new('SvVerticesSocket', "Vertices")
         self.inputs.new('SvStringsSocket', 'Edges')
@@ -133,6 +155,8 @@ class SvExtrudeRegionNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         self.outputs.new('SvStringsSocket', 'FaceData')
 
         self.update_mode(context)
+        self.init_mesh_input()
+        self.init_mesh_output()
 
     def draw_mask_socket(self, socket, context, layout):
         layout.prop(self, 'mask_out_type', expand=True)
@@ -159,6 +183,8 @@ class SvExtrudeRegionNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
             grid2.prop(self, 'dissolve_ortho_edges', text='')
 
     def draw_buttons_ext(self, context, layout):
+        layout.prop(self, 'mesh_input_mode')
+        layout.prop(self, 'mesh_output_mode')
         self.draw_buttons(context, layout)
 
     def get_out_mask(self, bm, extruded_faces, extruded_verts):
@@ -178,12 +204,15 @@ class SvExtrudeRegionNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
 
     def process(self):
         # inputs
-        if not self.inputs['Vertices'].is_linked:
+        native = self.uses_mesh_input()
+        if not (native or self.inputs['Vertices'].is_linked):
             return
-
-        vertices_s = self.inputs['Vertices'].sv_get(deepcopy=False)
-        edges_s = self.inputs['Edges'].sv_get(default=[[]], deepcopy=False)
-        faces_s = self.inputs['Polygons'].sv_get(default=[[]], deepcopy=False)
+        vertices_s, edges_s, faces_s = self.read_geometry_components(
+            defaults=(..., [[]], [[]]), flatten=True)
+        if native and not vertices_s:
+            for socket in self.outputs:
+                socket.sv_set([])
+            return
         masks_s = self.inputs['Mask'].sv_get(default=[[1]], deepcopy=False)
         if self.transform_mode == "Matrix":
             matrices_s = [self.inputs['Matrices'].sv_get(default=[Matrix()], deepcopy=False)]
@@ -355,9 +384,7 @@ class SvExtrudeRegionNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
             result_ext_faces.append(extruded_faces_last)
             result_face_data.append(new_face_data)
 
-        self.outputs['Vertices'].sv_set(result_vertices)
-        self.outputs['Edges'].sv_set(result_edges)
-        self.outputs['Polygons'].sv_set(result_faces)
+        self.write_geometry_components(result_vertices, result_edges, result_faces)
         self.outputs['NewVertices'].sv_set(result_ext_vertices)
         self.outputs['NewEdges'].sv_set(result_ext_edges)
         self.outputs['NewFaces'].sv_set(result_ext_faces)
