@@ -71,7 +71,7 @@ class SvPulgaFitForceNodeMk2(SverchCustomTreeNode, bpy.types.Node):
         max_rad_in = self.inputs["Max Radius"].sv_get(deepcopy=False)
         forces_out = []
         use_kdtree = self.algorithm == "Kd-tree" and scipy is not None
-        use_spatial = self.algorithm == "Spatial Hash"
+        use_spatial = self.algorithm == "Spatial_Hash"
         for force in zip_long_repeat(forces_in, min_rad_in, max_rad_in):
             forces_out.append(SvFitForceMk2(*force, self.mode, use_kdtree=use_kdtree, use_spatial=use_spatial))
         self.outputs[0].sv_set([forces_out])
