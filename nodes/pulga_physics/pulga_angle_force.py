@@ -21,7 +21,7 @@ from bpy.props import EnumProperty, BoolProperty, FloatProperty
 
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import (zip_long_repeat, enum_item_4, updateNode)
-from sverchok.utils.pulga_physics_modular_core import SvEdgesAngleForce, SvPolygonsAngleForce
+from sverchok.utils.pulga_physics_modular_core import SvEdgesAngleForce, SvPolygonsAngleForce, HAS_NUMBA_ANGLES
 
 class SvPulgaAngleForceNode(SverchCustomTreeNode, bpy.types.Node):
     """
@@ -49,6 +49,14 @@ class SvPulgaAngleForceNode(SverchCustomTreeNode, bpy.types.Node):
         update=update_sockets
     )
 
+    use_numba: BoolProperty(name="Use Numba", default=True, update=updateNode,
+                            description="Accelerate angle forces with Numba when available")
+
+    def draw_buttons_ext(self, context, layout):
+        row = layout.row()
+        row.enabled = HAS_NUMBA_ANGLES
+        row.prop(self, "use_numba")
+
     mass_dependent: BoolProperty(name='mass_dependent', update=updateNode)
 
     def sv_init(self, context):
@@ -74,9 +82,9 @@ class SvPulgaAngleForceNode(SverchCustomTreeNode, bpy.types.Node):
         use_fix_len = self.inputs["Angle"].is_linked
         for force_params in zip_long_repeat(springs_in, stiffness_in, lengths_in):
             if self.mode =='Edges':
-                forces_out.append(SvEdgesAngleForce(*force_params, use_fix_len))
+                forces_out.append(SvEdgesAngleForce(*force_params, use_fix_len, use_numba=self.use_numba))
             else:
-                forces_out.append(SvPolygonsAngleForce(*force_params, use_fix_len))
+                forces_out.append(SvPolygonsAngleForce(*force_params, use_fix_len, use_numba=self.use_numba))
         self.outputs[0].sv_set([forces_out])
 
 
