@@ -22,7 +22,7 @@ from bpy.props import EnumProperty, BoolProperty, IntProperty, FloatProperty, Fl
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import (zip_long_repeat, enum_item_4, updateNode)
 from sverchok.utils.pulga_physics_modular_core import (
-    HAS_NUMBA_ATTRACTORS, SvAttractorsForce, SvAttractorsLineForce, SvAttractorsPlaneForce,
+    HAS_NUMBA_ATTRACTORS, HAS_NUMBA_DIRECTED_ATTRACTORS, SvAttractorsForce, SvAttractorsLineForce, SvAttractorsPlaneForce,
 )
 
 class SvPulgaAttractorsForceNodeMk2(SverchCustomTreeNode, bpy.types.Node):
@@ -46,12 +46,12 @@ class SvPulgaAttractorsForceNodeMk2(SverchCustomTreeNode, bpy.types.Node):
         default=0.0, precision=3, update=updateNode)
 
     use_numba: BoolProperty(name='Use Numba', default=True, update=updateNode,
-        description='Accelerate point attractors with Numba when available')
+        description='Accelerate attractors with Numba when available')
 
     def sv_draw_buttons_ext(self, context, layout):
         self.draw_buttons(context, layout)
         row = layout.row()
-        row.enabled = HAS_NUMBA_ATTRACTORS and self.mode == 'Point'
+        row.enabled = HAS_NUMBA_ATTRACTORS if self.mode == 'Point' else HAS_NUMBA_DIRECTED_ATTRACTORS
         row.prop(self, 'use_numba')
 
     def update_sockets(self, context):
@@ -105,7 +105,7 @@ class SvPulgaAttractorsForceNodeMk2(SverchCustomTreeNode, bpy.types.Node):
             force_class = SvAttractorsLineForce if self.mode == 'Line' else SvAttractorsPlaneForce
             for force in zip_long_repeat(loc, direction, strength, max_distance, decay_power):
 
-                forces_out.append(force_class(*force))
+                forces_out.append(force_class(*force, use_numba=self.use_numba))
 
 
         self.outputs[0].sv_set([forces_out])
