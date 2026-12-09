@@ -36,6 +36,10 @@ def prepare_dense(verts, polygons):
 
 def numpy_dense(vertices, faces):
     """Area array, bounded temporary memory; inputs are prepared buffers."""
+    # NumPy may wrap uint64 indices to signed pointer-sized integers.
+    if faces.size and faces.dtype.kind == 'u' and faces.dtype.itemsize >= np.dtype(np.intp).itemsize:
+        if int(faces.max()) >= len(vertices):
+            raise IndexError("face index out of bounds")
     result = np.empty(len(faces), dtype=np.float64)
     for start in range(0, len(faces), 65536):
         xyz = vertices[faces[start:start + 65536]]
