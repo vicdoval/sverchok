@@ -1,0 +1,32 @@
+name: Area final standalone CI
+on:
+  push:
+    branches: ['perf/area-final-ci']
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [numpy, numba, jit-off]
+    env:
+      PYTHONPATH: utils/modules
+      NUMBA_NUM_THREADS: '4'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install NumPy
+        run: python -m pip install 'numpy<2.3'
+      - name: Install optional Numba
+        if: matrix.backend != 'numpy'
+        run: python -m pip install 'numba==0.61.2'
+      - name: Disable JIT for fallback test
+        if: matrix.backend == 'jit-off'
+        run: echo 'NUMBA_DISABLE_JIT=1' >> "$GITHUB_ENV"
+      - name: Standalone unit tests
+        run: python -m unittest discover -s tests/standalone -v
+      - name: General topology benchmark
+        if: matrix.backend != 'jit-off'
+        run: python tests/benchmark_area_general.py
