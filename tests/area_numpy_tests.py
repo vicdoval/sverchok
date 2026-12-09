@@ -115,6 +115,32 @@ class AreaKernelTests(unittest.TestCase):
                 print('AREA_LEGACY_PERF',sides,count,*map(median,times),flush=True)
 
 
+    def test_experimental_sweep_against_legacy(self):
+        from sverchok.utils.modules.area_scanfill import sweep_area
+        rng = np.random.default_rng(2026)
+        for kind in ('convex','concave'):
+            errors=[]
+            failures=0
+            for sides in (5,8,12,24):
+                angles=np.arange(sides)*2*np.pi/sides
+                for _ in range(20):
+                    radius=np.ones(sides) if kind=='convex' else np.where(
+                        np.arange(sides)%2,.45,1.)
+                    v=np.column_stack((radius*np.cos(angles),radius*np.sin(angles),
+                                       rng.uniform(-.2,.2,sides)))
+                    old=legacy_reference(v,[list(range(sides))])[0]
+                    try:
+                        new=sweep_area(v)
+                    except ValueError:
+                        failures+=1
+                        continue
+                    errors.append(abs(new-old)/old)
+            print('AREA_SWEEP_SAMPLE',kind,len(errors),'failed',failures,
+                  'median',float(np.median(errors)) if errors else None,
+                  'max',max(errors,default=None),
+                  'within_1pct',sum(e<=.01 for e in errors),flush=True)
+
+
 class AreaNodeTests(EmptyTreeTestCase):
     def test_groups_and_ungrouped(self):
         self.tree.sv_process = False
