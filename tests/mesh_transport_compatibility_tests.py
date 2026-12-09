@@ -37,7 +37,14 @@ class MeshTransportCompatibilityTests(EmptyTreeTestCase):
                     meshes = [[mesh_a,mesh_b],[mesh_b]] if nested else [mesh_a,mesh_b]
                     vectors = [[[(0,0,1)],[(0,0,2)],[(0,0,3)]],
                                [[(0,0,4)]]] if nested else [[(0,0,1)],[(0,0,2)],[(0,0,3)]]
+                    # SHORT also matches vertices within an object, not just
+                    # the object list. Use per-vertex inputs of equal length
+                    # for the topology-preserving cases; test truncation below.
                     strengths = [[1]]
+                    if matching == 'SHORT':
+                        vectors = [[[(0,0,1)]*3,[(0,0,2)]*4],
+                                   [[(0,0,4)]*4]] if nested else [[(0,0,1)]*3,[(0,0,2)]*4]
+                        strengths = [[[1]*3,[1]*4],[[1]*4]] if nested else [[1]*3,[1]*4]
                     nodes = []
                     for native in (False,True):
                         move = self.tree.nodes.new('SvMoveNodeMk3')
@@ -72,6 +79,22 @@ class MeshTransportCompatibilityTests(EmptyTreeTestCase):
                         self.assertIs(mesh.edges,source.edges)
                         self.assertIs(mesh.faces,source.faces)
                     map_meshes(native.outputs['Mesh'].sv_get(),verify)
+
+    def test_move_rejects_vertex_count_changes(self):
+        self.tree.sv_process = False
+        for matching, vectors in (('SHORT', [[(0,0,1)]]),
+                                  ('REPEAT', [[(0,0,1)]*4])):
+            move = self.tree.nodes.new('SvMoveNodeMk3')
+            move.mesh_input_mode = 'MESH'
+            move.mesh_output_mode = 'MESH'
+            move.list_match = matching
+            mesh = SvMesh([[0,0,0],[1,0,0],[0,1,0]],[[0,1]],[[0,1,2]])
+            self.source(move,'Mesh',[mesh])
+            self.source(move,'Movement Vectors',vectors)
+            self.source(move,'Strength',[[1]])
+            self.sink(move,'Mesh')
+            with self.assertRaisesRegex(ValueError,'preserve vertex count'):
+                move.process()
 
     def test_both_modes_and_branch_isolation(self):
         self.tree.sv_process = False
