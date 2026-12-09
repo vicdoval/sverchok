@@ -106,7 +106,9 @@ class MeshTransportTests(EmptyTreeTestCase):
                     mesh = sub.outputs['Mesh'].sv_get()[0]
                     v,e,f = mesh.vertices,mesh.edges,mesh.faces
                     private = viewer.inputs['Mesh'].sv_get()
-                    private[0].vertices[0][0] = 9999
+                    # BMesh pydata stores vertices as immutable coordinate tuples.
+                    # Mutate the private outer list (or ndarray row), not a tuple.
+                    private[0].vertices[0] = (9999, 0, 0)
                     self.assertNotEqual(v[0][0],9999)
                 else:
                     v,e,f = (sub.outputs[name].sv_get()[0] for name in ('Vertices','Edges','Faces'))
