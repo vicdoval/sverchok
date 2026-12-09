@@ -84,6 +84,11 @@ jobs:
       env:
         BLENDER: ./installation/blender/blender-softwaregl
 
+    - name: Mesh transport deformer tests
+      run: bash ./run_tests.sh mesh_transport_deformer_tests.py
+      env:
+        BLENDER: ./installation/blender/blender-softwaregl
+
     - name: Mesh transport benchmarks
       run: |
         rm -f mesh_transport_benchmark.csv

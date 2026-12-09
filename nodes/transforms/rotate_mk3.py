@@ -22,6 +22,7 @@ from mathutils import Matrix, Vector, Euler, Quaternion
 import bpy
 from bpy.props import EnumProperty, FloatProperty, FloatVectorProperty, BoolProperty, StringProperty
 import numpy as np
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_input_mode_property, mesh_output_mode_property
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import (updateNode, list_match_func, numpy_list_match_modes,
                                      numpy_list_match_func)
@@ -155,7 +156,7 @@ modes_dict = {
     'EULER': (euler_rotate_meshes, ['X', 'Y', 'Z']),
     'QUAT':  (quat_rotate_meshes,  ['X', 'Y', 'Z', 'W'])
 }
-class SvRotationNodeMk3(SverchCustomTreeNode, bpy.types.Node):
+class SvRotationNodeMk3(SvMeshTransportMixin, SverchCustomTreeNode, bpy.types.Node):
     """
     Triggers: Rotate vertices
     Tooltip: Rotate input vertices using Axis/Angle, Euler or Quaternion
@@ -196,8 +197,10 @@ class SvRotationNodeMk3(SverchCustomTreeNode, bpy.types.Node):
             return
 
 
-        while len(self.inputs) > 2:
-            self.inputs.remove(self.inputs[-1])
+        # Keep the Mesh socket and its links during rotation-mode changes.
+        for socket in list(self.inputs)[2:]:
+            if socket.name != 'Mesh':
+                self.inputs.remove(socket)
 
         if mode == 'AXIS':
             # self.inputs.new('SvVerticesSocket', "center").prop_name = "centers"
@@ -210,6 +213,8 @@ class SvRotationNodeMk3(SverchCustomTreeNode, bpy.types.Node):
             if mode == 'QUAT':
                 self.inputs.new('SvStringsSocket', "W").prop_name = "w_"
 
+        if 'Mesh' in self.inputs:
+            self.inputs.move(self.inputs.find('Mesh'), len(self.inputs) - 1)
         self.actual_mode = mode
 
     def mode_change(self, context):
@@ -251,6 +256,11 @@ class SvRotationNodeMk3(SverchCustomTreeNode, bpy.types.Node):
         description='Output NumPy arrays',
         default=False, update=updateNode)
 
+    mesh_component_inputs = ('Vertices', None, None)
+    mesh_input_mode: mesh_input_mode_property()
+    mesh_component_outputs = ('Vertices', None, None)
+    mesh_output_mode: mesh_output_mode_property()
+
     def sv_init(self, context):
         new_input = self.inputs.new
         new_input('SvVerticesSocket', "Vertices")
@@ -259,6 +269,8 @@ class SvRotationNodeMk3(SverchCustomTreeNode, bpy.types.Node):
         new_input('SvStringsSocket', "Angle").prop_name = "angle_"
 
         self.outputs.new('SvVerticesSocket', "Vertices")
+        self.init_mesh_input()
+        self.init_mesh_output()
 
     def draw_buttons(self, context, layout):
         layout.prop(self, "mode", expand=True)
@@ -266,6 +278,7 @@ class SvRotationNodeMk3(SverchCustomTreeNode, bpy.types.Node):
             layout.prop(self, "order", text="Order")
 
     def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
         '''draw buttons on the N-panel'''
         self.draw_buttons(context, layout)
         layout.prop(self, 'output_numpy')
@@ -281,7 +294,7 @@ class SvRotationNodeMk3(SverchCustomTreeNode, bpy.types.Node):
     def process(self):
         inputs, outputs = self.inputs, self.outputs
 
-        if not outputs[0].is_linked:
+        if not any(s.is_linked for s in outputs):
             return
 
         matching_f = list_match_func[self.list_match]
@@ -293,11 +306,15 @@ class SvRotationNodeMk3(SverchCustomTreeNode, bpy.types.Node):
             ops.append(self.order)
 
         desired_levels = [3 if inputs[s].bl_idname == 'SvVerticesSocket' else 2 for s in inputs_used]
-        params = [si.sv_get(default=[[]], deepcopy=False) for si in inputs if si.name in inputs_used]
+        native = self.uses_mesh_input()
+        params = [inputs[name].sv_get(default=[[]], deepcopy=False)
+                  for name in inputs_used if not (native and name == 'Vertices')]
 
-        result = recurse_f_level_control(params, ops, rotate_func, matching_f, desired_levels)
-
-        self.outputs[0].sv_set(result)
+        if self.uses_mesh_input():
+            self.deform_meshes(params, ops, rotate_func, matching_f, desired_levels)
+        else:
+            result = recurse_f_level_control(params, ops, rotate_func, matching_f, desired_levels)
+            self.publish_geometry(result, None, None)
 
 classes = [SvRotationNodeMk3]
 register, unregister = bpy.utils.register_classes_factory(classes)
