@@ -23,7 +23,7 @@ from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode
 
 from sverchok.utils.modules.polygon_utils import areas_from_polygons
-from sverchok.utils.modules.area_kernel import group_areas, prepare_auto_dense, auto_dense
+from sverchok.utils.modules.area_kernel import group_areas, prepare_auto_dense, auto_dense, can_vectorize_areas
 
 class SvAreaNodeMK2(SverchCustomTreeNode, bpy.types.Node):
     ''' Area '''
@@ -75,7 +75,7 @@ class SvAreaNodeMK2(SverchCustomTreeNode, bpy.types.Node):
             obj1_areas = []
             obj1_groups_id = []
             data = (prepare_auto_dense(vertices, polygons[:len(groups_id)])
-                    if self.sum_faces else None)
+                    if self.sum_faces and can_vectorize_areas(vertices, polygons) else None)
             if data is not None:
                 # Match the legacy truncation to the available group IDs.
                 areas = auto_dense(*data).tolist()
