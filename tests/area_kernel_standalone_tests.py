@@ -1,11 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Run: PYTHONPATH=utils/modules python -m unittest discover -s tests/standalone."""
+"""Runs both in Sverchok CI and standalone via the documented discovery pattern."""
 import sys
 import unittest
 from unittest.mock import patch
 
 import numpy as np
-import area_kernel as ak
+if 'bpy' in sys.modules:
+    from sverchok.utils.modules import area_kernel as ak, area_scanfill as scanfill
+else:
+    import area_kernel as ak
+    import area_scanfill as scanfill
 
 
 def reference(vertices, faces):
@@ -28,6 +32,7 @@ class StandaloneAreaTests(unittest.TestCase):
     def backends(self):
         return ('numpy', 'numba', 'numba_parallel') if ak.numba_available() else ('numpy',)
 
+    @unittest.skipIf('bpy' in sys.modules, 'Requires standalone Python')
     def test_import_independence(self):
         self.assertNotIn('bpy', sys.modules)
         self.assertNotIn('mathutils', sys.modules)
@@ -149,8 +154,7 @@ class GeneralPolygonTests(unittest.TestCase):
 
     def test_warped_convex_sweep(self):
         v = [[0,0,0],[3,0,0],[4,2,1],[2,4,0],[0,2,2]]
-        from area_scanfill import sweep_triangles
-        expected = sum(reference(v,sweep_triangles(v)))
+        expected = sum(reference(v,scanfill.sweep_triangles(v)))
         self.assertAlmostEqual(ak.areas_from_polygons(v,[[0,1,2,3,4]])[0],expected)
 
     def test_warped_concave_sweep(self):
@@ -214,7 +218,7 @@ class GeneralPolygonTests(unittest.TestCase):
     def test_warped_sweep_fallback(self):
         v = [[0,0,0],[3,0,0],[3,3,0],[1,1,0.5],[0,3,0]]
         expected = sum(reference(v,[[1,2,3],[0,1,3],[0,3,4]]))
-        with patch('area_scanfill.sweep_area',side_effect=ValueError('projection')):
+        with patch.object(scanfill,'sweep_area',side_effect=ValueError('projection')):
             self.assertAlmostEqual(ak.areas_from_polygons(v,[[0,1,2,3,4]])[0],expected)
 
 
@@ -252,3 +256,38 @@ class GeneralPolygonTests(unittest.TestCase):
         with patch.object(ak,'scalar_face_area',side_effect=AssertionError('redundant conversion')):
             np.testing.assert_allclose(ak.areas_from_polygons(v,f),expected,
                                        rtol=2e-6,atol=1e-7)
+
+
+    def test_numpy_output_preserves_dense_buffer(self):
+        v = np.eye(3, dtype=np.float32)
+        f = np.tile([[0,1,2]], (128,1))
+        expected = ak.numpy_dense(v,f)
+        with patch.object(ak,'auto_dense',return_value=expected):
+            self.assertIs(ak.areas_from_polygons(v,f,output_numpy=True),expected)
+            self.assertIs(ak.grouped_areas_from_polygons(v,f,[0]*len(f),
+                          output_numpy=True)[0],expected)
+            self.assertEqual(ak.areas_from_polygons(v,f),expected.tolist())
+
+    def test_numpy_output_all_topologies_and_grouping(self):
+        v = np.array([[0,0,0],[3,0,0],[3,3,0],[1,1,.5],[0,3,0]],dtype=np.float32)
+        tri = np.tile([[0,1,2]],(128,1))
+        ngon = np.tile([[0,1,2,3,4]],(128,1))
+        mixed = [[0,1,2],[0,1,2,3],[0,1,2,3,4],[]]*64
+        for verts in (v,v.tolist()):
+            for f in (tri,ngon,mixed,[[0,1,2]],[]):
+                for summed in (False,True):
+                    expected = ak.areas_from_polygons(verts,f,summed)
+                    actual = ak.areas_from_polygons(verts,f,summed,output_numpy=True)
+                    self.assertIsInstance(actual,np.ndarray)
+                    self.assertEqual(actual.dtype,np.dtype(np.float64))
+                    self.assertEqual(actual.ndim,1)
+                    np.testing.assert_allclose(actual,expected,rtol=2e-6,atol=1e-7)
+                ids = [2,None,1,2]*(len(f)//4)
+                for summed in (False,True):
+                    expected,keys = ak.grouped_areas_from_polygons(verts,f,ids,summed)
+                    actual,outkeys = ak.grouped_areas_from_polygons(
+                        verts,f,ids,summed,output_numpy=True)
+                    self.assertIsInstance(actual,np.ndarray)
+                    self.assertEqual(actual.dtype,np.dtype(np.float64))
+                    self.assertEqual(outkeys,keys)
+                    np.testing.assert_allclose(actual,expected,rtol=2e-6,atol=1e-7)

@@ -7,7 +7,7 @@ from mathutils import Vector
 from mathutils.geometry import area_tri, tessellate_polygon
 
 
-def areas_from_polygons_legacy(verts, polygons, sum_faces=False):
+def areas_from_polygons_legacy(verts, polygons, sum_faces=False, *, output_numpy=False):
     """Preserve the historical Mathutils triangle, quad and ngon calculations."""
     areas = []
     append = areas.append
@@ -27,4 +27,9 @@ def areas_from_polygons_legacy(verts, polygons, sum_faces=False):
             append(ngon_area)
         else:
             append(0)
-    return [sum(areas)] if sum_faces else areas
+    if sum_faces:
+        areas = [sum(areas)]
+    if output_numpy:
+        import numpy as np
+        return np.asarray(areas, dtype=np.float64)
+    return areas

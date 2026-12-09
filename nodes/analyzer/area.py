@@ -33,6 +33,9 @@ class SvAreaNodeMK2(SverchCustomTreeNode, bpy.types.Node):
 
     sum_faces: BoolProperty(name='sum faces', default=False, update=updateNode)
 
+    output_numpy: BoolProperty(name='Output NumPy', default=False, update=updateNode,
+                               description='Return area values as NumPy arrays instead of lists')
+
     implementation: EnumProperty(
         name="Implementation",
         items=[
@@ -63,6 +66,7 @@ class SvAreaNodeMK2(SverchCustomTreeNode, bpy.types.Node):
     def sv_draw_buttons_ext(self, context, layout):
         self.draw_buttons(context, layout)
         layout.prop(self, "implementation")
+        layout.prop(self, "output_numpy")
 
     def process(self):
         inputs = self.inputs
@@ -91,7 +95,8 @@ class SvAreaNodeMK2(SverchCustomTreeNode, bpy.types.Node):
         res_groups_id = []
         for vertices, polygons, groups_id in zip(objs_vertices, objs_polygons, objs_groups_id):
             obj1_areas, obj1_groups_id = grouped_areas_from_polygons(
-                vertices, polygons, groups_id, self.sum_faces, area_function=area_function)
+                vertices, polygons, groups_id, self.sum_faces, area_function=area_function,
+                output_numpy=self.output_numpy)
 
             res_areas.append(obj1_areas)
             res_groups_id.append(obj1_groups_id)

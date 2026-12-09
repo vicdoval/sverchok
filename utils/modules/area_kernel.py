@@ -307,13 +307,15 @@ def _batch_buffers(vertices, faces, size):
     return vertices, indices
 
 
-def areas_from_polygons(verts, polygons, sum_faces=False):
-    """Areas of simple polygons, with original ordering and list/sum contract."""
+def areas_from_polygons(verts, polygons, sum_faces=False, *, output_numpy=False):
+    """Areas of simple polygons; optional float64 array output per object."""
     if not isinstance(polygons, (list, tuple, np.ndarray)):
         polygons = list(polygons)
     data = prepare_auto_dense(verts, polygons)
     if data is not None:
-        areas = auto_dense(*data).tolist()
+        areas = auto_dense(*data)
+        if not output_numpy:
+            areas = areas.tolist()
     elif len(polygons) < 64:
         areas = scalar_areas(verts, polygons)
     else:
@@ -330,9 +332,12 @@ def areas_from_polygons(verts, polygons, sum_faces=False):
         if (dense_vertices is not None and isinstance(polygons, np.ndarray)
                 and polygons.ndim == 2 and polygons.shape[1] > 4
                 and polygons.dtype.kind in 'iu'):
-            areas = numpy_ngons(dense_vertices, polygons).tolist()
+            areas = numpy_ngons(dense_vertices, polygons)
+            if not output_numpy:
+                areas = areas.tolist()
         else:
-            areas = [0.0] * len(polygons)
+            areas = (np.zeros(len(polygons), dtype=np.float64) if output_numpy
+                     else [0.0] * len(polygons))
             batches = {}
             for pos, face in enumerate(polygons):
                 size = len(face)
@@ -348,18 +353,27 @@ def areas_from_polygons(verts, polygons, sum_faces=False):
                 if buffers is None:
                     values = scalar_areas(verts, faces)
                 elif size <= 4:
-                    values = auto_dense(*buffers).tolist()
+                    values = auto_dense(*buffers)
                 else:
-                    values = numpy_ngons(*buffers).tolist()
-                for pos, value in zip(positions, values):
-                    areas[pos] = value
+                    values = numpy_ngons(*buffers)
+                if output_numpy:
+                    areas[positions] = values
+                else:
+                    if isinstance(values, np.ndarray):
+                        values = values.tolist()
+                    for pos, value in zip(positions, values):
+                        areas[pos] = value
+    if output_numpy:
+        areas = np.asarray(areas, dtype=np.float64)
+        return np.array([areas.sum()], dtype=np.float64) if sum_faces else areas
     return [sum(areas)] if sum_faces else areas
 
 
 def grouped_areas_from_polygons(verts, polygons, groups, sum_faces=False,
-                                *, area_function=areas_from_polygons):
+                                *, area_function=areas_from_polygons, output_numpy=False):
     """Preserve historical group truncation, ordering and non-summed IDs."""
     if not sum_faces:
-        return area_function(verts, polygons), list(groups)
+        return area_function(verts, polygons, output_numpy=output_numpy), list(groups)
     selected = polygons[:len(groups)] if len(groups) < len(polygons) else polygons
-    return group_areas(area_function(verts, selected), groups)
+    areas, keys = group_areas(area_function(verts, selected, output_numpy=output_numpy), groups)
+    return (np.asarray(areas, dtype=np.float64) if output_numpy else areas), keys

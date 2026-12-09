@@ -1,8 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import sys
 import unittest
 import numpy as np
-from area_scanfill import sweep_triangles, sweep_area
-from area_kernel import areas_from_polygons
+if 'bpy' in sys.modules:
+    from sverchok.utils.modules.area_scanfill import sweep_triangles, sweep_area
+    from sverchok.utils.modules.area_kernel import areas_from_polygons
+else:
+    from area_scanfill import sweep_triangles, sweep_area
+    from area_kernel import areas_from_polygons
 
 
 class SweepTests(unittest.TestCase):

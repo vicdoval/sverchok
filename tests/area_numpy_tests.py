@@ -228,3 +228,41 @@ class AreaNodeTests(EmptyTreeTestCase):
         sv_set_socket(node.inputs['groups_id'], [[0]*len(f)])
         node.process()
         self.assertEqual(node.outputs['area'].sv_get(), [legacy_reference(v,f,True)])
+
+
+    def test_output_numpy(self):
+        self.tree.sv_process = False
+        node = self.tree.nodes.new('SvAreaNodeMK2')
+        self.assertFalse(node.output_numpy)
+        v = np.array([[0,0,0],[3,0,0],[3,3,0],[1,1,.5],[0,3,0]],dtype=np.float32)
+        f = [[0,1,2],[0,1,2,3],[0,1,2,3,4],[]]*40
+        ids = [2,None,1,2]*40
+        for name in ('vertices','polygons','groups_id'):
+            src = self.tree.nodes.new('NodeReroute')
+            self.tree.links.new(src.outputs[0],node.inputs[name])
+        for out in node.outputs:
+            sink = self.tree.nodes.new('NodeReroute')
+            self.tree.links.new(out,sink.inputs[0])
+        sv_set_socket(node.inputs['vertices'],[v,v])
+        sv_set_socket(node.inputs['polygons'],[f,[]])
+        sv_set_socket(node.inputs['groups_id'],[ids,[]])
+        for implementation in ('AUTO','MATHUTILS'):
+            node.implementation = implementation
+            for summed in (False,True):
+                node.sum_faces = summed
+                node.output_numpy = False
+                node.process()
+                expected = node.outputs['area'].sv_get()
+                keys = node.outputs['groups_id'].sv_get()
+                self.assertTrue(all(isinstance(a,list) for a in expected))
+                node.output_numpy = True
+                node.process()
+                actual = node.outputs['area'].sv_get()
+                self.assertIsInstance(actual,list)
+                self.assertEqual(len(actual),2)
+                for arr,want in zip(actual,expected):
+                    self.assertIsInstance(arr,np.ndarray)
+                    self.assertEqual(arr.dtype,np.dtype(np.float64))
+                    self.assertEqual(arr.ndim,1)
+                    np.testing.assert_allclose(arr,want,rtol=2e-6,atol=1e-7)
+                self.assertEqual(node.outputs['groups_id'].sv_get(),keys)

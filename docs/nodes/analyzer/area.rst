@@ -24,7 +24,14 @@ The **Implementation** setting in the node's N-panel selects between:
 * **Mathutils (Legacy)**: the original Blender-backed calculation, which may be
   faster for small Python lists and preserves the historical tessellation.
 
-The setting is stored per node and does not change inputs, outputs or grouping.
+The implementation setting is stored per node and does not change inputs,
+outputs or grouping.
+
+**Output NumPy** (N-panel, disabled by default) returns one float64 NumPy
+array per object on the Area output, including summed/grouped areas.
+The outer object list and Group By output remain unchanged. Dense Auto
+calculations can return their array directly, avoiding conversion to Python
+floats. Mathutils (Legacy) also supports this output format.
 
 Inputs
 ------
