@@ -147,15 +147,16 @@ class GeneralPolygonTests(unittest.TestCase):
             expected = abs(float(np.sum(xy[:,0]*np.roll(xy[:,1],-1)-xy[:,1]*np.roll(xy[:,0],-1))))/2
             self.assertAlmostEqual(ak.areas_from_polygons(v,[list(range(size))])[0],expected,places=5)
 
-    def test_warped_convex_fan(self):
+    def test_warped_convex_sweep(self):
         v = [[0,0,0],[3,0,0],[4,2,1],[2,4,0],[0,2,2]]
-        expected = sum(reference(v,[[0,i,i+1]])[0] for i in range(1,4))
+        from area_scanfill import sweep_triangles
+        expected = sum(reference(v,sweep_triangles(v)))
         self.assertAlmostEqual(ak.areas_from_polygons(v,[[0,1,2,3,4]])[0],expected)
 
-    def test_warped_concave_ear(self):
+    def test_warped_concave_sweep(self):
         v = [[0,0,0],[3,0,0],[3,3,0],[1,1,0.5],[0,3,0]]
-        # Ear clipping on the dominant XY projection: (1,2,3), (0,1,3), (0,3,4).
-        expected = sum(reference(v,[[1,2,3],[0,1,3],[0,3,4]]))
+        from area_scanfill import sweep_triangles
+        expected = sum(reference(v,sweep_triangles(v)))
         self.assertAlmostEqual(ak.areas_from_polygons(v,[[0,1,2,3,4]])[0],expected)
 
     def test_degenerate_and_invalid(self):
@@ -208,3 +209,10 @@ class GeneralPolygonTests(unittest.TestCase):
         v[0,0] = np.nan
         with self.assertRaises(ValueError):
             ak.areas_from_polygons(v,np.tile([[0,1,2,0,1]],(64,1)))
+
+
+    def test_warped_sweep_fallback(self):
+        v = [[0,0,0],[3,0,0],[3,3,0],[1,1,0.5],[0,3,0]]
+        expected = sum(reference(v,[[1,2,3],[0,1,3],[0,3,4]]))
+        with patch('area_scanfill.sweep_area',side_effect=ValueError('projection')):
+            self.assertAlmostEqual(ak.areas_from_polygons(v,[[0,1,2,3,4]])[0],expected)

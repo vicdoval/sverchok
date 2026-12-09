@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2001-2002 NaN Holding BV
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Experimental single-ring sweep triangulation, independent of Blender.
+"""Single-ring sweep triangulation, independent of Blender.
 
 Algorithm adapted from Blender v4.5.10, blenlib/intern/scanfill.cc
 (GPL-2.0-or-later) and its orthogonal projection convention:
@@ -9,7 +9,8 @@ https://github.com/blender/blender/blob/v4.5.10/source/blender/blenlib/intern/ma
 
 This is a restricted adaptation for simple single contours with distinct
 projected vertices, not a general port of Blender's scanfill library.
-Not used by the production area dispatcher pending legacy parity tests.
+Used by the general area kernel for warped simple ngons; unsupported
+projections raise ValueError for the caller's independent fallback.
 """
 from math import hypot
 import numpy as np

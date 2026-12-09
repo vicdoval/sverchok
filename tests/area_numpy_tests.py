@@ -67,13 +67,13 @@ class AreaKernelTests(unittest.TestCase):
                 np.testing.assert_allclose(ak.areas_from_polygons(v,f),
                                            legacy_reference(v,f),rtol=3e-6,atol=2e-6)
 
-    def test_warped_ngon_report(self):
+    def test_warped_ngon_legacy_parity(self):
         v = [[0,0,0],[3,0,0],[4,2,1],[2,4,0],[0,2,2]]
         f = [[0,1,2,3,4]]
         old = legacy_reference(v,f)[0]
         new = ak.areas_from_polygons(v,f)[0]
         print('AREA_WARPED_NGON_LEGACY',old,new,flush=True)
-        self.assertGreater(new,0)
+        np.testing.assert_allclose(new,old,rtol=2e-6,atol=1e-7)
 
 
     def test_warped_ngon_compatibility_sample(self):
@@ -91,7 +91,7 @@ class AreaKernelTests(unittest.TestCase):
                     old = legacy_reference(v,f)[0]
                     new = ak.areas_from_polygons(v,f)[0]
                     errors.append(abs(new-old)/old)
-                    self.assertGreater(new,0)
+                    np.testing.assert_allclose(new,old,rtol=2e-6,atol=1e-7)
             print('AREA_WARPED_SAMPLE',kind,len(errors),
                   'median',float(np.median(errors)),'max',max(errors),
                   'within_1pct',sum(e<=0.01 for e in errors),flush=True)
@@ -115,7 +115,7 @@ class AreaKernelTests(unittest.TestCase):
                 print('AREA_LEGACY_PERF',sides,count,*map(median,times),flush=True)
 
 
-    def test_experimental_sweep_against_legacy(self):
+    def test_sweep_against_legacy(self):
         from sverchok.utils.modules.area_scanfill import sweep_area, sweep_triangles
         rng = np.random.default_rng(2026)
         for kind in ('convex','concave'):
@@ -145,6 +145,8 @@ class AreaKernelTests(unittest.TestCase):
                   'median',float(np.median(errors)) if errors else None,
                   'max',max(errors,default=None),
                   'within_1pct',sum(e<=.01 for e in errors),flush=True)
+            self.assertEqual(failures,0)
+            self.assertLessEqual(max(errors),2e-6)
 
 
 class AreaNodeTests(EmptyTreeTestCase):

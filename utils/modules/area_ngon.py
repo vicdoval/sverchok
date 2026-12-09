@@ -2,7 +2,8 @@
 """Area of simple polygons without Blender.
 
 Planar polygons use the oriented area vector, including concave polygons.
-Warped polygons use deterministic dominant-axis projection and triangulation.
+Warped polygons prefer a standalone ScanFill-compatible sweep triangulation.
+An alternate projection is used only if the sweep rejects the contour.
 Self-intersecting polygons and holes are outside the contract.
 """
 from math import hypot, isfinite, sqrt
@@ -57,6 +58,19 @@ def ngon_area(points):
     if all(abs(nx*x + ny*y + nz*z) <= 1e-7*scale*magnitude
            for x, y, z in q):
         return 0.5*magnitude
+
+    # Use the historical sweep convention for ordinary warped contours.
+    # Import locally to avoid a circular module import.
+    if __package__:
+        from .area_scanfill import sweep_area
+    else:
+        from area_scanfill import sweep_area
+    try:
+        return sweep_area(ring)
+    except ValueError:
+        # Degenerate projections are outside the restricted sweep's contract.
+        # Retain a deterministic independent fallback where possible.
+        pass
 
     axis = max(range(3), key=lambda i: abs(normal[i]))
     # Cyclic axis order makes the projected orientation match normal[axis].

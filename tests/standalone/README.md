@@ -1,6 +1,6 @@
 # Standalone area development
 
-No Blender installation is needed for the dense triangle/quad kernels.
+No Blender installation is needed for any area calculation.
 
 ```sh
 python -m pip install numpy
@@ -18,12 +18,14 @@ reference results and benchmark data, not just kernel temporaries.
 
 The general entry point `areas_from_polygons` supports triangle/quad lists and
 arrays, mixed face sizes, and simple ngons. Planar ngons use the oriented
-area vector; warped ngons use deterministic dominant-axis triangulation.
-The latter need not reproduce Blender's triangulation. Self-intersections
+area vector; warped ngons use an independent ScanFill-compatible sweep.
+Unsupported sweep projections fall back to dominant-axis triangulation,
+which may differ from Blender. Self-intersections
 and holes are outside the contract. The strict `dense_areas` entry point
 continues to expose individual dense backends. Auto dispatch amortizes JIT
 over 5 million faces; Numba is optional. Blender is only used in the separate
 integration and legacy-comparison tests, not in any area calculation.
+The 160-case warped ngon reference sample is now a required parity test.
 
 Run the additional general topology benchmark:
 
