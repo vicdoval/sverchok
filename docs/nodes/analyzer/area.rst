@@ -14,7 +14,9 @@ uses a vectorized calculation for sufficiently large meshes. Lists, small
 meshes, mixed face sizes and ngons retain the original calculation. Quads
 use the original fixed diagonal, including for non-planar faces. Outputs
 remain Python lists, with possible small floating-point rounding differences.
-No new node settings are required.
+No new node settings are required. The dense area kernel can also be
+imported and tested with ordinary Python and NumPy, without Blender.
+The optional Numba backends are experimental and not selected by the node.
 
 Inputs
 ------

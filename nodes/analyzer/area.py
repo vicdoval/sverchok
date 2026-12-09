@@ -23,6 +23,7 @@ from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode
 
 from sverchok.utils.modules.polygon_utils import areas_from_polygons, can_vectorize_areas
+from sverchok.utils.modules.area_kernel import group_areas
 
 class SvAreaNodeMK2(SverchCustomTreeNode, bpy.types.Node):
     ''' Area '''
@@ -77,12 +78,7 @@ class SvAreaNodeMK2(SverchCustomTreeNode, bpy.types.Node):
                 # Match the legacy truncation to the available group IDs.
                 selected = polygons[:len(groups_id)]
                 areas = areas_from_polygons(vertices, selected)
-                grouped = {}
-                for group_id, value in zip(groups_id, areas):
-                    grouped.setdefault(group_id, []).append(value)
-                for key in sorted(grouped, key=lambda x: (x is not None, x)):
-                    obj1_areas.append(sum(grouped[key]))
-                    obj1_groups_id.append(key)
+                obj1_areas, obj1_groups_id = group_areas(areas, groups_id)
             elif self.sum_faces==True:
                 group_polygons=dict()
                 len_polygons = len(polygons)
