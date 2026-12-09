@@ -20,11 +20,11 @@ def spring_args(ps,edges,rest,stiffness):
 class LiteLocalForcesTests(unittest.TestCase):
     def test_normal_springs_and_drag_and_integration(self):
         rng=np.random.default_rng(42)
-        vertices=rng.normal(size=(64,3))
+        vertices=rng.normal(size=(2048,3))
         vertices[1]=vertices[0]
         velocity=rng.normal(size=vertices.shape)*.01
         velocity[1]=0.
-        edges=np.vstack((rng.integers(0,len(vertices),size=(120,2)),[[0,1],[0,2],[0,2]]))
+        edges=np.vstack((rng.integers(0,len(vertices),size=(4096,2)),[[0,1],[0,2],[0,2]]))
         for limit in (0.,.02):
             for varying in (False,True):
                 states=[prepare(vertices,velocity,jit,limit) for jit in (False,True)]
@@ -58,6 +58,14 @@ class LiteLocalForcesTests(unittest.TestCase):
             ps=prepare(vertices,np.zeros_like(vertices),jit)
             lite.spring_force(spring_args(ps,[[0,1],[0,2]],[1.],[2.]))
             np.testing.assert_array_equal(ps.r,[[1.,0.,0.],[1.,0.,0.],[-2.,0.,0.]])
+
+    def test_small_system_uses_numpy(self):
+        from unittest.mock import patch
+        ps=prepare(np.zeros((8,3)),np.zeros((8,3)),True)
+        with patch.object(lite,'_lite_kernel_ready',side_effect=AssertionError('unexpected JIT dispatch')):
+            lite.spring_force(spring_args(ps,[[0,1]],[1.],[2.]))
+            lite.drag_force_apply([ps,True,np.array([[.01]]),ps.rads**2])
+            ps.apply_forces()
 
     def test_float32_and_vector_limit_fallback(self):
         rng=np.random.default_rng(43)
