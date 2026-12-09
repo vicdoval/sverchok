@@ -590,7 +590,8 @@ def _lite_float64_vectors(ps, *arrays):
 
 def _lite_real_vector(value, count):
     return (value.ndim==1 and value.size in (1,count)
-            and value.dtype.kind in "bifu" and value.dtype.itemsize<=8)
+            and value.dtype.kind in "bifu" and value.dtype.itemsize<=8
+            and (value.dtype.kind!="f" or value.dtype.itemsize in (4,8)))
 
 
 def spring_setup(ps, dicti, forces_composite):
