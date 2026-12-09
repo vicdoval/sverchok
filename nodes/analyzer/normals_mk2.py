@@ -22,6 +22,7 @@ import numpy as np
 from numpy.linalg import norm as np_margnitude
 import bpy
 
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_input_mode_property, mesh_output_mode_property
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode, match_long_repeat, has_element
 from sverchok.utils.sv_bmesh_utils import bmesh_from_pydata, pydata_from_bmesh
@@ -30,7 +31,7 @@ from sverchok.utils.nodes_mixins.recursive_nodes import SvRecursiveNode
 from sverchok.utils.modules.polygon_utils import np_faces_normals
 from sverchok.utils.sv_mesh_utils import calc_mesh_normals_bmesh, calc_mesh_normals_np
 
-class SvGetNormalsNodeMk2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
+class SvGetNormalsNodeMk2(SvMeshTransportMixin, SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
     '''
     Triggers: Face & Vertex Normals
     Tooltip: Calculate normals of faces and vertices
@@ -68,17 +69,24 @@ class SvGetNormalsNodeMk2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode)
         default=False,
         update=updateNode)
 
+    mesh_component_inputs = ('Vertices', None, 'Polygons')
+    mesh_input_mode: mesh_input_mode_property()
+
+    recursive_mesh_inputs = ('Vertices', 'Polygons')
+
     def sv_init(self, context):
         self.inputs.new('SvVerticesSocket', "Vertices").is_mandatory=True
         self.inputs.new('SvStringsSocket', "Polygons").nesting_level =3
 
         self.outputs.new('SvVerticesSocket', "Face Normals")
         self.outputs.new('SvVerticesSocket', "Vertex Normals")
+        self.init_mesh_input()
 
     def draw_buttons(self, context, layout):
         layout.prop(self, 'implementation')
 
     def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
         layout.prop(self, 'list_match')
         layout.prop(self, 'implementation')
         layout.prop(self, 'planar_faces')

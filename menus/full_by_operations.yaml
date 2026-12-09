@@ -249,6 +249,8 @@
             - SvDissolveMeshElements
             - SvPols2EdgsNodeMk2
             - SvMeshJoinNodeMK3
+            - SvMeshComposeNode
+            - SvMeshDecomposeNode
             - ---
             - SvFillsHoleNodeMK2
             - SvRecalcNormalsNode

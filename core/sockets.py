@@ -45,10 +45,11 @@ from sverchok.utils.field.vector import SvVectorField
 from sverchok.utils.curve import SvCurve
 from sverchok.utils.curve.algorithms import reparametrize_curve
 from sverchok.utils.surface import SvSurface
+from sverchok.utils.mesh.mesh_transport import SvMesh, map_meshes
 
 from sverchok.dependencies import FreeCAD
 
-STANDARD_TYPES = SIMPLE_DATA_TYPES + (SvCurve, SvSurface)
+STANDARD_TYPES = SIMPLE_DATA_TYPES + (SvCurve, SvSurface, SvMesh)
 if FreeCAD is not None:
     import Part
     STANDARD_TYPES = STANDARD_TYPES + (Part.Shape,)
@@ -1163,6 +1164,25 @@ class SvChameleonSocket(NodeSocket, SvSocketCommon):
 
     default_conversion_name = ConversionPolicies.LENIENT.conversion_name
 
+class SvMeshSocket(NodeSocket, SvSocketCommon):
+    """Atomic geometry values; components retain their original representation."""
+    bl_idname = 'SvMeshSocket'
+    bl_label = 'Mesh Socket'
+    color = (0.18, 0.65, 0.45, 1.0)
+
+    def sv_get(self, default=..., deepcopy=True):
+        data = super().sv_get(default=default, deepcopy=False)
+        if not self.is_output and deepcopy and data is not default:
+            return map_meshes(data, lambda mesh: mesh.copy())
+        return data
+
+    def do_flatten(self, data):
+        return flatten_data(data, 1, data_types=(SvMesh,))
+
+    def do_graft(self, data):
+        return graft_data(data, item_level=0, data_types=(SvMesh,))
+
+
 class SvSurfaceSocket(NodeSocket, SvSocketCommon):
     bl_idname = "SvSurfaceSocket"
     bl_label = "Surface Socket"
@@ -1547,7 +1567,7 @@ classes = [
     SvVerticesSocket, SvMatrixSocket, SvStringsSocket, SvFilePathSocket,
     SvColorSocket, SvQuaternionSocket, SvDummySocket, SvSeparatorSocket,
     SvTextSocket, SvObjectSocket, SvDictionarySocket, SvChameleonSocket,
-    SvSurfaceSocket, SvCurveSocket, SvScalarFieldSocket, SvVectorFieldSocket,
+    SvMeshSocket, SvSurfaceSocket, SvCurveSocket, SvScalarFieldSocket, SvVectorFieldSocket,
     SvSolidSocket, SvSvgSocket, SvPulgaForceSocket, SvFormulaSocket,
     SvLoopControlSocket, SvLinkNewNodeInput,
     SvStringsSocketInterface, SvVerticesSocketInterface,

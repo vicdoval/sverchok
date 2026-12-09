@@ -21,6 +21,7 @@ from bpy.props import IntProperty, FloatProperty, EnumProperty, BoolVectorProper
 from mathutils import Matrix
 import numpy as np
 
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_input_mode_property, mesh_output_mode_property
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode, list_match_func, list_match_modes
 from sverchok.utils.modules.matrix_utils import matrix_apply_np
@@ -222,7 +223,7 @@ plane_func_dict = {
 }
 
 
-class SvPlaneNodeMk3(SverchCustomTreeNode, bpy.types.Node):
+class SvPlaneNodeMk3(SvMeshTransportMixin, SverchCustomTreeNode, bpy.types.Node):
     """
     Triggers: Grid,
     Tooltip: Generate a Plane. [def]\n\nOrient: [XY] / YZ / ZX (Ortho)\nSize: [Size],Num,Steps,Si+St\nSize X/Y: [10.], Num X/Y: [2]\nNum X/Y: [2], Step X/Y: [1.]\nStep X/Y <-List\nSize X/Y: [10.], Step X/Y
@@ -352,6 +353,9 @@ class SvPlaneNodeMk3(SverchCustomTreeNode, bpy.types.Node):
         default=(False, False, False),
         size=3, update=updateNode)
 
+    mesh_component_outputs = ('Vertices', 'Edges', 'Polygons')
+    mesh_output_mode: mesh_output_mode_property()
+
     def sv_init(self, context):
         self.inputs.new('SvStringsSocket', "Size X").prop_name = 'sizex'
         self.inputs.new('SvStringsSocket', "Size Y").prop_name = 'sizey'
@@ -370,6 +374,7 @@ class SvPlaneNodeMk3(SverchCustomTreeNode, bpy.types.Node):
         self.outputs.new('SvVerticesSocket', "Vertices")
         self.outputs.new('SvStringsSocket', "Edges")
         self.outputs.new('SvStringsSocket', "Polygons")
+        self.init_mesh_output()
 
     def draw_prop_socket(self, socket, context, layout):
         if socket.is_linked:
@@ -400,6 +405,7 @@ class SvPlaneNodeMk3(SverchCustomTreeNode, bpy.types.Node):
         col.prop(self, "center", toggle=False)
 
     def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
         '''draw buttons on the N-panel'''
         layout.prop(self, "center")
         layout.label(text="Simplify Output:")
@@ -462,7 +468,8 @@ class SvPlaneNodeMk3(SverchCustomTreeNode, bpy.types.Node):
         data_in = self.get_data()
 
         verts_out, edges_out, pols_out = [], [], []
-        flags = [s.is_linked for s in outputs]
+        flags = [self.mesh_output_linked() or outputs[name].is_linked
+                 for name in self.mesh_component_outputs]
         output_numpy = [b for b in self.out_np]
         ops = [self.center, self.list_match_local, self.direction]
 
@@ -484,9 +491,7 @@ class SvPlaneNodeMk3(SverchCustomTreeNode, bpy.types.Node):
                     [verts_out, edges_out, pols_out])
 
 
-        outputs['Vertices'].sv_set(verts_out)
-        outputs['Edges'].sv_set(edges_out)
-        outputs['Polygons'].sv_set(pols_out)
+        self.publish_geometry(verts_out, edges_out, pols_out)
 
 
 def register():

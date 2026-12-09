@@ -143,7 +143,10 @@ class SvRecursiveNode():
 
         self.pre_setup()
 
-        if not all([s.is_linked for s in self.inputs if s.is_mandatory]):
+        mesh_names = getattr(self, 'recursive_mesh_inputs', ())
+        native = bool(mesh_names and self.uses_mesh_input())
+        if not all(s.is_linked for s in self.inputs if s.is_mandatory
+                   and not (native and s.name in mesh_names)):
             return
 
         if not any([s.is_linked for s in self.outputs]):
@@ -151,8 +154,19 @@ class SvRecursiveNode():
 
         params = []
         input_nesting = []
+        components = self.read_mesh_components() if native else {}
+        if native and not components.get(mesh_names[0]):
+            for socket in self.outputs:
+                if socket.is_linked:
+                    socket.sv_set([])
+            return
         for s in self.inputs:
+            if mesh_names and s.name == 'Mesh':
+                continue
             input_nesting.append(s.nesting_level)
+            if s.name in components:
+                params.append(components[s.name])
+                continue
             default = DEFAULT_TYPES[s.default_mode]
             if s.pre_processing == 'ONE_ITEM':
                 p = one_item_list(ensure_min_nesting(s.sv_get(deepcopy=False, default=default), 2))

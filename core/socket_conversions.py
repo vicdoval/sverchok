@@ -195,6 +195,10 @@ class DefaultImplicitConversionPolicy(NoImplicitConversionPolicy):
     @classmethod
     def convert(cls, to_sock, from_sock, source_data):
 
+        # Phase 1 uses explicit Compose/Decompose at representation boundaries.
+        if 'SvMeshSocket' in (from_sock.bl_idname, to_sock.bl_idname):
+            raise ImplicitConversionProhibited(to_sock, msg='Use Mesh Compose or Mesh Decompose.')
+
         # apply default conversion
         convert_pattern = (from_sock.bl_idname, to_sock.bl_idname)
         if conversion := cls.default_conversions.get(convert_pattern):

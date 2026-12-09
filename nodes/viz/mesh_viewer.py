@@ -11,6 +11,7 @@ import bpy
 from bpy.props import BoolProperty
 from mathutils import Matrix
 
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_input_mode_property, mesh_output_mode_property
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode, repeat_last
 from sverchok.utils.nodes_mixins.generating_objects import SvMeshData, SvViewerNode
@@ -77,7 +78,7 @@ class SV_PT_SvMeshViewerVieweportDsiplayOptionsMenu(bpy.types.Panel):
             
         pass
 
-class SvMeshViewer(Show3DProperties, SvViewerNode, SverchCustomTreeNode, bpy.types.Node):
+class SvMeshViewer(SvMeshTransportMixin, Show3DProperties, SvViewerNode, SverchCustomTreeNode, bpy.types.Node):
     """
     Triggers: viewer mesh object instance
     Tooltip: Generate/Update mesh objects in viewport. Blender’s Modifier stack can be used but Skin modifier.\n\tIn: Vertices, Edges, Faces, Materials/idx, Matrixes\n\tParams: Mesh Name, Origin, Merge\n\tExtra:Fast Update, Smooth Shade (N-panel)
@@ -169,6 +170,9 @@ class SvMeshViewer(Show3DProperties, SvViewerNode, SverchCustomTreeNode, bpy.typ
         default=True, update=updateNode,
         description="Usually should be enabled. If some glitches with mesh update, switch it off")
 
+    mesh_component_inputs = ('vertices', 'edges', 'faces')
+    mesh_input_mode: mesh_input_mode_property()
+
     def sv_init(self, context):
         self.init_viewer()
         self.inputs.new('SvVerticesSocket', 'vertices')
@@ -176,6 +180,7 @@ class SvMeshViewer(Show3DProperties, SvViewerNode, SverchCustomTreeNode, bpy.typ
         self.inputs.new('SvStringsSocket', 'faces')
         self.inputs.new('SvStringsSocket', 'material_idx')
         self.inputs.new('SvMatrixSocket', 'matrix').custom_draw = 'draw_matrix_props'
+        self.init_mesh_input()
 
     def draw_buttons(self, context, layout):
         self.draw_viewer_properties(layout)
@@ -198,6 +203,7 @@ class SvMeshViewer(Show3DProperties, SvViewerNode, SverchCustomTreeNode, bpy.typ
 
 
     def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
         layout.prop(self, 'fast_mesh_update', text='Fast mesh update')
         layout.prop(self, 'is_smooth_mesh', text='smooth shade')
         layout.prop(self, 'draw_3dpanel')
@@ -267,9 +273,7 @@ class SvMeshViewer(Show3DProperties, SvViewerNode, SverchCustomTreeNode, bpy.typ
         if not self.is_active:
             return
 
-        verts = self.inputs['vertices'].sv_get(deepcopy=False, default=[])
-        edges = self.inputs['edges'].sv_get(deepcopy=False, default=[[]])
-        faces = self.inputs['faces'].sv_get(deepcopy=False, default=[[]])
+        verts, edges, faces = self.read_geometry(defaults=([], [[]], [[]]), flatten=True)
         mat_indexes = self.inputs['material_idx'].sv_get(deepcopy=False, default=[[]])
         matrices = self.inputs['matrix'].sv_get(deepcopy=False, default=[])
 

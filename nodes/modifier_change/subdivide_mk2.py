@@ -21,6 +21,7 @@ from bpy.props import IntProperty, FloatProperty, BoolProperty, EnumProperty, Bo
 from bmesh.ops import subdivide_edges
 
 from numpy import ndarray
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_input_mode_property, mesh_output_mode_property
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode, match_long_repeat, repeat_last_for_length, numpy_full_list
 from sverchok.utils.sv_bmesh_utils import bmesh_from_pydata, pydata_from_bmesh, numpy_data_from_bmesh, get_partial_result_pydata
@@ -41,7 +42,7 @@ def get_selected_edges(use_mask, masks, bm_edges):
     return bm_edges
 
 
-class SvSubdivideNodeMK2(
+class SvSubdivideNodeMK2(SvMeshTransportMixin, 
         ModifierNode, DraftMode, SverchCustomTreeNode, bpy.types.Node):
     '''
     Triggers: subdivide
@@ -180,6 +181,7 @@ class SvSubdivideNodeMK2(
             self.draw_options(context, layout)
 
     def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
         self.draw_common(context, layout)
         self.draw_options(context, layout)
         layout.label(text="Output Numpy:")
@@ -202,6 +204,11 @@ class SvSubdivideNodeMK2(
 
         for i in range(4):
             layout.prop(self, "out_np", index=i, text=socket_names[i], toggle=True)
+
+    mesh_component_inputs = ('Vertices', 'Edges', 'Faces')
+    mesh_input_mode: mesh_input_mode_property()
+    mesh_component_outputs = ('Vertices', 'Edges', 'Faces')
+    mesh_output_mode: mesh_output_mode_property()
 
     def sv_init(self, context):
         inew = self.inputs.new
@@ -231,14 +238,30 @@ class SvSubdivideNodeMK2(
         onew('SvStringsSocket', 'OldEdges')
         onew('SvStringsSocket', 'OldFaces')
 
+        self.init_mesh_input()
+        self.init_mesh_output()
         self.update_mode(context)
 
     def mute_node(self):
+        if self.uses_mesh_input():
+            data = self.read_mesh_components(flatten=True)
+            self.publish_geometry(*(data[name] for name in self.mesh_component_inputs))
+            for names in (('NewVertices','NewEdges','NewFaces'),('OldVertices','OldEdges','OldFaces')):
+                for name, source in zip(names, self.mesh_component_inputs):
+                    self.outputs[name].sv_set(data[source])
+            if self.inputs['FaceData'].is_linked:
+                self.outputs['FaceData'].sv_set(self.inputs['FaceData'].sv_get(deepcopy=False))
+            return
         origin_socket = [0, 1, 2, 3, 0, 1, 2, 0, 1, 2]
 
         for i, s in zip(origin_socket, self.outputs):
             if self.inputs[i].is_linked:
                 s.sv_set(self.inputs[i].sv_get(deepcopy=False))
+
+        if self.mesh_output_linked() and self.inputs['Vertices'].is_linked:
+            self.publish_geometry(self.inputs['Vertices'].sv_get(deepcopy=False),
+                                  self.inputs['Edges'].sv_get(default=None, deepcopy=False),
+                                  self.inputs['Faces'].sv_get(default=None, deepcopy=False))
 
     def freeze_node(self):
         if hash(self) in self.mem.keys():
@@ -250,9 +273,9 @@ class SvSubdivideNodeMK2(
     def get_data(self):
         inputs = self.inputs
 
-        verts_s = inputs['Vertices'].sv_get(deepcopy=False)
-        edges_s = inputs['Edges'].sv_get(default=[[]], deepcopy=False)
-        faces_s = inputs['Faces'].sv_get(default=[[]], deepcopy=False)
+        verts_s, edges_s, faces_s = self.read_geometry(defaults=(..., [[]], [[]]), flatten=True)
+        if self.uses_mesh_input() and not verts_s:
+            return [[], [], [], [], [], [], [], [], [], []]
 
         masks_s = inputs['EdgeMask'].sv_get(default=[[1]], deepcopy=False)
         face_data_s = inputs['FaceData'].sv_get(default=[[]], deepcopy=False)
@@ -267,7 +290,7 @@ class SvSubdivideNodeMK2(
 
     def dont_process(self):
         inputs, outputs = self.inputs, self.outputs
-        return not (any(s.is_linked for s in outputs) and all(s.is_linked for s in inputs[:2]))
+        return not (any(s.is_linked for s in outputs) and (self.uses_mesh_input() or all(s.is_linked for s in inputs[:2])))
 
     def process(self):
         inputs, outputs = self.inputs, self.outputs
@@ -281,7 +304,7 @@ class SvSubdivideNodeMK2(
 
         use_mask = inputs['EdgeMask'].is_linked
         show_new = self.show_new and any(s.is_linked for s in outputs[4:7])
-        show_old = self.show_old and any(s.is_linked for s in outputs[7:])
+        show_old = self.show_old and any(outputs[name].is_linked for name in ('OldVertices','OldEdges','OldFaces'))
         use_face_data = inputs['FaceData'].is_linked and outputs['FaceData'].is_linked
         output_numpy = any(self.out_np)
 
@@ -361,9 +384,7 @@ class SvSubdivideNodeMK2(
             bm.free()
 
 
-        outputs['Vertices'].sv_set(result_vertices)
-        outputs['Edges'].sv_set(result_edges)
-        outputs['Faces'].sv_set(result_faces)
+        self.publish_geometry(result_vertices, result_edges, result_faces)
         outputs['FaceData'].sv_set(result_face_data)
 
         outputs['NewVertices'].sv_set(r_inner_vertices)
