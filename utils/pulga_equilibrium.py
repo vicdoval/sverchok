@@ -213,6 +213,36 @@ class _SparseTangent:
         return self.csc_matrix((data, self.indices.copy(), self.indptr.copy()),
                                shape=(self.size, self.size))
 
+    def iterative_direction(self, matrix, gradient, rtol=1e-5, maxiter=300):
+        """Try Jacobi-preconditioned CG, accepting only a checked Newton step.
+
+        Compression can produce an indefinite tangent. CG may then stall or
+        return a non-descent direction; the caller retains direct/L-BFGS fallback.
+        """
+        from scipy.sparse.linalg import cg, LinearOperator
+        diagonal=matrix.diagonal()
+        if (not np.isfinite(diagonal).all() or np.any(diagonal<=0.)):
+            return None
+        inverse=1./diagonal
+        if not np.isfinite(inverse).all():
+            return None
+        preconditioner=LinearOperator(matrix.shape,matvec=lambda x: inverse*x,
+                                      dtype=np.float64)
+        rhs=-gradient
+        try:
+            # SciPy >=1.12 uses rtol; older supported versions use tol.
+            try:
+                step,info=cg(matrix,rhs,M=preconditioner,rtol=rtol,atol=0.,maxiter=maxiter)
+            except TypeError:
+                step,info=cg(matrix,rhs,M=preconditioner,tol=rtol,atol=0.,maxiter=maxiter)
+        except (ValueError,RuntimeError,FloatingPointError):
+            return None
+        if (info!=0 or not np.isfinite(step).all() or np.dot(step,gradient)>=0.):
+            return None
+        error=np.linalg.norm(matrix@step-rhs)
+        target=rtol*np.linalg.norm(rhs)
+        return step if np.isfinite(error) and error<=target*1.01 else None
+
     def direction(self, blocks, gradient):
         if not np.isfinite(blocks).all() or not np.isfinite(gradient).all():
             return None
