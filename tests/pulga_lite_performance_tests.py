@@ -130,3 +130,66 @@ class LitePerformanceTests(unittest.TestCase):
             self.assertTrue(lite._lite_pair_parallel.nopython_signatures)
         finally:
             numba.set_num_threads(original_threads)
+
+
+    @unittest.skipUnless(lite.HAS_NUMBA_LITE,'Numba unavailable')
+    def test_spatial_lite_solver_parity_and_refit(self):
+        rng=np.random.default_rng(42)
+        n=650
+        verts=rng.uniform(0,8,size=(n,3))
+        verts[1]=verts[0]
+        for gates in ((True,False,False),(False,False,True),(True,False,True)):
+            ref,old,old_args=prepare(verts,gates,True,False)
+            ps,new,new_args=prepare(verts,gates,True,jit=True)
+            for step in range(5):
+                ref.r.fill(.03);ps.r.fill(.03)
+                old(old_args);new(new_args)
+                self.assertFalse(getattr(ps,'_lite_spatial_failed',False))
+                self.assertGreater(ps._lite_contact_bvh.base,0)
+                np.testing.assert_allclose(ps.r,ref.r,atol=2e-12,rtol=2e-10)
+                np.testing.assert_allclose(ps.rads,ref.rads,atol=1e-14)
+                np.testing.assert_allclose(ps.mass,ref.mass,atol=1e-14)
+                delta=rng.normal(size=verts.shape)*.02
+                ref.verts+=delta;ps.verts+=delta
+        self.assertTrue(lite._lite_spatial_contacts_jit.nopython_signatures)
+
+    @unittest.skipUnless(lite.HAS_NUMBA_LITE,'Numba unavailable')
+    def test_spatial_selector_dense_and_global_attraction(self):
+        rng=np.random.default_rng(43)
+        verts=rng.uniform(0,.01,size=(512,3))
+        for gates,points in (((True,False,True),verts),((True,True,True),verts*1000)):
+            ps,run,args=prepare(points,gates,False,jit=True)
+            run(args)
+            self.assertFalse(hasattr(ps,'_lite_contact_bvh'))
+
+    @unittest.skipUnless(lite.HAS_NUMBA_LITE,'Numba unavailable')
+    def test_spatial_lite_benchmark(self):
+        rng=np.random.default_rng(84)
+        from sverchok.utils.pulga_contact_bvh import ContactBVHCache
+        for n in (1024,4096,16384):
+            verts=rng.uniform(0,n**(1/3),size=(n,3))
+            radii=rng.uniform(.1,.4,n)
+            mass=np.ones(n)
+            collision=np.array([.01])
+            attraction=np.zeros(1)
+            result=np.empty_like(verts);touch=np.empty(n,dtype=bool)
+            cache=ContactBVHCache()
+            def direct():
+                lite._lite_pair_rows_jit(verts,radii,mass,collision,attraction,0.,
+                                         True,False,True,0,n,result,touch)
+            def spatial():
+                r,t,tree,order,base=lite._lite_spatial_contacts_jit(
+                    verts,radii,collision,True,True,*cache.arguments())
+                cache.update(tree,order,base)
+                return r,t
+            direct()
+            r,t=spatial()
+            np.testing.assert_allclose(r,result,atol=1e-14)
+            np.testing.assert_array_equal(t,touch)
+            times=[]
+            for run in (direct,spatial):
+                samples=[]
+                for _ in range(5):
+                    start=perf_counter();run();samples.append(perf_counter()-start)
+                times.append(float(np.median(samples)))
+            print(f'PULGA lite spatial n={n} direct={times[0]:.6f}s bvh={times[1]:.6f}s speedup={times[0]/times[1]:.3f}x')
