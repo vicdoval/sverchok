@@ -252,17 +252,29 @@ class SelfCollisionPerformanceTests(unittest.TestCase):
         points=np.array([[float(x),float(y),0.] for y in range(64) for x in range(64)])
         eds=np.arange(n).reshape(-1,2)
         velocity=np.zeros_like(points)
-        # Reordering whole vertex coordinates can violently degrade an old tree.
-        # Compare small-motion intervals and occasional changes in spatial order.
-        snapshots=[points + .01*rng.normal(size=points.shape) for _ in range(12)]
         swapped=points.reshape(-1,2,3)[rng.permutation(n//2)].reshape(-1,3)
-        snapshots += [swapped + .01*rng.normal(size=points.shape) for _ in range(12)]
-        caches=[ContactBVHCache(rebuild_interval=16,quality_interval=0),ContactBVHCache()]
-        times=[]
-        for cache in caches:
-            edges.contact_forces(points,velocity,[.1],eds,[1.],[0.],[0.],'NUMBA',True,cache)
-            start=perf_counter()
-            for p in snapshots:
-                edges.contact_forces(p,velocity,[.1],eds,[1.],[0.],[0.],'NUMBA',True,cache)
-            times.append(perf_counter()-start)
-        print(f'PULGA adaptive BVH n={n} fixed={times[0]:.6f}s adaptive={times[1]:.6f}s rebuilds={caches[0].rebuilds}/{caches[1].rebuilds} speedup={times[0]/times[1]:.3f}x')
+        # Compare different deformation timings rather than placing the shock
+        # immediately before the fixed scheduler's scheduled rebuild.
+        scenarios={
+            'small-motion': [points + .01*rng.normal(size=points.shape) for _ in range(72)],
+            'early-shock': [points + .01*rng.normal(size=points.shape) for _ in range(2)]
+                          + [swapped + .01*rng.normal(size=points.shape) for _ in range(30)],
+            'late-shock': [points + .01*rng.normal(size=points.shape) for _ in range(12)]
+                         + [swapped + .01*rng.normal(size=points.shape) for _ in range(12)],
+        }
+        for scenario,snapshots in scenarios.items():
+            timings=[[],[]]
+            rebuilds=[]
+            for repetition in range(3):
+                for i in ((0,1) if repetition%2==0 else (1,0)):
+                    cache=(ContactBVHCache(rebuild_interval=16,quality_interval=0)
+                           if i==0 else ContactBVHCache())
+                    edges.contact_forces(points,velocity,[.1],eds,[1.],[0.],[0.],'NUMBA',True,cache)
+                    start=perf_counter()
+                    for p in snapshots:
+                        edges.contact_forces(p,velocity,[.1],eds,[1.],[0.],[0.],'NUMBA',True,cache)
+                    timings[i].append(perf_counter()-start)
+                    if repetition==0:
+                        rebuilds.append(cache.rebuilds)
+            fixed,adaptive=map(np.median,timings)
+            print(f'PULGA adaptive BVH scenario={scenario} n={n} fixed={fixed:.6f}s adaptive={adaptive:.6f}s rebuilds={rebuilds} speedup={fixed/adaptive:.3f}x')
