@@ -61,7 +61,7 @@ class MeshTransportBasicGeneratorTests(EmptyTreeTestCase):
         node = self.make('SvCircleNode',names)
         for angle in (90,360):
             node.degr_ = angle
-            for mode in (0,1):
+            for mode in (False,True):
                 node.mode_ = mode
                 self.verify(node,names)
 

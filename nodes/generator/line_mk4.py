@@ -351,9 +351,9 @@ class SvLineNodeMK4(SvMeshTransportMixin, SverchCustomTreeNode, bpy.types.Node):
             out = [(ar.tolist(), edges) for ar, edges in out]
         if out:
             vertices, edges = zip(*out)
-        else:
-            vertices, edges = (), ()
-        self.publish_geometry(vertices, edges, None)
+            self.publish_geometry(vertices, edges, None)
+        elif self.mesh_output_linked():
+            self.outputs['Mesh'].sv_set([])
 
 
 def register():
