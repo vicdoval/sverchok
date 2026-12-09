@@ -106,3 +106,40 @@ class InflatePerformanceTests(unittest.TestCase):
             self.assertTrue(core._inflate_parallel.nopython_signatures)
         finally:
             numba.set_num_threads(original)
+
+
+    @unittest.skipUnless(core.HAS_NUMBA_INFLATE,'Numba unavailable')
+    def test_inflate_automatic_parallel_selection(self):
+        numba=core.numba
+        original=numba.get_num_threads()
+        if original<2:
+            self.skipTest('Multiple threads unavailable')
+        try:
+            numba.set_num_threads(min(4,original))
+            n=64
+            vertices=np.array([[float(x),float(y),.1*np.sin(x+y)]
+                               for y in range(n+1) for x in range(n+1)])
+            polys=[[y*(n+1)+x,y*(n+1)+x+1,(y+1)*(n+1)+x+1,(y+1)*(n+1)+x]
+                   for y in range(n) for x in range(n)]
+            force=core.SvInflateForce(polys,[.2],use_numba=True)
+            ps=system(vertices,[force])
+            ps.force_resultant.fill(.25)
+            reference=ps.force_resultant.copy()
+            args=(ps.verts,force.corners,force.offsets,force._magnitude,
+                  force.targets,force.face_ids,reference)
+            core._inflate_numba(*args)
+            force.add(ps)
+            self.assertTrue(force._parallel_ready)
+            np.testing.assert_array_equal(ps.force_resultant,reference)
+            adjacency=force._vertex_adjacency
+            core._inflate_numba(*args)
+            force.add(ps)
+            self.assertIs(force._vertex_adjacency,adjacency)
+            np.testing.assert_array_equal(ps.force_resultant,reference)
+            numba.set_num_threads(1)
+            core._inflate_numba(*args)
+            force.add(ps)
+            self.assertTrue(force._serial_ready)
+            np.testing.assert_array_equal(ps.force_resultant,reference)
+        finally:
+            numba.set_num_threads(original)
