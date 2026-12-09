@@ -21,6 +21,7 @@ from bpy.props import IntProperty, FloatProperty, EnumProperty, BoolVectorProper
 from mathutils import Matrix
 import numpy as np
 
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_output_mode_property
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode, list_match_func, list_match_modes
 from sverchok.utils.modules.matrix_utils import matrix_apply_np
@@ -243,7 +244,7 @@ def make_edg_pol(x_verts, y_verts, z_verts, flags):
 
 socket_names = ['Vertices', 'Edges', 'Polygons']
 
-class SvBoxNodeMk2(SverchCustomTreeNode, bpy.types.Node):
+class SvBoxNodeMk2(SvMeshTransportMixin, SverchCustomTreeNode, bpy.types.Node):
     """
     Triggers: Box
     Tooltip: Generate a Box primitive. [default]\n\tOrigin: Center/Bottom/Corner, [Center]\n\tSize: (float). Num or List of float, [1.0] \n\tDivisions: X / Y / Z (int), [1]\n\tMatrix Transform
@@ -312,6 +313,9 @@ class SvBoxNodeMk2(SverchCustomTreeNode, bpy.types.Node):
         default=(False, False, False),
         size=3, update=updateNode)
 
+    mesh_component_outputs = ('Vers', 'Edgs', 'Pols')
+    mesh_output_mode: mesh_output_mode_property()
+
     def sv_init(self, context):
         self.inputs.new('SvStringsSocket', "Size").prop_name = 'Size'
         self.inputs.new('SvStringsSocket', "Divx").prop_name = 'Divx'
@@ -321,11 +325,13 @@ class SvBoxNodeMk2(SverchCustomTreeNode, bpy.types.Node):
         self.outputs.new('SvVerticesSocket', "Vers").description = "Box vertices"
         self.outputs.new('SvStringsSocket', "Edgs")
         self.outputs.new('SvStringsSocket', "Pols")
+        self.init_mesh_output()
 
     def draw_buttons(self, context, layout):
         layout.prop(self, "origin", expand=False)
 
     def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
         '''draw buttons on the N-panel'''
         layout.prop(self, "origin", expand=True)
         layout.label(text="Simplify Output:")
@@ -376,7 +382,8 @@ class SvBoxNodeMk2(SverchCustomTreeNode, bpy.types.Node):
         data_in = self.get_data()
 
         verts_out, edges_out, pols_out = [], [], []
-        flags = [s.is_linked for s in outputs]
+        flags = [self.mesh_output_linked() or outputs[name].is_linked
+                 for name in self.mesh_component_outputs]
         output_numpy = [b for b in self.out_np]
 
         for params in zip(*data_in):
@@ -401,9 +408,7 @@ class SvBoxNodeMk2(SverchCustomTreeNode, bpy.types.Node):
                     [verts_out, edges_out, pols_out])
 
 
-        outputs['Vers'].sv_set(verts_out)
-        outputs['Edgs'].sv_set(edges_out)
-        outputs['Pols'].sv_set(pols_out)
+        self.publish_geometry(verts_out, edges_out, pols_out)
 
 
 def register():

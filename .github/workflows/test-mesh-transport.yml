@@ -89,6 +89,11 @@ jobs:
       env:
         BLENDER: ./installation/blender/blender-softwaregl
 
+    - name: Mesh transport basic generator tests
+      run: bash ./run_tests.sh mesh_transport_basic_generator_tests.py
+      env:
+        BLENDER: ./installation/blender/blender-softwaregl
+
     - name: Mesh transport benchmarks
       run: |
         rm -f mesh_transport_benchmark.csv
