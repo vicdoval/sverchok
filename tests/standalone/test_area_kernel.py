@@ -181,3 +181,30 @@ class GeneralPolygonTests(unittest.TestCase):
             self.assertEqual(result,ak.group_areas(expected,ids))
             self.assertEqual(ak.grouped_areas_from_polygons(verts,faces,[],False)[1],[])
             self.assertEqual(ak.grouped_areas_from_polygons(verts,faces,[],True),([],[]))
+
+
+    def test_batched_ngons_match_scalar(self):
+        v = np.array([[0,0,0],[3,0,0],[3,3,0],[1,1,0],[0,3,0],
+                      [1,1,0.5],[1,0,0],[2,0,0],[3,0,0],[4,0,0]],
+                     dtype=np.float32)
+        f = np.tile([[0,1,2,3,4],[0,1,2,5,4],[0,6,7,8,9],
+                     [4,3,2,1,0],[0,1,2,3,0]],(40,1))
+        expected = ak.scalar_areas(v,f)
+        for verts,faces in ((v,f),(v.tolist(),f.tolist()),(v,f.tolist())):
+            with patch.object(ak,'numpy_ngons',wraps=ak.numpy_ngons) as batch:
+                np.testing.assert_allclose(ak.areas_from_polygons(verts,faces),
+                                           expected,rtol=1e-7,atol=1e-8)
+                self.assertTrue(batch.called)
+        mixed = f.tolist() + [[0,1,2],[0,1,2,3]]*100
+        np.testing.assert_allclose(ak.areas_from_polygons(v,mixed),
+                                   ak.scalar_areas(v,mixed),rtol=2e-6,atol=1e-7)
+
+    def test_batched_ngon_bounds_and_nonfinite(self):
+        v = np.eye(3,dtype=np.float32)
+        for bad in (np.tile([[0,1,2,0,3]],(64,1)),
+                    np.tile(np.array([[0,1,2,0,2**64-1]],dtype=np.uint64),(64,1))):
+            with self.assertRaises(IndexError):
+                ak.areas_from_polygons(v,bad)
+        v[0,0] = np.nan
+        with self.assertRaises(ValueError):
+            ak.areas_from_polygons(v,np.tile([[0,1,2,0,1]],(64,1)))

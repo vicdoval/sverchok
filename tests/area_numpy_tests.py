@@ -76,6 +76,45 @@ class AreaKernelTests(unittest.TestCase):
         self.assertGreater(new,0)
 
 
+    def test_warped_ngon_compatibility_sample(self):
+        rng = np.random.default_rng(2026)
+        for kind in ('convex','concave'):
+            errors = []
+            for sides in (5,8,12,24):
+                angles = np.arange(sides)*2*np.pi/sides
+                for _ in range(20):
+                    radius = np.ones(sides) if kind == 'convex' else np.where(
+                        np.arange(sides)%2,0.45,1.0)
+                    v = np.column_stack((radius*np.cos(angles),radius*np.sin(angles),
+                                         rng.uniform(-0.2,0.2,sides)))
+                    f = [list(range(sides))]
+                    old = legacy_reference(v,f)[0]
+                    new = ak.areas_from_polygons(v,f)[0]
+                    errors.append(abs(new-old)/old)
+                    self.assertGreater(new,0)
+            print('AREA_WARPED_SAMPLE',kind,len(errors),
+                  'median',float(np.median(errors)),'max',max(errors),
+                  'within_1pct',sum(e<=0.01 for e in errors),flush=True)
+
+    def test_legacy_performance_report(self):
+        from statistics import median
+        from time import perf_counter
+        rng = np.random.default_rng(2026)
+        for count in (32,1024,65536):
+            v = rng.random((count*2,3)).tolist()
+            for sides in (3,4):
+                f = rng.integers(0,len(v),size=(count,sides)).tolist()
+                times = [[],[]]
+                for i in range(5):
+                    for j in ((0,1) if i%2 else (1,0)):
+                        start = perf_counter()
+                        result = (legacy_reference,ak.areas_from_polygons)[j](v,f)
+                        elapsed = (perf_counter()-start)*1000
+                        if i:
+                            times[j].append(elapsed)
+                print('AREA_LEGACY_PERF',sides,count,*map(median,times),flush=True)
+
+
 class AreaNodeTests(EmptyTreeTestCase):
     def test_groups_and_ungrouped(self):
         self.tree.sv_process = False

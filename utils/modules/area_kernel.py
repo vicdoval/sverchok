@@ -216,7 +216,9 @@ def scalar_face_area(verts, face):
     size = len(face)
     if size < 3:
         return 0.0
-    a, b, c = (_point(verts, face[i]) for i in range(3))
+    a = _point(verts, face[0])
+    b = _point(verts, face[1])
+    c = _point(verts, face[2])
     if size == 3:
         return triangle_area(a,b,c)
     if size == 4:
@@ -229,6 +231,42 @@ def scalar_areas(verts, polygons):
     return [scalar_face_area(verts, face) for face in polygons]
 
 
+def numpy_ngons(vertices, faces):
+    """Batch simple planar ngons; retain scalar triangulation for warped faces."""
+    if faces.size and faces.dtype.kind == 'u' and int(faces.max()) >= len(vertices):
+        raise IndexError("face index out of bounds")
+    result = np.empty(len(faces), dtype=np.float64)
+    # Bound gathered coordinates and float64 intermediates by corner count.
+    chunk = max(1, 65536 // faces.shape[1])
+    for start in range(0, len(faces), chunk):
+        block = faces[start:start + chunk]
+        q = vertices[block].astype(np.float64)
+        q -= q[:, :1].copy()
+        normal = np.cross(q[:, :-1], q[:, 1:]).sum(axis=1)
+        magnitude = np.linalg.norm(normal, axis=1)
+        scale = np.linalg.norm(q, axis=2).max(axis=1)
+        deviation = np.abs(np.einsum('fvi,fi->fv', q, normal)).max(axis=1)
+        planar = (np.isfinite(q).all(axis=(1, 2))
+                  & (magnitude > 1e-14 * scale * scale)
+                  & (deviation <= 1e-7 * scale * magnitude))
+        values = 0.5 * magnitude
+        for i in np.flatnonzero(~planar):
+            values[i] = scalar_face_area(vertices, block[i])
+        result[start:start + len(block)] = values
+    return result
+
+
+def _batch_buffers(vertices, faces, size):
+    try:
+        indices = np.asarray(faces)
+    except (ValueError, TypeError):
+        return None
+    if (indices.ndim != 2 or indices.shape[1] != size
+            or indices.dtype.kind not in 'iu'):
+        return None
+    return vertices, indices
+
+
 def areas_from_polygons(verts, polygons, sum_faces=False):
     """Areas of simple polygons, with original ordering and list/sum contract."""
     if not isinstance(polygons, (list, tuple, np.ndarray)):
@@ -236,26 +274,45 @@ def areas_from_polygons(verts, polygons, sum_faces=False):
     data = prepare_auto_dense(verts, polygons)
     if data is not None:
         areas = auto_dense(*data).tolist()
-    elif len(polygons) < 128:
+    elif len(polygons) < 64:
         areas = scalar_areas(verts, polygons)
     else:
-        # Batch mixed topology by arity, preserving original face positions.
-        areas = [0.0] * len(polygons)
-        batches = {3: [], 4: []}
-        for pos, face in enumerate(polygons):
-            size = len(face)
-            if size in batches:
-                batches[size].append((pos, face))
-            elif size > 4:
-                areas[pos] = scalar_face_area(verts, face)
-        for batch in batches.values():
-            if not batch:
-                continue
-            positions, faces = zip(*batch)
-            data = prepare_auto_dense(verts, faces)
-            values = auto_dense(*data).tolist() if data is not None else scalar_areas(verts, faces)
-            for pos, value in zip(positions, values):
-                areas[pos] = value
+        # Keep one shared float32 vertex pool for every eligible face arity.
+        # Uniform ngon arrays do not need an intermediate Python face list.
+        dense_vertices = None
+        if isinstance(verts, np.ndarray) or len(verts) <= 8 * len(polygons):
+            try:
+                candidate = np.asarray(verts, dtype=np.float32)
+            except (TypeError, ValueError, OverflowError):
+                candidate = None
+            if candidate is not None and candidate.ndim == 2 and candidate.shape[1] == 3:
+                dense_vertices = candidate
+        if (dense_vertices is not None and isinstance(polygons, np.ndarray)
+                and polygons.ndim == 2 and polygons.shape[1] > 4
+                and polygons.dtype.kind in 'iu'):
+            areas = numpy_ngons(dense_vertices, polygons).tolist()
+        else:
+            areas = [0.0] * len(polygons)
+            batches = {}
+            for pos, face in enumerate(polygons):
+                size = len(face)
+                if size >= 3:
+                    positions, faces = batches.setdefault(size, ([], []))
+                    positions.append(pos)
+                    faces.append(face)
+            for size, (positions, faces) in batches.items():
+                threshold = 64 if size > 4 or isinstance(verts, np.ndarray) else 128
+                buffers = (_batch_buffers(dense_vertices, faces, size)
+                           if dense_vertices is not None and len(faces) >= threshold
+                           else None)
+                if buffers is None:
+                    values = scalar_areas(verts, faces)
+                elif size <= 4:
+                    values = auto_dense(*buffers).tolist()
+                else:
+                    values = numpy_ngons(*buffers).tolist()
+                for pos, value in zip(positions, values):
+                    areas[pos] = value
     return [sum(areas)] if sum_faces else areas
 
 

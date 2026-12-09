@@ -30,3 +30,5 @@ Run the additional general topology benchmark:
 ```sh
 PYTHONPATH=utils/modules python tests/benchmark_area_general.py
 ```
+
+Large mixed batches reuse one float32 vertex pool. Planar ngons are batched by arity, with bounded corner-count chunks and scalar fallback for warped or degenerate faces.

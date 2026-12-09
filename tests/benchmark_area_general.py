@@ -33,9 +33,18 @@ def main():
         radii=np.where(np.arange(sides)%2,0.5,1.0)
         v=np.column_stack((radii*np.cos(angles),radii*np.sin(angles),np.zeros(sides)))
         faces=[list(range(sides))]*1000
-        start=perf_counter()
-        values=ak.areas_from_polygons(v,faces)
-        print('AREA_NGON',sides,len(faces),round((perf_counter()-start)*1000,4),values[0],flush=True)
+        expected = ak.scalar_areas(v,faces)
+        for layout,fs in (('lists',faces),('arrays',np.asarray(faces))):
+            for name,fn in (('scalar',ak.scalar_areas),('auto',ak.areas_from_polygons)):
+                times=[]
+                for i in range(4):
+                    start=perf_counter()
+                    values=fn(v,fs)
+                    elapsed=(perf_counter()-start)*1000
+                    if i:
+                        times.append(elapsed)
+                    np.testing.assert_allclose(values,expected,rtol=2e-6,atol=1e-7)
+                print('AREA_NGON',sides,len(faces),layout,name,round(median(times),4),flush=True)
 
 
 if __name__ == '__main__':
