@@ -143,5 +143,7 @@ def sweep_area(points):
         from .area_ngon import triangle_area
     else:
         from area_ngon import triangle_area
-    v=np.asarray(points,dtype=np.float32).tolist()
-    return sum(triangle_area(*(v[i] for i in tri)) for tri in sweep_triangles(v))
+    coords = np.asarray(points, dtype=np.float32)
+    triangles = sweep_triangles(coords)
+    v = coords.tolist()
+    return sum(triangle_area(*(v[i] for i in tri)) for tri in triangles)

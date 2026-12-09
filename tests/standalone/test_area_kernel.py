@@ -243,3 +243,12 @@ class GeneralPolygonTests(unittest.TestCase):
                     expected += tri(0,2,3)
                 np.testing.assert_allclose(ak.numpy_dense(v,f),expected,
                                            rtol=2e-6,atol=1e-7)
+
+
+    def test_warped_batch_reuses_quantized_vertices(self):
+        v = np.array([[0,0,0],[3,0,0],[3,3,0],[1,1,.5],[0,3,0]],dtype=np.float32)
+        f = np.tile([[0,1,2,3,4]],(128,1))
+        expected = ak.scalar_areas(v,f)
+        with patch.object(ak,'scalar_face_area',side_effect=AssertionError('redundant conversion')):
+            np.testing.assert_allclose(ak.areas_from_polygons(v,f),expected,
+                                       rtol=2e-6,atol=1e-7)

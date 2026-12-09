@@ -290,7 +290,8 @@ def numpy_ngons(vertices, faces):
                   & (deviation <= 1e-7 * scale * magnitude))
         values = 0.5 * magnitude
         for i in np.flatnonzero(~planar):
-            values[i] = scalar_face_area(vertices, block[i])
+            # The dense pool already contains quantized float32 coordinates.
+            values[i] = ngon_area(vertices[block[i]].tolist())
         result[start:start + len(block)] = values
     return result
 
