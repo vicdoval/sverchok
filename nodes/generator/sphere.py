@@ -11,6 +11,8 @@ from math import sin, cos, radians
 import bpy
 from bpy.props import IntProperty, FloatProperty, BoolProperty, EnumProperty
 
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_output_mode_property
+from sverchok.utils.mesh.mesh_transport import compose_meshes
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode, list_match_modes, list_match_func
 from sverchok.utils.decorators_compilation import jit, njit
@@ -129,7 +131,7 @@ def sphere_faces(U, V):
     _list_faces.extend( _arr_faces_top_bottom )
     return _list_faces
 
-class SphereNode(SverchCustomTreeNode, bpy.types.Node):
+class SphereNode(SvMeshTransportMixin, SverchCustomTreeNode, bpy.types.Node):
     '''UV Sphere. [default]
     Radius: [1.0]
     U, min 3: [24]
@@ -160,6 +162,9 @@ class SphereNode(SverchCustomTreeNode, bpy.types.Node):
         items=list_match_modes, default="REPEAT",
         update=updateNode)
 
+    mesh_component_outputs = ('Vertices', 'Edges', 'Polygons')
+    mesh_output_mode: mesh_output_mode_property()
+
     def sv_init(self, context):
         self.inputs.new('SvStringsSocket', "Radius").prop_name = 'rad_'
         self.inputs.new('SvStringsSocket', "U").prop_name = 'U_'
@@ -168,11 +173,13 @@ class SphereNode(SverchCustomTreeNode, bpy.types.Node):
         self.outputs.new('SvVerticesSocket', "Vertices")
         self.outputs.new('SvStringsSocket', "Edges")
         self.outputs.new('SvStringsSocket', "Polygons")
+        self.init_mesh_output()
 
     def draw_buttons(self, context, layout):
         layout.prop(self, "Separate", text="Separate")
         
     def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
         layout.prop(self, "Separate", text="Separate")
         layout.prop(self, "list_match")
 
@@ -186,6 +193,23 @@ class SphereNode(SverchCustomTreeNode, bpy.types.Node):
         V = [max(int(v), 3) for v in self.inputs['V'].sv_get()[0]]
 
         params = list_match_func[self.list_match]([U, V, Radius])
+
+        # Mesh uses the existing combined vertex kernel: the legacy Separate
+        # coordinates are UV rows, whereas edges and faces use global indices.
+        if self.mesh_output_linked():
+            verts = [sphere_verts(u, v, r, False) for u, v, r in zip(*params)]
+            edges = [sphere_edges(u, v) for u, v, r in zip(*params)]
+            faces = [sphere_faces(u, v) for u, v, r in zip(*params)]
+            self.outputs['Mesh'].sv_set(compose_meshes(verts, edges, faces))
+            if self.outputs['Vertices'].is_linked:
+                if self.Separate:
+                    verts = [sphere_verts(u, v, r, True) for u, v, r in zip(*params)]
+                self.outputs['Vertices'].sv_set(verts)
+            if self.outputs['Edges'].is_linked:
+                self.outputs['Edges'].sv_set(edges)
+            if self.outputs['Polygons'].is_linked:
+                self.outputs['Polygons'].sv_set(faces)
+            return
 
         # outputs
         if self.outputs['Vertices'].is_linked:
