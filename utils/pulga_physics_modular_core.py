@@ -1861,11 +1861,10 @@ class SvObstaclesBVHForce():
         ps.force_resultant[mask] = reflect(ps.force_resultant[mask], self.normals[mask]) * self.absorption
 
 
-def _inflate_faces(verts, corners, offsets, magnitude, targets, face_ids, resultant):
+def _inflate_face_rows(verts, corners, offsets, magnitude, contributions, first, last):
     # Preserve the historical area convention: project onto the already
     # magnitude-scaled normal, and round each cross product to float32.
-    contributions = np.empty((len(offsets)-1,3),dtype=np.float64)
-    for i in range(len(offsets)-1):
+    for i in range(first,last):
         start,end = offsets[i],offsets[i+1]
         a,b,c = corners[start],corners[start+1],corners[start+2]
         x,y,z = verts[b,0]-verts[a,0],verts[b,1]-verts[a,1],verts[b,2]-verts[a,2]
@@ -1886,6 +1885,11 @@ def _inflate_faces(verts, corners, offsets, magnitude, targets, face_ids, result
         contributions[i,0]=nx*area
         contributions[i,1]=ny*area
         contributions[i,2]=nz*area
+
+
+def _inflate_faces(verts, corners, offsets, magnitude, targets, face_ids, resultant):
+    contributions = np.empty((len(offsets)-1,3),dtype=np.float64)
+    _inflate_face_rows(verts,corners,offsets,magnitude,contributions,0,len(contributions))
     # The reference visits all faces for corner 0, then corner 1, etc.
     for j in range(len(targets)):
         target,face=targets[j],face_ids[j]
@@ -1893,10 +1897,38 @@ def _inflate_faces(verts, corners, offsets, magnitude, targets, face_ids, result
             resultant[target,axis]+=contributions[face,axis]
 
 
-_inflate_numba = None
+_inflate_numba = _inflate_parallel = None
 if numba is not None and not numba.config.DISABLE_JIT:
+    _inflate_face_rows = numba.extending.register_jitable(_inflate_face_rows)
     _inflate_numba = numba.njit(cache=True,boundscheck=True,error_model="numpy")(_inflate_faces)
+
+    @numba.njit(cache=True,parallel=True,boundscheck=True,error_model="numpy")
+    def _inflate_parallel(verts,corners,offsets,magnitude,vertex_offsets,vertex_faces,resultant):
+        # Distinct face contributions, then distinct vertex rows. The order
+        # of additions within each vertex is unchanged from the serial path.
+        contributions=np.empty((len(offsets)-1,3),dtype=np.float64)
+        block_size=128
+        for block in numba.prange((len(contributions)+block_size-1)//block_size):
+            first=block*block_size
+            _inflate_face_rows(verts,corners,offsets,magnitude,contributions,
+                               first,min(first+block_size,len(contributions)))
+        for i in numba.prange(len(resultant)):
+            for j in range(vertex_offsets[i],vertex_offsets[i+1]):
+                face=vertex_faces[j]
+                for axis in range(3):
+                    resultant[i,axis]+=contributions[face,axis]
+
 HAS_NUMBA_INFLATE = _inflate_numba is not None
+
+
+def _inflate_vertex_adjacency(targets,face_ids,count):
+    """Stable grouping retains the reference scatter order for each vertex."""
+    if np.any(targets < -count) or np.any(targets >= count):
+        raise IndexError("Inflate Force vertex index out of range")
+    ids=np.where(targets<0,targets+count,targets)
+    order=np.argsort(ids,kind='stable')
+    offsets=np.r_[0,np.cumsum(np.bincount(ids,minlength=count),dtype=np.intp)]
+    return offsets,face_ids[order]
 
 
 class SvInflateForce():
