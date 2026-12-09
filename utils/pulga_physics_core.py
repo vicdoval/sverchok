@@ -515,6 +515,84 @@ def calc_rest_length(np_verts, np_springs):
     return dist_rest
 
 
+def _lite_springs_loop(verts, edges, rest, stiffness, result, contributions):
+    for i in range(len(edges)):
+        a,b = edges[i,0],edges[i,1]
+        x,y,z = verts[a,0]-verts[b,0],verts[a,1]-verts[b,1],verts[a,2]-verts[b,2]
+        length = np.sqrt(x*x+y*y+z*z)
+        extension = length-rest[0 if len(rest)==1 else i]
+        denominator = length if length != 0. else 1.
+        k = stiffness[0 if len(stiffness)==1 else i]
+        for axis in range(3):
+            component = x if axis==0 else y if axis==1 else z
+            value = (component/denominator)*extension*k
+            result[a,axis] -= value
+            contributions[i,axis] = value
+    for i in range(len(edges)):
+        for axis in range(3):
+            result[edges[i,1],axis] += contributions[i,axis]
+
+
+def _lite_drag_loop(velocity, magnitude, surface, radii, use_grow, result):
+    for i in range(len(velocity)):
+        x,y,z = velocity[i,0],velocity[i,1],velocity[i,2]
+        speed = np.sqrt(x*x+y*y+z*z)
+        if speed == 0.:
+            speed = 1.
+        strength = magnitude[0 if len(magnitude)==1 else i]
+        area = radii[i]**2 if use_grow else surface[i]
+        for axis in range(3):
+            result[i,axis] += (-velocity[i,axis]/speed)*strength*speed*area
+
+
+def _lite_integrate_loop(verts, velocity, result, mass, limit, use_limit):
+    for i in range(len(verts)):
+        x = velocity[i,0]+result[i,0]/mass[i]
+        y = velocity[i,1]+result[i,1]/mass[i]
+        z = velocity[i,2]+result[i,2]/mass[i]
+        if use_limit:
+            speed = np.sqrt(x*x+y*y+z*z)
+            if speed > limit:
+                x,y,z = x/speed*limit,y/speed*limit,z/speed*limit
+        velocity[i,0],velocity[i,1],velocity[i,2] = x,y,z
+        verts[i,0]+=x
+        verts[i,1]+=y
+        verts[i,2]+=z
+        result[i,0]=result[i,1]=result[i,2]=0.
+
+
+_lite_springs_jit = _lite_drag_jit = _lite_integrate_jit = None
+if HAS_NUMBA_LITE:
+    _lite_springs_jit = numba.njit(cache=True,boundscheck=True,error_model="numpy")(_lite_springs_loop)
+    _lite_drag_jit = numba.njit(cache=True,boundscheck=True,error_model="numpy")(_lite_drag_loop)
+    _lite_integrate_jit = numba.njit(cache=True,boundscheck=True,error_model="numpy")(_lite_integrate_loop)
+
+
+def _lite_kernel_ready(ps, name, kernel, args):
+    # Compile before mutating state; a runtime failure is not retried.
+    if not ps.use_numba or kernel is None or name in ps._local_jit_failed:
+        return False
+    signature = tuple(numba.typeof(arg) for arg in args)
+    if signature not in kernel.signatures:
+        try:
+            kernel.compile(signature)
+        except numba.core.errors.NumbaError as error:
+            ps._local_jit_failed.add(name)
+            warnings.warn(f"Pulga Lite {name} JIT failed; using NumPy: {error}",
+                          RuntimeWarning,stacklevel=2)
+            return False
+    return True
+
+
+def _lite_float64_vectors(ps, *arrays):
+    return all(a.shape==(ps.v_len,3) and a.dtype==np.float64 for a in arrays)
+
+
+def _lite_real_vector(value, count):
+    return (value.ndim==1 and value.size in (1,count)
+            and value.dtype.kind in "bifu" and value.dtype.itemsize<=8)
+
+
 def spring_setup(ps, dicti, forces_composite):
     '''prepare spring system and data'''
     local_func, local_gates, local_params = dicti
@@ -537,6 +615,21 @@ def spring_setup(ps, dicti, forces_composite):
 def spring_force(spring_params):
     '''apply spring forces related to edges resistance'''
     ps, np_springs, dist_rest, spring_k = spring_params
+
+    if (ps.use_numba and _lite_springs_jit is not None
+            and _lite_float64_vectors(ps,ps.verts,ps.r)
+            and np_springs.ndim==2 and np_springs.shape[1]==2
+            and np_springs.dtype.kind in "iu"):
+        rest=np.asarray(dist_rest)
+        if (_lite_real_vector(rest,len(np_springs))
+                and _lite_real_vector(spring_k,len(np_springs))):
+            result=np.zeros_like(ps.r)
+            contributions=np.empty((len(np_springs),3),dtype=np.float64)
+            args=(ps.verts,np_springs,rest,spring_k,result,contributions)
+            if _lite_kernel_ready(ps,'springs',_lite_springs_jit,args):
+                _lite_springs_jit(*args)
+                ps.r+=result
+                return
 
     pairs = ps.verts[np_springs, :]
     dif_v = pairs[:, 0, :] - pairs[:, 1, :]
@@ -646,6 +739,20 @@ def drag_setup(ps, dicti, forces_composite):
 def drag_force_apply(params):
     '''apply drag force (resistance from environment)'''
     ps, use_grow, drag_mag, surf = params
+    if (ps.use_numba and _lite_drag_jit is not None
+            and _lite_float64_vectors(ps,ps.vel,ps.r)
+            and ps.r.flags.writeable and not np.may_share_memory(ps.vel,ps.r)
+            and drag_mag.ndim==2 and drag_mag.shape[1]==1
+            and _lite_real_vector(drag_mag[:,0],ps.v_len)
+            and surf.shape==(ps.v_len,) and ps.rads.shape==(ps.v_len,)
+            and surf.dtype==ps.rads.dtype==np.float64
+            and not np.may_share_memory(ps.r,surf)
+            and not np.may_share_memory(ps.r,ps.rads)
+            and not np.may_share_memory(ps.r,drag_mag)):
+        args=(ps.vel,drag_mag[:,0],surf,ps.rads,use_grow,ps.r)
+        if _lite_kernel_ready(ps,'drag',_lite_drag_jit,args):
+            _lite_drag_jit(*args)
+            return
     vel_mag = np.linalg.norm(ps.vel, axis=1)
     vel_mag_zero = vel_mag == 0
     vel_mag[vel_mag_zero] = 1
@@ -902,6 +1009,7 @@ class PulgaSystem():
         self.params = {}
         self.use_numba = use_numba
         self._lite_jit_failed = False
+        self._local_jit_failed = set()
         self.main_setup(init_params)
         self.mass = self.density * np.power(self.rads, 3)
         self.random_v = []
@@ -958,6 +1066,19 @@ class PulgaSystem():
 
     def apply_forces(self):
         '''resultant --> acceleration --> speed --> position'''
+        max_vel = self.params['max_vel']
+        if (self.use_numba and _lite_integrate_jit is not None
+                and _lite_float64_vectors(self,self.verts,self.vel,self.r)
+                and all(a.flags.writeable for a in (self.verts,self.vel,self.r))
+                and self.mass.shape==(self.v_len,) and self.mass.dtype==np.float64
+                and max_vel.shape==(1,) and _lite_real_vector(max_vel,1)
+                and not any(np.may_share_memory(a,b) for a,b in
+                            ((self.verts,self.vel),(self.verts,self.r),(self.vel,self.r),
+                             (self.verts,self.mass),(self.vel,self.mass),(self.r,self.mass)))):
+            args=(self.verts,self.vel,self.r,self.mass,float(max_vel[0]),bool(np.any(max_vel)))
+            if _lite_kernel_ready(self,'integration',_lite_integrate_jit,args):
+                _lite_integrate_jit(*args)
+                return
         acc = self.r / self.mass[:, np.newaxis]
         self.vel += acc
 
