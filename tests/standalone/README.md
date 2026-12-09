@@ -16,11 +16,17 @@ and array/list output. To measure process peak memory, run one backend at a time
 with `/usr/bin/time -v` on Linux. That figure includes Python, NumPy, Numba,
 reference results and benchmark data, not just kernel temporaries.
 
-The standalone kernel supports dense triangles and quads. N-gons, irregular
-topologies and the original fast mathutils list path remain in the Sverchok
-adapter for backwards compatibility. Tests in `tests/area_numpy_tests.py`
-are integration/legacy parity checks only. Auto dispatch avoids the Numba import until 5 million dense faces have been
-processed cumulatively, then permits a cached or cold specialization. Warm
-parallel execution requires at least 4096 faces and 1024 faces per configured
-thread. It never changes global Numba thread settings. The adapter also
-allows dense face lists with NumPy vertices from 64 faces.
+The general entry point `areas_from_polygons` supports triangle/quad lists and
+arrays, mixed face sizes, and simple ngons. Planar ngons use the oriented
+area vector; warped ngons use deterministic dominant-axis triangulation.
+The latter need not reproduce Blender's triangulation. Self-intersections
+and holes are outside the contract. The strict `dense_areas` entry point
+continues to expose individual dense backends. Auto dispatch amortizes JIT
+over 5 million faces; Numba is optional. Blender is only used in the separate
+integration and legacy-comparison tests, not in any area calculation.
+
+Run the additional general topology benchmark:
+
+```sh
+PYTHONPATH=utils/modules python tests/benchmark_area_general.py
+```

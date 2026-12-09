@@ -1,11 +1,20 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Standalone triangle/quad area kernels; requires only NumPy.
+"""Standalone polygon area kernels; requires only NumPy.
 
 Numba is optional and selected lazily for sufficiently large workloads. No Blender
 or Sverchok imports are needed. Quads use the historical fixed diagonal 0-2.
 """
 import warnings
+from operator import index
+from struct import Struct
 import numpy as np
+
+if __package__:
+    from .area_ngon import triangle_area, ngon_area
+else:
+    from area_ngon import triangle_area, ngon_area
+
+_FLOAT3 = Struct('=fff')
 
 COLD_WORK = 5_000_000  # accumulated face count before attempting JIT
 PARALLEL_MIN = 4096
@@ -16,19 +25,25 @@ _auto_disabled = False
 
 def can_vectorize_areas(verts, polygons):
     """Cheap candidate check; ragged face lists are checked on conversion."""
-    if not (isinstance(verts, np.ndarray) and verts.ndim == 2
-            and verts.shape[1] == 3 and verts.dtype.kind in 'fiu'):
-        return False
+    if isinstance(verts, np.ndarray):
+        if verts.ndim != 2 or verts.shape[1] != 3 or verts.dtype.kind not in 'fiu':
+            return False
+        threshold = 32 if isinstance(polygons, np.ndarray) else 64
+    else:
+        # Conversion of a very large unused vertex pool can dominate.
+        threshold = 128
+        if not isinstance(verts, (list, tuple)) or len(verts) > 8 * len(polygons):
+            return False
     if isinstance(polygons, np.ndarray):
         return (polygons.ndim == 2 and polygons.shape[1] in (3, 4)
-                and polygons.dtype.kind in 'iu' and len(polygons) >= 32)
-    return (isinstance(polygons, (list, tuple)) and len(polygons) >= 64
+                and polygons.dtype.kind in 'iu' and len(polygons) >= threshold)
+    return (isinstance(polygons, (list, tuple)) and len(polygons) >= threshold
             and isinstance(polygons[0], (list, tuple, np.ndarray))
             and len(polygons[0]) in (3, 4))
 
 
 def prepare_auto_dense(verts, polygons):
-    """Avoid converting conventional vertex lists and small meshes."""
+    """Avoid converting small meshes or very large unused vertex pools."""
     return prepare_dense(verts, polygons) if can_vectorize_areas(verts, polygons) else None
 
 
@@ -187,3 +202,66 @@ def dense_areas(verts, polygons, backend='numpy', output_numpy=False):
     else:
         raise ValueError("unknown backend: " + backend)
     return result if output_numpy else result.tolist()
+
+
+def _point(verts, i):
+    # Python indexing retains negative-index semantics and raises on overflow.
+    p = verts[index(i)]
+    # Match the historical coordinate quantization without converting the
+    # entire vertex pool for small/sparse or irregular meshes.
+    return _FLOAT3.unpack(_FLOAT3.pack(*p))
+
+
+def scalar_face_area(verts, face):
+    size = len(face)
+    if size < 3:
+        return 0.0
+    a, b, c = (_point(verts, face[i]) for i in range(3))
+    if size == 3:
+        return triangle_area(a,b,c)
+    if size == 4:
+        return triangle_area(a,b,c) + triangle_area(a,c,_point(verts,face[3]))
+    return ngon_area([a,b,c] + [_point(verts, i) for i in face[3:]])
+
+
+def scalar_areas(verts, polygons):
+    """Independent scalar baseline; no conversion of unused vertices."""
+    return [scalar_face_area(verts, face) for face in polygons]
+
+
+def areas_from_polygons(verts, polygons, sum_faces=False):
+    """Areas of simple polygons, with original ordering and list/sum contract."""
+    if not isinstance(polygons, (list, tuple, np.ndarray)):
+        polygons = list(polygons)
+    data = prepare_auto_dense(verts, polygons)
+    if data is not None:
+        areas = auto_dense(*data).tolist()
+    elif len(polygons) < 128:
+        areas = scalar_areas(verts, polygons)
+    else:
+        # Batch mixed topology by arity, preserving original face positions.
+        areas = [0.0] * len(polygons)
+        batches = {3: [], 4: []}
+        for pos, face in enumerate(polygons):
+            size = len(face)
+            if size in batches:
+                batches[size].append((pos, face))
+            elif size > 4:
+                areas[pos] = scalar_face_area(verts, face)
+        for batch in batches.values():
+            if not batch:
+                continue
+            positions, faces = zip(*batch)
+            data = prepare_auto_dense(verts, faces)
+            values = auto_dense(*data).tolist() if data is not None else scalar_areas(verts, faces)
+            for pos, value in zip(positions, values):
+                areas[pos] = value
+    return [sum(areas)] if sum_faces else areas
+
+
+def grouped_areas_from_polygons(verts, polygons, groups, sum_faces=False):
+    """Preserve historical group truncation, ordering and non-summed IDs."""
+    if not sum_faces:
+        return areas_from_polygons(verts, polygons), list(groups)
+    selected = polygons[:len(groups)] if len(groups) < len(polygons) else polygons
+    return group_areas(areas_from_polygons(verts, selected), groups)

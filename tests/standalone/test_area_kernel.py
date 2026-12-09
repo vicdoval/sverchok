@@ -86,6 +86,7 @@ class StandaloneAreaTests(unittest.TestCase):
         f = [[0, 1, 2]] * 64
         self.assertIsNotNone(ak.prepare_auto_dense(v, f))
         self.assertIsNone(ak.prepare_auto_dense(v.tolist(), f))
+        self.assertIsNotNone(ak.prepare_auto_dense(v.tolist(), f * 2))
         self.assertIsNone(ak.prepare_auto_dense(v, f[:63]))
         self.assertIsNone(ak.prepare_auto_dense(v, f + [[0, 1, 2, 0]]))
         np.testing.assert_allclose(ak.dense_areas(v, f, 'auto'), reference(v, f))
@@ -125,3 +126,58 @@ class StandaloneAreaTests(unittest.TestCase):
                              ak.dense_areas(np.eye(3), [[0,1,2]], 'numpy'))
             with self.assertRaises(RuntimeError):
                 ak.dense_areas(np.eye(3), [[0,1,2]], 'numba')
+
+
+class GeneralPolygonTests(unittest.TestCase):
+    def test_planar_concave_and_rotated(self):
+        v = np.array([[0,0,0],[3,0,0],[3,3,0],[1,1,0],[0,3,0]],dtype=float)
+        # Independent shoelace formula: area = 6.
+        for points in (v, v[:,[2,0,1]], v+np.array([100,200,300])):
+            for f in ([0,1,2,3,4], [4,3,2,1,0], [0,1,2,3,4,0]):
+                self.assertAlmostEqual(ak.areas_from_polygons(points,[f])[0],6.0)
+        self.assertAlmostEqual(ak.areas_from_polygons(v.tolist(),[[0,1,2,3,4]],True)[0],6.0)
+
+    def test_planar_random_star_shoelace(self):
+        rng = np.random.default_rng(71)
+        for size in (5,8,32,100):
+            angles = np.arange(size)*2*np.pi/size
+            radius = rng.uniform(.25,1.0,size)
+            xy = np.column_stack((radius*np.cos(angles),radius*np.sin(angles))).astype(np.float32)
+            v = np.column_stack((xy,np.zeros(size)))
+            expected = abs(float(np.sum(xy[:,0]*np.roll(xy[:,1],-1)-xy[:,1]*np.roll(xy[:,0],-1))))/2
+            self.assertAlmostEqual(ak.areas_from_polygons(v,[list(range(size))])[0],expected,places=5)
+
+    def test_warped_convex_fan(self):
+        v = [[0,0,0],[3,0,0],[4,2,1],[2,4,0],[0,2,2]]
+        expected = sum(reference(v,[[0,i,i+1]])[0] for i in range(1,4))
+        self.assertAlmostEqual(ak.areas_from_polygons(v,[[0,1,2,3,4]])[0],expected)
+
+    def test_warped_concave_ear(self):
+        v = [[0,0,0],[3,0,0],[3,3,0],[1,1,0.5],[0,3,0]]
+        # Ear clipping on the dominant XY projection: (1,2,3), (0,1,3), (0,3,4).
+        expected = sum(reference(v,[[1,2,3],[0,1,3],[0,3,4]]))
+        self.assertAlmostEqual(ak.areas_from_polygons(v,[[0,1,2,3,4]])[0],expected)
+
+    def test_degenerate_and_invalid(self):
+        v = [[0,0,0],[1,0,0],[2,0,0],[3,0,0],[4,0,0]]
+        self.assertEqual(ak.areas_from_polygons(v,[[],[0],[0,1],[0,1,2,3,4]]),[0.]*4)
+        with self.assertRaises(IndexError):
+            ak.areas_from_polygons(v,[[0,1,9]])
+        with self.assertRaises(TypeError):
+            ak.areas_from_polygons(v,[[0.,1.,2.]])
+        with self.assertRaises(IndexError):
+            ak.areas_from_polygons(v,[np.array([0,1,2**64-1],dtype=np.uint64)])
+        self.assertEqual(ak.areas_from_polygons(v,[]),[])
+        self.assertEqual(ak.areas_from_polygons(v,[],True),[0])
+
+    def test_mixed_batches_and_group_contract(self):
+        v = [[0,0,0],[3,0,0],[3,3,0],[1,1,0],[0,3,0]]
+        faces = [[0,1,2],[0,1,2,3],[0,1,2,3,4],[]]*130
+        expected = ak.scalar_areas(v,faces)
+        for verts in (v,np.asarray(v)):
+            np.testing.assert_allclose(ak.areas_from_polygons(verts,faces),expected)
+            ids = [2,None,1,2]*129
+            result = ak.grouped_areas_from_polygons(verts,faces+[[99,99,99]],ids,True)
+            self.assertEqual(result,ak.group_areas(expected,ids))
+            self.assertEqual(ak.grouped_areas_from_polygons(verts,faces,[],False)[1],[])
+            self.assertEqual(ak.grouped_areas_from_polygons(verts,faces,[],True),([],[]))

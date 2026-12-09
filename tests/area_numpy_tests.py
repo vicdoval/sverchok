@@ -1,52 +1,79 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+"""Blender integration and legacy numerical reference, not a runtime dependency."""
 import unittest
-from unittest.mock import patch
-
 import numpy as np
+from mathutils import Vector
+from mathutils.geometry import area_tri as area
+from mathutils.geometry import tessellate_polygon as tessellate
 from sverchok.utils.testing import EmptyTreeTestCase
 from sverchok.core.socket_data import sv_set_socket
+from sverchok.utils.modules import area_kernel as ak
 from sverchok.utils.modules import polygon_utils as pu
 
 
+def legacy_reference(verts, polygons, sum_faces=False):
+    '''
+    returns pols area as [float, float,...]
+    vertices: list as [vertex, vertex, ...], being each vertex [float, float, float].
+    faces: list as [polygon, polygon,..], being each polygon [int, int, ...].
+    sum_faces if True it will return the sum of the areas as [float]
+    '''
+    areas = []
+    concat_area = areas.append
+
+    for polygon in polygons:
+        num = len(polygon)
+        if num == 3:
+            concat_area(area(verts[polygon[0]], verts[polygon[1]], verts[polygon[2]]))
+        elif num == 4:
+            area_1 = area(verts[polygon[0]], verts[polygon[1]], verts[polygon[2]])
+            area_2 = area(verts[polygon[0]], verts[polygon[2]], verts[polygon[3]])
+            concat_area(area_1 + area_2)
+        elif num > 4:
+            ngon_area = 0.0
+            subcoords = [Vector(verts[idx]) for idx in polygon]
+            for tri in tessellate([subcoords]):
+                ngon_area += area(*[verts[polygon[i]] for i in tri])
+            concat_area(ngon_area)
+        else:
+            concat_area(0)
+
+    if sum_faces:
+        areas = [sum(areas)]
+
+    return areas
+
+
+
 class AreaKernelTests(unittest.TestCase):
-    def test_auto_routes_and_parity(self):
-        v = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 1],
-                      [0, 1, 0], [-1, 0, 0]], dtype=np.float64)
-        for f in (np.tile([[0, 1, 2], [0, 2, 3]], (40, 1)),
-                  np.tile([[0, 1, 2, 3], [0, 0, 0, 0]], (40, 1))):
-            v.setflags(write=False)
-            f.setflags(write=False)
-            for verts, faces, fast in (
-                    (v, f, True), (v.tolist(), f, False),
-                    (v, f.tolist(), True), (v.tolist(), f.tolist(), False),
-                    (v, f[:1], False), (v, f[:0], False)):
-                for summed in (False, True):
-                    with patch.object(pu, 'auto_dense',
-                                      wraps=pu.auto_dense) as kernel:
-                        result = pu.areas_from_polygons(verts, faces, summed)
-                        self.assertEqual(kernel.called, fast)
-                    self.assertIsInstance(result, list)
-                    np.testing.assert_allclose(
-                        result, pu._areas_from_polygons_legacy(verts, faces, summed),
-                        rtol=2e-6, atol=1e-7)
+    def test_triangle_quad_legacy_parity(self):
+        rng = np.random.default_rng(42)
+        v = rng.normal(size=(500,3)).astype(np.float32)
+        for sides in (3,4):
+            f = rng.integers(0,len(v),size=(1000,sides))
+            f[0] = 0
+            for verts,faces in ((v,f), (v.tolist(),f.tolist()), (v,f.tolist()),
+                                (v.tolist(),f), (v,f[:1])):
+                for summed in (False,True):
+                    expected = legacy_reference(verts,faces,summed)
+                    actual = ak.areas_from_polygons(verts,faces,summed)
+                    np.testing.assert_allclose(actual,expected,rtol=3e-6,atol=2e-6)
+                    self.assertEqual(pu.areas_from_polygons(verts,faces,summed),actual)
 
-    def test_irregular_faces(self):
-        v = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 1],
-                      [0, 1, 0], [-1, 0, 0]], dtype=np.float64)
-        for f in ([[0, 1, 2], [0, 1, 2, 3]], [[0, 1, 2, 3, 4]],
-                  np.tile([[0, 1, 2, 3, 4]], (40, 1)),
-                  [[0, 1], [], [0, 1, 2]], []):
-            with patch.object(pu, 'auto_dense') as kernel:
-                result = pu.areas_from_polygons(v, f)
-                kernel.assert_not_called()
-            self.assertEqual(result, pu._areas_from_polygons_legacy(v, f))
+    def test_planar_ngon_legacy_parity(self):
+        for v in ([[0,0,0],[3,0,0],[3,3,0],[1,1,0],[0,3,0]],
+                  [[0,0,1],[2,0,1],[3,1,1],[1,3,1],[-1,1,1]]):
+            for f in ([[0,1,2,3,4]], [[4,3,2,1,0]], [[0,1,2],[0,1,2,3,4],[]]):
+                np.testing.assert_allclose(ak.areas_from_polygons(v,f),
+                                           legacy_reference(v,f),rtol=3e-6,atol=2e-6)
 
-    def test_chunk_boundary(self):
-        v = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 1], [0, 1, 0]])
-        f = np.tile([[0, 1, 2, 3]], (65537, 1))
-        expected = pu._areas_from_polygons_legacy(v, f[:1])[0]
-        np.testing.assert_allclose(pu.areas_from_polygons(v, f), expected,
-                                   rtol=2e-6)
+    def test_warped_ngon_report(self):
+        v = [[0,0,0],[3,0,0],[4,2,1],[2,4,0],[0,2,2]]
+        f = [[0,1,2,3,4]]
+        old = legacy_reference(v,f)[0]
+        new = ak.areas_from_polygons(v,f)[0]
+        print('AREA_WARPED_NGON_LEGACY',old,new,flush=True)
+        self.assertGreater(new,0)
 
 
 class AreaNodeTests(EmptyTreeTestCase):
@@ -85,6 +112,6 @@ class AreaNodeTests(EmptyTreeTestCase):
         sv_set_socket(node.inputs['groups_id'], [[0] * (len(f) - 1)])
         sv_set_socket(node.inputs['polygons'], [invalid])
         node.process()
-        expected = pu._areas_from_polygons_legacy(v, f[:-1], True)
+        expected = legacy_reference(v, f[:-1], True)
         np.testing.assert_allclose(node.outputs['area'].sv_get(), [expected],
                                    rtol=2e-6)

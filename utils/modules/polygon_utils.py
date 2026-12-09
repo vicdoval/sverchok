@@ -7,8 +7,6 @@
 
 import numpy as np
 from mathutils import Vector
-from mathutils.geometry import area_tri as area
-from mathutils.geometry import tessellate_polygon as tessellate
 from sverchok.data_structure import has_element
 from sverchok.utils.math import np_normalize_vectors
 from sverchok.utils.sv_bmesh_utils import bmesh_from_pydata
@@ -16,56 +14,14 @@ from sverchok.utils.modules.matrix_utils import vectors_center_axis_to_matrix
 from sverchok.utils.modules.vertex_utils import vertex_shell_factor, adjacent_edg_pol, adjacent_edg_pol_idx
 from sverchok.nodes.analyzer.mesh_filter import Faces
 from .edge_utils import adjacent_faces_idx
-from .area_kernel import can_vectorize_areas, prepare_dense, numpy_dense, auto_dense, prepare_auto_dense
-
-
-def areas_from_polygons(verts, polygons, sum_faces=False):
-    """Compute face areas, preserving the original list and sum contract."""
-    data = prepare_auto_dense(verts, polygons)
-    if data is not None:
-        areas = auto_dense(*data).tolist()
-        return [sum(areas)] if sum_faces else areas
-    return _areas_from_polygons_legacy(verts, polygons, sum_faces)
-
-
-def _areas_from_polygons_legacy(verts, polygons, sum_faces=False):
-    '''
-    returns pols area as [float, float,...]
-    vertices: list as [vertex, vertex, ...], being each vertex [float, float, float].
-    faces: list as [polygon, polygon,..], being each polygon [int, int, ...].
-    sum_faces if True it will return the sum of the areas as [float]
-    '''
-    areas = []
-    concat_area = areas.append
-
-    for polygon in polygons:
-        num = len(polygon)
-        if num == 3:
-            concat_area(area(verts[polygon[0]], verts[polygon[1]], verts[polygon[2]]))
-        elif num == 4:
-            area_1 = area(verts[polygon[0]], verts[polygon[1]], verts[polygon[2]])
-            area_2 = area(verts[polygon[0]], verts[polygon[2]], verts[polygon[3]])
-            concat_area(area_1 + area_2)
-        elif num > 4:
-            ngon_area = 0.0
-            subcoords = [Vector(verts[idx]) for idx in polygon]
-            for tri in tessellate([subcoords]):
-                ngon_area += area(*[verts[polygon[i]] for i in tri])
-            concat_area(ngon_area)
-        else:
-            concat_area(0)
-
-    if sum_faces:
-        areas = [sum(areas)]
-
-    return areas
+from .area_kernel import areas_from_polygons, prepare_dense, numpy_dense
 
 
 def areas_from_polygons_numpy(verts, polygons):
-    """Vectorized dense triangle/quad areas with the historical fallback."""
+    """Compatibility entry point; all fallbacks are independent of Blender."""
     data = prepare_dense(verts, polygons)
     if data is None:
-        return _areas_from_polygons_legacy(verts, polygons)
+        return areas_from_polygons(verts, polygons)
     return numpy_dense(*data).tolist()
 
 
