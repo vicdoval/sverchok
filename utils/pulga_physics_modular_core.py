@@ -1469,6 +1469,9 @@ class SvPinForce():
 
 def _spring_edge_value(verts, first, second, rest, stiffness, limits,
                        use_clamp, tension_only, edge):
+    # prange can supply uint64; mixed signed/unsigned ternaries otherwise
+    # promote array indices to float64 in Numba.
+    edge = np.int64(edge)
     a, b = first[edge], second[edge]
     dx = verts[a, 0] - verts[b, 0]
     dy = verts[a, 1] - verts[b, 1]
