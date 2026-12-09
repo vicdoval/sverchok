@@ -630,6 +630,31 @@ def _edge_contacts_bvh(points, radii, starts, ends, tree, order, base):
     return q,dist2,ids
 
 
+def _point_contacts_bvh(points, radii, obstacles, tree, order, base):
+    """Find the nearest point within each contact box, preserving first ties.
+
+    The caller only uses points whose squared distance is below radius^2.
+    Outside that radius there is no need to evaluate the global nearest.
+    """
+    q=np.zeros((len(points),3),dtype=np.float64)
+    dist2=np.full(len(points),np.inf,dtype=np.float64)
+    stack=np.empty(64,dtype=np.int64)
+    candidates=np.empty(len(obstacles),dtype=np.int64)
+    for i in range(len(points)):
+        px,py,pz=points[i,0],points[i,1],points[i,2]
+        radius=abs(radii[i])
+        count=(_query_contact_bvh(tree,order,base,px,py,pz,radius,stack,candidates)
+               if base else len(obstacles))
+        for k in range(count):
+            j=candidates[k] if base else k
+            x,y,z=obstacles[j,0],obstacles[j,1],obstacles[j,2]
+            ds=(px-x)**2+(py-y)**2+(pz-z)**2
+            if ds<dist2[i]:
+                dist2[i]=ds
+                q[i,0]=x;q[i,1]=y;q[i,2]=z
+    return q,dist2
+
+
 def _nearest_points_loop(points, obstacles):
     q=np.zeros((len(points),3),dtype=np.float64)
     dist2=np.full(len(points),np.inf,dtype=np.float64)
@@ -674,6 +699,7 @@ if HAS_NUMBA:
                                         '_nearest_edges_loop')
     _nearest_edges_jit=numba.njit(cache=True)(_compiled_edges)
     _nearest_points_jit=numba.njit(cache=True)(_nearest_points_loop)
+    _point_contacts_bvh_jit=numba.njit(cache=True)(_point_contacts_bvh)
     _g_contact=_edge_contacts_bvh.__globals__.copy()
     _g_contact['_segment_closest']=_segment_closest_jit
     _edge_contacts_bvh_jit=numba.njit(cache=True)(types.FunctionType(
@@ -747,6 +773,12 @@ class SvStaticPointEdgeObstacleForce:
         self.tree=None
         if domain=='VERTS' and engine=='AUTO' and HAS_SCIPY and len(self.verts):
             self.tree=scipy.spatial.cKDTree(self.verts)
+        if domain=='VERTS' and self.tree is None:
+            # Snapshot the stationary geometry to keep its index consistent.
+            self.verts=self.verts.copy()
+            pad=8*np.finfo(np.float64).eps*np.abs(self.verts)
+            bounds=np.column_stack((self.verts-pad,self.verts+pad))
+            self.point_tree,self.point_order,self.point_base=_build_contact_bvh(bounds,True)
         if domain=='EDGES':
             self.starts=np.ascontiguousarray(self.verts[self.edges[:,0]])
             self.ends=np.ascontiguousarray(self.verts[self.edges[:,1]])
@@ -784,6 +816,10 @@ class SvStaticPointEdgeObstacleForce:
             fn=_edge_contacts_bvh_jit if _validate_engine(self.engine) else _edge_contacts_bvh
             closest,ds2,edge_ids=fn(_points(ps.verts),radii,self.starts,self.ends,
                                     self.edge_tree,self.edge_order,self.edge_base)
+        elif self.domain=='VERTS' and self.tree is None and len(self.verts):
+            fn=_point_contacts_bvh_jit if _validate_engine(self.engine) else _point_contacts_bvh
+            closest,ds2=fn(_points(ps.verts),radii,self.verts,
+                           self.point_tree,self.point_order,self.point_base)
         else:
             closest,ds2=self.nearest(ps.verts)
         mask=np.where(ds2 < radii*radii)[0]
