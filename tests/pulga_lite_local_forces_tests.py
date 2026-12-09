@@ -65,12 +65,17 @@ class LiteLocalForcesTests(unittest.TestCase):
         velocity=np.zeros_like(vertices)
         a,b=[prepare(vertices,velocity,jit) for jit in (False,True)]
         for ps in (a,b):
-            ps.params['max_vel']=np.ones(len(vertices))
             ps.r.fill(.0001)
             lite.spring_force(spring_args(ps,[[0,1],[1,2]],[1.],[.001]))
             ps.apply_forces()
         np.testing.assert_array_equal(a.verts,b.verts)
         np.testing.assert_array_equal(a.vel,b.vel)
+        # Preserve the legacy vector-limit path, including its broadcasting.
+        for jit in (False,True):
+            ps=prepare(np.zeros((3,3)),np.full((3,3),2.),jit)
+            ps.params['max_vel']=np.array([.1,.2,.3])
+            ps.apply_forces()
+            np.testing.assert_allclose(ps.vel,np.tile(np.array([.1,.2,.3])/np.sqrt(3.),(3,1)))
 
     @unittest.skipUnless(lite.HAS_NUMBA_LITE,'Numba unavailable')
     def test_benchmark(self):
