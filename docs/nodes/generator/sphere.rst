@@ -55,3 +55,11 @@ Example of usage
   :alt: SphereDemo1.PNG
 
 As you can see, lot of different outputs can be generated with this node.
+
+Mesh output
+-----------
+
+Choose Geometry Output in the N-panel to expose the Mesh socket. Mesh
+always contains combined sphere vertices, so global edge and polygon
+indices remain valid. Separate still controls the legacy Vertices output
+and does not change Mesh connectivity. Both outputs may be used together.
