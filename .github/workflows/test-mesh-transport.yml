@@ -1,0 +1,118 @@
+# This workflow will install Python dependencies, run tests and lint with a single version of Python
+# For more information see: https://help.github.com/actions/language-and-framework-guides/using-python-with-github-actions
+
+name: Mesh Socket phase 1 CI
+
+on:
+  push:
+    branches: [ 'feat/mesh-socket-phase1', 'mesh-transport/**' ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      blender_version: "4.5.10"
+      major_blender_version: "4.5"
+      python_version: "3.11"
+
+    steps:
+    - uses: actions/checkout@v4
+    - name: Set up Python ${{env.python_version}}
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{env.python_version}}
+    - name: Cache
+      uses: actions/cache@v4
+      with:
+        path: ./installation
+        key: blender-${{ env.blender_version }}-${{ hashFiles('.github/workflows/test-sverchok.yml') }}
+    - name: Install and Cache APT Packages
+      uses: awalsh128/cache-apt-pkgs-action@v1
+      with:
+        packages: libxfixes3
+        version: 1.0
+    - name: Install Blender
+      run: |
+        # echo "starting run"
+        BLENDER_VERSION=${{env.blender_version}}
+        MAJOR_BLENDER_VERSION=${{env.major_blender_version}}
+        BLENDER_URL=https://ftp.nluug.nl/pub/graphics/blender/release/Blender4.5/blender-4.5.10-linux-x64.tar.xz
+        ADDONS_DIR=scripts/addons_core
+        SVERCHOK_DIR=$ADDONS_DIR/sverchok
+        BLENDER_TAR=$(basename $BLENDER_URL)
+        BLENDER_DIR=$(basename $BLENDER_URL .tar.xz)
+        RELEASE=blender4510_LTS
+
+        if [ ! -f installation/blender/blender ]
+        then
+            mkdir -p installation
+            cd installation
+
+            # not verbose, but not quiet.
+            wget -nv $BLENDER_URL
+
+            # unpack this tar to a known name
+            mkdir $RELEASE
+            tar xf $BLENDER_TAR -C $RELEASE --strip-components 1
+
+            rm $BLENDER_TAR
+            mv $RELEASE blender
+
+            pushd blender/
+            PYTHON=${MAJOR_BLENDER_VERSION}/python/bin/python${{env.python_version}}
+            $PYTHON -m ensurepip
+            $PYTHON -m pip install --upgrade pip setuptools wheel
+            $PYTHON -m pip install --upgrade 'numpy<2.3' 'scipy<1.17' 'numba==0.61.2' geomdl scikit-image
+            popd
+
+            cd ..
+        fi
+
+        mkdir -p ${PWD}/installation/blender/${MAJOR_BLENDER_VERSION}/${ADDONS_DIR}
+        ln -s ${PWD} ${PWD}/installation/blender/${MAJOR_BLENDER_VERSION}/${SVERCHOK_DIR}
+        mkdir -p ~/.config/blender/${MAJOR_BLENDER_VERSION}/config/
+        ln -s ${PWD}/tests/references/userpref.blend ~/.config/blender/${MAJOR_BLENDER_VERSION}/config/
+        
+    - name: Mesh transport focused tests
+      run: bash ./run_tests.sh mesh_transport_tests.py
+      env:
+        BLENDER: ./installation/blender/blender-softwaregl
+
+    - name: Mesh transport benchmarks
+      run: |
+        rm -f mesh_transport_benchmark.csv
+        for n in 16 64 128; do
+          for mode in components_lists mesh_lists components_numpy mesh_numpy; do
+            ./installation/blender/blender-softwaregl -b --addons sverchok --python-exit-code 1 --python tests/benchmark_mesh_transport.py -- "$mode" "$n"
+          done
+        done
+    - name: Upload benchmark CSV
+      uses: actions/upload-artifact@v4
+      with:
+        name: mesh-transport-benchmark
+        path: mesh_transport_benchmark.csv
+
+    - name: Pulga optional dependency routes (fresh Blender processes)
+      run: |
+        for mode in neither scipy numba both jit-off; do
+          PULGA_OPTIONAL_DEPS=$mode ./installation/blender/blender-softwaregl -b --factory-startup --python-exit-code 1 --python tests/pulga_optional_dependencies.py
+        done
+
+    - name: Test it
+      run: |
+        bash ./run_tests.sh
+      env:
+        BLENDER: |
+          ./installation/blender/blender-softwaregl
+        PULGA_REQUIRE_NUMBA: '1'
+
+    - name: Save logs
+      uses: actions/upload-artifact@v4
+      if: failure()
+      with:
+        name: log_files
+        retention-days: 5
+        path: |
+          ./tests/sverchok_tests.log
+          ./tests/log_files/
