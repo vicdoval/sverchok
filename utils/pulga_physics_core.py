@@ -186,7 +186,8 @@ def _try_lite_spatial(ps,radii,collision,use_collide,use_grow):
     if (_lite_spatial_contacts_jit is None or n < 512
             or getattr(ps,'_lite_spatial_failed',False)
             or not np.isfinite(ps.verts).all() or not np.isfinite(radii).all()
-            or np.any(radii<0.) or np.max(np.abs(ps.verts))>1e150
+            or np.any(radii<0.) or np.any((radii>0.) & (radii<1e-150))
+            or np.max(np.abs(ps.verts))>1e150
             or np.max(radii)>1e150):
         return None
     # A very compact cloud tends to benefit from the existing direct loop.
