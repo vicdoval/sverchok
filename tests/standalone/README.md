@@ -19,5 +19,8 @@ reference results and benchmark data, not just kernel temporaries.
 The standalone kernel supports dense triangles and quads. N-gons, irregular
 topologies and the original fast mathutils list path remain in the Sverchok
 adapter for backwards compatibility. Tests in `tests/area_numpy_tests.py`
-are integration/legacy parity checks only. The experimental Numba kernels
-are not enabled automatically until benchmark evidence supports dispatch.
+are integration/legacy parity checks only. Auto dispatch avoids the Numba import until 5 million dense faces have been
+processed cumulatively, then permits a cached or cold specialization. Warm
+parallel execution requires at least 4096 faces and 1024 faces per configured
+thread. It never changes global Numba thread settings. The adapter also
+allows dense face lists with NumPy vertices from 64 faces.

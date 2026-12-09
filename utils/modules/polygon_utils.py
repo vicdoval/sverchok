@@ -16,13 +16,14 @@ from sverchok.utils.modules.matrix_utils import vectors_center_axis_to_matrix
 from sverchok.utils.modules.vertex_utils import vertex_shell_factor, adjacent_edg_pol, adjacent_edg_pol_idx
 from sverchok.nodes.analyzer.mesh_filter import Faces
 from .edge_utils import adjacent_faces_idx
-from .area_kernel import can_vectorize_areas, prepare_dense, numpy_dense
+from .area_kernel import can_vectorize_areas, prepare_dense, numpy_dense, auto_dense, prepare_auto_dense
 
 
 def areas_from_polygons(verts, polygons, sum_faces=False):
     """Compute face areas, preserving the original list and sum contract."""
-    if can_vectorize_areas(verts, polygons):
-        areas = areas_from_polygons_numpy(verts, polygons)
+    data = prepare_auto_dense(verts, polygons)
+    if data is not None:
+        areas = auto_dense(*data).tolist()
         return [sum(areas)] if sum_faces else areas
     return _areas_from_polygons_legacy(verts, polygons, sum_faces)
 

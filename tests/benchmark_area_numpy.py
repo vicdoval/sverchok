@@ -12,7 +12,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--max-faces', type=int, default=5_000_000)
     parser.add_argument('--repeat', type=int, default=3)
-    parser.add_argument('--backend', choices=['all','numpy','numba','numba_parallel'], default='all')
+    parser.add_argument('--backend', choices=['all','auto','numpy','numba','numba_parallel'], default='all')
     parser.add_argument('--threads', type=int, default=4)
     args = parser.parse_args()
     available = ak.numba_available()
@@ -20,7 +20,7 @@ def main():
         from numba import set_num_threads, get_num_threads, config
         set_num_threads(min(args.threads, config.NUMBA_NUM_THREADS))
         print('THREADS', get_num_threads(), flush=True)
-    backends = ['numpy'] + (['numba','numba_parallel'] if available else [])
+    backends = ['numpy'] + (['numba','numba_parallel'] if available else []) + ['auto']
     if args.backend != 'all':
         if args.backend not in backends:
             raise RuntimeError('requested backend unavailable')

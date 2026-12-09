@@ -10,13 +10,14 @@ Functionality
 Area node is one of the analyzer type. It is used to get the area of any polygon or groups of polygons, no matter the number of its vertices or its world position.
 
 For dense NumPy vertex and triangle or quad index arrays, Area automatically
-uses a vectorized calculation for sufficiently large meshes. Lists, small
-meshes, mixed face sizes and ngons retain the original calculation. Quads
+uses a vectorized calculation for sufficiently large meshes. Dense face lists with NumPy vertices can also use this path. Vertex lists,
+small meshes, mixed face sizes and ngons retain the original calculation. Quads
 use the original fixed diagonal, including for non-planar faces. Outputs
 remain Python lists, with possible small floating-point rounding differences.
 No new node settings are required. The dense area kernel can also be
 imported and tested with ordinary Python and NumPy, without Blender.
-The optional Numba backends are experimental and not selected by the node.
+If Numba is available, large or repeated workloads can automatically use
+cached serial or parallel JIT kernels. NumPy remains the fallback.
 
 Inputs
 ------

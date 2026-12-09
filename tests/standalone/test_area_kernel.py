@@ -81,6 +81,44 @@ class StandaloneAreaTests(unittest.TestCase):
                          ([2.,4.], [None,2]))
         self.assertEqual(ak.group_areas([], [1]), ([], []))
 
+    def test_mixed_dispatch(self):
+        v = np.eye(3)
+        f = [[0, 1, 2]] * 64
+        self.assertIsNotNone(ak.prepare_auto_dense(v, f))
+        self.assertIsNone(ak.prepare_auto_dense(v.tolist(), f))
+        self.assertIsNone(ak.prepare_auto_dense(v, f[:63]))
+        self.assertIsNone(ak.prepare_auto_dense(v, f + [[0, 1, 2, 0]]))
+        np.testing.assert_allclose(ak.dense_areas(v, f, 'auto'), reference(v, f))
+
+    def test_cold_and_warm_auto(self):
+        v = np.eye(3, dtype=np.float32)
+        f = np.tile([[0, 1, 2]], (4096, 1))
+        expected = ak.numpy_dense(v, f)
+        with patch.object(ak, '_dispatchers', None), patch.object(ak, '_auto_work', 0), \
+                patch.object(ak, '_auto_disabled', False), patch.object(ak, 'COLD_WORK', 8192):
+            with patch.object(ak, '_load_dispatchers', side_effect=AssertionError('cold import')):
+                np.testing.assert_allclose(ak.auto_dense(v, f), expected)
+            if ak.numba_available():
+                with patch.object(ak, 'numba_available', return_value=True):
+                    np.testing.assert_allclose(ak.auto_dense(v, f), expected)
+                    self.assertIsNotNone(ak._dispatchers)
+                    self.assertTrue(any(fn.signatures for fn in ak._dispatchers))
+                    np.testing.assert_allclose(ak.auto_dense(v, f), expected)
+            else:
+                np.testing.assert_allclose(ak.auto_dense(v, f), expected)
+                self.assertTrue(ak._auto_disabled)
+
+    def test_auto_fallback_after_optional_failure(self):
+        v = np.eye(3, dtype=np.float32)
+        f = np.tile([[0, 1, 2]], (64, 1))
+        with patch.object(ak, '_dispatchers', None), patch.object(ak, '_auto_work', 0), \
+                patch.object(ak, '_auto_disabled', False), patch.object(ak, 'COLD_WORK', 64), \
+                patch.object(ak, 'numba_available', return_value=True), \
+                patch.object(ak, '_load_dispatchers', side_effect=RuntimeError('JIT failure')):
+            with self.assertWarns(RuntimeWarning):
+                np.testing.assert_allclose(ak.auto_dense(v, f), ak.numpy_dense(v, f))
+            self.assertTrue(ak._auto_disabled)
+
     def test_no_numba(self):
         with patch.object(ak, 'numba_available', return_value=False):
             self.assertEqual(ak.dense_areas(np.eye(3), [[0,1,2]], 'auto'),

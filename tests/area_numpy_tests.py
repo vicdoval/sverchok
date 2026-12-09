@@ -18,11 +18,11 @@ class AreaKernelTests(unittest.TestCase):
             f.setflags(write=False)
             for verts, faces, fast in (
                     (v, f, True), (v.tolist(), f, False),
-                    (v, f.tolist(), False), (v.tolist(), f.tolist(), False),
+                    (v, f.tolist(), True), (v.tolist(), f.tolist(), False),
                     (v, f[:1], False), (v, f[:0], False)):
                 for summed in (False, True):
-                    with patch.object(pu, 'areas_from_polygons_numpy',
-                                      wraps=pu.areas_from_polygons_numpy) as kernel:
+                    with patch.object(pu, 'auto_dense',
+                                      wraps=pu.auto_dense) as kernel:
                         result = pu.areas_from_polygons(verts, faces, summed)
                         self.assertEqual(kernel.called, fast)
                     self.assertIsInstance(result, list)
@@ -36,7 +36,7 @@ class AreaKernelTests(unittest.TestCase):
         for f in ([[0, 1, 2], [0, 1, 2, 3]], [[0, 1, 2, 3, 4]],
                   np.tile([[0, 1, 2, 3, 4]], (40, 1)),
                   [[0, 1], [], [0, 1, 2]], []):
-            with patch.object(pu, 'areas_from_polygons_numpy') as kernel:
+            with patch.object(pu, 'auto_dense') as kernel:
                 result = pu.areas_from_polygons(v, f)
                 kernel.assert_not_called()
             self.assertEqual(result, pu._areas_from_polygons_legacy(v, f))

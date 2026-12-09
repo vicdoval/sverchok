@@ -1,18 +1,35 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Standalone triangle/quad area kernels; requires only NumPy.
 
-Numba is an optional, explicitly requested experimental backend. No Blender
+Numba is optional and selected lazily for sufficiently large workloads. No Blender
 or Sverchok imports are needed. Quads use the historical fixed diagonal 0-2.
 """
+import warnings
 import numpy as np
+
+COLD_WORK = 5_000_000  # accumulated face count before attempting JIT
+PARALLEL_MIN = 4096
+_auto_work = 0
+_dispatchers = None
+_auto_disabled = False
 
 
 def can_vectorize_areas(verts, polygons):
-    return (isinstance(verts, np.ndarray) and verts.ndim == 2
-            and verts.shape[1] == 3 and verts.dtype.kind in 'fiu'
-            and isinstance(polygons, np.ndarray) and polygons.ndim == 2
-            and polygons.shape[1] in (3, 4) and polygons.dtype.kind in 'iu'
-            and len(polygons) >= 32)
+    """Cheap candidate check; ragged face lists are checked on conversion."""
+    if not (isinstance(verts, np.ndarray) and verts.ndim == 2
+            and verts.shape[1] == 3 and verts.dtype.kind in 'fiu'):
+        return False
+    if isinstance(polygons, np.ndarray):
+        return (polygons.ndim == 2 and polygons.shape[1] in (3, 4)
+                and polygons.dtype.kind in 'iu' and len(polygons) >= 32)
+    return (isinstance(polygons, (list, tuple)) and len(polygons) >= 64
+            and isinstance(polygons[0], (list, tuple, np.ndarray))
+            and len(polygons[0]) in (3, 4))
+
+
+def prepare_auto_dense(verts, polygons):
+    """Avoid converting conventional vertex lists and small meshes."""
+    return prepare_dense(verts, polygons) if can_vectorize_areas(verts, polygons) else None
 
 
 def prepare_dense(verts, polygons):
@@ -74,25 +91,81 @@ def numba_available():
     return not config.DISABLE_JIT
 
 
-def numba_dense(vertices, faces, parallel=False):
-    """Experimental backend. Validate indices before unchecked native loops."""
+def _load_dispatchers():
+    global _dispatchers
     if not numba_available():
         raise RuntimeError("Numba JIT is unavailable")
+    if _dispatchers is None:
+        if __package__:
+            from .area_numba import serial_areas, parallel_areas
+        else:
+            from area_numba import serial_areas, parallel_areas
+        _dispatchers = serial_areas, parallel_areas
+    return _dispatchers
+
+
+def _validated_buffers(vertices, faces):
+    # Numba uses unchecked native indexing. Check before narrowing unsigned data.
     if faces.size:
         if faces.dtype.kind == 'i' and int(faces.min()) < -len(vertices):
             raise IndexError("face index out of bounds")
         if int(faces.max()) >= len(vertices):
             raise IndexError("face index out of bounds")
-    # Normalize signatures to avoid compiling for every input dtype/layout.
-    vertices = np.ascontiguousarray(vertices, dtype=np.float32)
-    faces = np.ascontiguousarray(faces, dtype=np.intp)
-    # Read-only arrays are safe. Keep them read-only rather than copying.
-    if __package__:
-        from .area_numba import serial_areas, parallel_areas
-    else:
-        from area_numba import serial_areas, parallel_areas
-    fn = parallel_areas if parallel else serial_areas
-    return fn(vertices, faces)
+    # Canonical readonly C-contiguous signatures, without changing input flags.
+    vertices = np.ascontiguousarray(vertices, dtype=np.float32).view()
+    faces = np.ascontiguousarray(faces, dtype=np.intp).view()
+    vertices.setflags(write=False)
+    faces.setflags(write=False)
+    return vertices, faces
+
+
+def numba_dense(vertices, faces, parallel=False):
+    """Explicit Numba path; errors are visible to tests and benchmarks."""
+    fns = _load_dispatchers()
+    return fns[int(parallel)](*_validated_buffers(vertices, faces))
+
+
+def auto_dense(vertices, faces):
+    """Prefer NumPy on cold small workloads; amortize JIT across repeated calls.
+
+    Do not import Numba on the small-mesh path. Use only a warmed specialization
+    until enough work accumulates to justify compiling another one. Never change
+    the application's global Numba thread settings.
+    """
+    global _auto_work, _auto_disabled
+    n = len(faces)
+    if n < 32 or _auto_disabled:
+        return numpy_dense(vertices, faces)
+    _auto_work = min(COLD_WORK, _auto_work + n)
+    if _dispatchers is None and _auto_work < COLD_WORK:
+        return numpy_dense(vertices, faces)
+    try:
+        if not numba_available():
+            _auto_disabled = True
+            return numpy_dense(vertices, faces)
+        serial, parallel = _load_dispatchers()
+        from numba import get_num_threads
+        threads = get_num_threads()
+        use_parallel = threads > 1 and n >= max(PARALLEL_MIN, threads * 1024)
+        preferred = parallel if use_parallel else serial
+        # A warm serial path is still useful if parallel has not been compiled.
+        if preferred.signatures:
+            fn = preferred
+        elif _auto_work >= COLD_WORK:
+            fn = preferred
+            _auto_work = 0
+        elif serial.signatures:
+            fn = serial
+        else:
+            return numpy_dense(vertices, faces)
+        return fn(*_validated_buffers(vertices, faces))
+    except (IndexError, MemoryError):
+        raise
+    except Exception as exc:
+        # Optional dependency or JIT infrastructure failures must not break Area.
+        _auto_disabled = True
+        warnings.warn("Area Numba acceleration disabled: " + str(exc), RuntimeWarning)
+        return numpy_dense(vertices, faces)
 
 
 def dense_areas(verts, polygons, backend='numpy', output_numpy=False):
@@ -100,12 +173,14 @@ def dense_areas(verts, polygons, backend='numpy', output_numpy=False):
 
     Irregular polygons/ngons are intentionally outside this kernel's contract.
     Forced Numba backends report unavailable JIT instead of silently changing
-    the benchmark's algorithm. Auto currently uses NumPy.
+    the benchmark's algorithm. Auto amortizes optional JIT compilation.
     """
     data = prepare_dense(verts, polygons)
     if data is None:
         raise ValueError("dense triangle or quad geometry required")
-    if backend in ('auto', 'numpy'):
+    if backend == 'auto':
+        result = auto_dense(*data)
+    elif backend == 'numpy':
         result = numpy_dense(*data)
     elif backend in ('numba', 'numba_parallel'):
         result = numba_dense(*data, parallel=backend == 'numba_parallel')
