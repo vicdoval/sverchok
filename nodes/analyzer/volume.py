@@ -17,12 +17,13 @@
 # ##### END GPL LICENSE BLOCK #####
 
 import bpy
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_input_mode_property
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.utils.sv_bmesh_utils import bmesh_from_pydata
 from sverchok.data_structure import updateNode
 
 
-class SvVolumeNodeMK3(SverchCustomTreeNode, bpy.types.Node):
+class SvVolumeNodeMK3(SvMeshTransportMixin, SverchCustomTreeNode, bpy.types.Node):
     """
     Triggers: volume
     Tooltip: Calculate volume of an object
@@ -30,6 +31,9 @@ class SvVolumeNodeMK3(SverchCustomTreeNode, bpy.types.Node):
     bl_idname = 'SvVolumeNodeMK3'
     bl_label = 'Volume'
     bl_icon = 'SNAP_VOLUME'
+
+    mesh_component_inputs = ('vertices', None, 'polygons')
+    mesh_input_mode: mesh_input_mode_property()
 
     def sv_init(self, context):
         self.inputs.new('SvVerticesSocket', 'vertices' ).label = 'Vertices'
@@ -40,13 +44,16 @@ class SvVolumeNodeMK3(SverchCustomTreeNode, bpy.types.Node):
         self.outputs.new('SvStringsSocket', 'groups_id').label = 'Group By'
         self.outputs.new('SvStringsSocket', 'grouped_volumes'   ).label = 'Grouped Volumes'
         self.outputs.new('SvStringsSocket', 'grouped_id').label = 'Grouped Id'
+        self.init_mesh_input()
+
+    def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
 
     def process(self):
         if not any(socket.is_linked for socket in self.outputs):
             return
 
-        vertices = self.inputs['vertices'].sv_get(deepcopy=False, default=[])
-        faces = self.inputs['polygons'].sv_get(deepcopy=False, default=[])
+        vertices, _, faces = self.read_geometry(defaults=([], None, []), flatten=True)
         if self.inputs['groups_id'].is_linked:
             groups_id = self.inputs['groups_id'].sv_get(deepcopy=False, default=[])
         else:
