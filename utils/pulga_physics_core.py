@@ -561,6 +561,10 @@ def _lite_integrate_loop(verts, velocity, result, mass, limit, use_limit):
         result[i,0]=result[i,1]=result[i,2]=0.
 
 
+# Avoid dispatch overhead for small systems; conservative crossovers from CI.
+_LITE_SPRING_MIN_EDGES = 1024
+_LITE_PARTICLE_MIN_COUNT = 2048
+
 _lite_springs_jit = _lite_drag_jit = _lite_integrate_jit = None
 if HAS_NUMBA_LITE:
     _lite_springs_jit = numba.njit(cache=True,boundscheck=True,error_model="numpy")(_lite_springs_loop)
@@ -618,6 +622,7 @@ def spring_force(spring_params):
     ps, np_springs, dist_rest, spring_k = spring_params
 
     if (ps.use_numba and _lite_springs_jit is not None
+            and len(np_springs) >= _LITE_SPRING_MIN_EDGES
             and _lite_float64_vectors(ps,ps.verts,ps.r)
             and np_springs.ndim==2 and np_springs.shape[1]==2
             and np_springs.dtype.kind in "iu"):
@@ -741,6 +746,7 @@ def drag_force_apply(params):
     '''apply drag force (resistance from environment)'''
     ps, use_grow, drag_mag, surf = params
     if (ps.use_numba and _lite_drag_jit is not None
+            and ps.v_len >= _LITE_PARTICLE_MIN_COUNT
             and _lite_float64_vectors(ps,ps.vel,ps.r)
             and ps.r.flags.writeable and not np.may_share_memory(ps.vel,ps.r)
             and drag_mag.ndim==2 and drag_mag.shape[1]==1
@@ -1069,6 +1075,7 @@ class PulgaSystem():
         '''resultant --> acceleration --> speed --> position'''
         max_vel = self.params['max_vel']
         if (self.use_numba and _lite_integrate_jit is not None
+                and self.v_len >= _LITE_PARTICLE_MIN_COUNT
                 and _lite_float64_vectors(self,self.verts,self.vel,self.r)
                 and all(a.flags.writeable for a in (self.verts,self.vel,self.r))
                 and self.mass.shape==(self.v_len,) and self.mass.dtype==np.float64
