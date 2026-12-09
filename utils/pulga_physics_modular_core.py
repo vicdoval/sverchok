@@ -1951,6 +1951,10 @@ class SvInflateForce():
 
     def setup(self, ps):
         self._numba_ready=False
+        self._serial_ready=False
+        self._parallel_ready=None
+        self._vertex_adjacency=None
+        self._vertex_count=None
         self._magnitude=None
         if not self.use_numba or not HAS_NUMBA_INFLATE:
             return
@@ -1969,12 +1973,29 @@ class SvInflateForce():
                 and not np.may_share_memory(ps.verts,ps.force_resultant)):
             args=(ps.verts,self.corners,self.offsets,self._magnitude,
                   self.targets,self.face_ids,ps.force_resultant)
-            if not self._numba_ready:
-                self._numba_ready=_compile_numba(_inflate_numba,args)
-                if not self._numba_ready:
+            threads=numba.get_num_threads()
+            if (self._parallel_ready is not False and 2 <= threads <= 8
+                    and len(self.pols_sides)>=max(4096,1024*threads)
+                    and ps.v_len<=4*len(self.targets)
+                    and ps.force_resultant.flags.c_contiguous):
+                if self._vertex_count!=ps.v_len:
+                    self._vertex_adjacency=_inflate_vertex_adjacency(
+                        self.targets,self.face_ids,ps.v_len)
+                    self._vertex_count=ps.v_len
+                parallel_args=(*args[:4],*self._vertex_adjacency,ps.force_resultant)
+                if self._parallel_ready is None:
+                    self._parallel_ready=_compile_numba(_inflate_parallel,parallel_args)
+                if self._parallel_ready:
+                    _inflate_parallel(*parallel_args)
+                    self._numba_ready=True
+                    return
+            if not self._serial_ready:
+                self._serial_ready=_compile_numba(_inflate_numba,args)
+                if not self._serial_ready:
                     self._magnitude=None
-            if self._numba_ready:
+            if self._serial_ready:
                 _inflate_numba(*args)
+                self._numba_ready=True
                 return
         # Construct the padded reference only when needed. Explicit cycling
         # also handles ragged polygon lists on modern NumPy.
