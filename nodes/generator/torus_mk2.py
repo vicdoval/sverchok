@@ -21,6 +21,8 @@ from bpy.props import IntProperty, FloatProperty, BoolProperty, EnumProperty
 
 from math import sin, cos, pi
 
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_output_mode_property
+from sverchok.utils.mesh.mesh_transport import compose_meshes
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode, list_match_modes, list_match_func
 from sverchok.utils.sv_transform_helper import AngleUnits, SvAngleHelper
@@ -144,7 +146,7 @@ def torus_polygons(N1, N2, t):
 
 
 
-class SvTorusNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvAngleHelper):
+class SvTorusNodeMK2(SvMeshTransportMixin, SverchCustomTreeNode, bpy.types.Node, SvAngleHelper):
     """
     Triggers: Torus, Donut
     Tooltip: Generate toroidal meshes. [default]\n\tDims [R:r]/eR:iR\n\tMajor/Minor Radius: [1.0/.25]\n\tRevolution Sections: [32]\n\tSpin Sections: [16]\n\tRevolution/Spin Phase: [0]\n\tRevolution/Spin Exponent: [1.0]\n\tSpin Twist[0]
@@ -287,6 +289,9 @@ class SvTorusNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvAngleHelper):
         items=list_match_modes, default="REPEAT",
         update=updateNode)
 
+    mesh_component_outputs = ('Vertices', 'Edges', 'Polygons')
+    mesh_output_mode: mesh_output_mode_property()
+
     def sv_init(self, context):
         self.width = 175
         self.inputs.new('SvStringsSocket', "R").prop_name = 'torus_R'
@@ -303,12 +308,14 @@ class SvTorusNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvAngleHelper):
         self.outputs.new('SvStringsSocket',  "Edges")
         self.outputs.new('SvStringsSocket',  "Polygons")
         self.outputs.new('SvVerticesSocket', "Normals")
+        self.init_mesh_output()
 
     def draw_buttons(self, context, layout):
         layout.prop(self, "Separate", text="Separate")
         layout.prop(self, 'mode', expand=True)
 
     def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
         self.draw_angle_units_buttons(context, layout)
         layout.prop(self, "list_match")
 
@@ -356,7 +363,10 @@ class SvTorusNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvAngleHelper):
         # conversion factor from the current angle units to radians
         au = self.radians_conversion_factor()
 
-        if self.outputs['Vertices'].is_linked or self.outputs['Normals'].is_linked:
+        mesh_linked = self.mesh_output_linked()
+        # UV rows are a component layout, not local mesh index domains.
+        separate = self.Separate and (not mesh_linked or self.outputs['Vertices'].is_linked)
+        if mesh_linked or self.outputs['Vertices'].is_linked or self.outputs['Normals'].is_linked:
             verts_list = []
             norms_list = []
             verts_cache = dict()
@@ -365,7 +375,7 @@ class SvTorusNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvAngleHelper):
                 if (R, r, n1, n2, rP, sP, rE, sE, sT) in verts_cache:
                     verts, norms = verts_cache[(R, r, n1, n2, rP, sP, rE, sE, sT)]
                 else:
-                    verts, norms = verts_cache[(R, r, n1, n2, rP, sP, rE, sE, sT)] = torus_verts(R, r, n1, n2, rP * au, sP * au, rE, sE, sT, self.Separate, normals_is_linked)
+                    verts, norms = verts_cache[(R, r, n1, n2, rP, sP, rE, sE, sT)] = torus_verts(R, r, n1, n2, rP * au, sP * au, rE, sE, sT, separate, normals_is_linked)
                 verts_list.append(verts)
                 if normals_is_linked:
                     norms_list.append(norms)
@@ -374,7 +384,7 @@ class SvTorusNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvAngleHelper):
             if normals_is_linked:
                 self.outputs['Normals'].sv_set(norms_list)
 
-        if self.outputs['Edges'].is_linked:
+        if mesh_linked or self.outputs['Edges'].is_linked:
             edges_list = []
             edges_cache = dict()
             for _, _, n1, n2, _, _, _, _, sT in zip(*parameters):
@@ -386,7 +396,7 @@ class SvTorusNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvAngleHelper):
             edges_cache.clear()
             self.outputs['Edges'].sv_set(edges_list)
 
-        if self.outputs['Polygons'].is_linked:
+        if mesh_linked or self.outputs['Polygons'].is_linked:
             polys_list = []
             polys_cache = dict()
             for _, _, n1, n2, _, _, _, _, sT in zip(*parameters):
@@ -397,6 +407,10 @@ class SvTorusNodeMK2(SverchCustomTreeNode, bpy.types.Node, SvAngleHelper):
                 polys_list.append(polys)
             polys_cache.clear()
             self.outputs['Polygons'].sv_set(polys_list)
+
+        if mesh_linked:
+            mesh_vertices = [[v for row in obj for v in row] for obj in verts_list] if separate else verts_list
+            self.outputs['Mesh'].sv_set(compose_meshes(mesh_vertices, edges_list, polys_list))
 
 
 def register():

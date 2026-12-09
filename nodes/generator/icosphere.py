@@ -25,6 +25,7 @@ from bpy.props import BoolProperty, BoolVectorProperty, EnumProperty, FloatPrope
 
 from sverchok.data_structure import updateNode
 from sverchok.dependencies import numba
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_output_mode_property
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.utils.math import from_cylindrical
 from sverchok.utils.nodes_mixins.recursive_nodes import SvRecursiveNode
@@ -274,7 +275,7 @@ def _unit_icosphere(subdivisions, use_numba, need_edges, need_faces, cache):
     return _generate_unit_icosphere(subdivisions, use_numba, need_edges, need_faces)
 
 
-class SvIcosphereNodeMk2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
+class SvIcosphereNodeMk2(SvMeshTransportMixin, SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
     """IcoSphere MK2. [default]
     Subdivisions, min (0): [2]
     Radius, min (0): [1.0]
@@ -324,6 +325,9 @@ class SvIcosphereNodeMk2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
         description="Output NumPy arrays instead of nested Python lists",
         default=(False, False, False), size=3, update=updateNode)
 
+    mesh_component_outputs = ('Vertices', 'Edges', 'Faces')
+    mesh_output_mode: mesh_output_mode_property()
+
     def sv_init(self, context):
         self['subdivisions'] = 2
         self.inputs.new('SvStringsSocket', 'Subdivisions').prop_name = 'subdivisions'
@@ -331,8 +335,10 @@ class SvIcosphereNodeMk2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
         self.outputs.new('SvVerticesSocket', 'Vertices')
         self.outputs.new('SvStringsSocket', 'Edges')
         self.outputs.new('SvStringsSocket', 'Faces')
+        self.init_mesh_output()
 
     def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
         layout.prop(self, 'implementation')
         if self.implementation == 'NUMBA' and numba is None:
             layout.label(text='Numba unavailable: using NumPy', icon='INFO')
@@ -351,11 +357,14 @@ class SvIcosphereNodeMk2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
             socket.nesting_level = 1
             socket.pre_processing = 'ONE_ITEM'
 
+    recursive_mesh_outputs = ('Vertices', 'Edges', 'Faces')
+
     def process_data(self, params):
         out_verts, out_edges, out_faces = [], [], []
         use_bmesh = self.implementation == 'BMESH'
         use_numba = self.implementation == 'NUMBA' and numba is not None
-        want_verts, want_edges, want_faces = (s.is_linked for s in self.outputs)
+        want_verts, want_edges, want_faces = (self.mesh_output_linked() or self.outputs[name].is_linked
+                                              for name in self.mesh_component_outputs)
 
         for subdivisions, radius in zip(*params):
             subdivisions = max(0, min(int(subdivisions), self.subdivisions_max))

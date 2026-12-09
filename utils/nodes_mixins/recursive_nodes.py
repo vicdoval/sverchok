@@ -175,16 +175,24 @@ class SvRecursiveNode():
 
             params.append(p)
 
-        one_output = len(self.outputs) == 1
+        mesh_outputs = getattr(self, 'recursive_mesh_outputs', ())
+        outputs = [s for s in self.outputs if not (mesh_outputs and s.name == 'Mesh')]
+        one_output = len(outputs) == 1
 
         if self.build_bmesh:
             params, input_nesting = self.update_params_to_bmesh(params, input_nesting)
 
-        result = process_matched(params, self.process_data, self.list_match, input_nesting, len(self.outputs))
+        result = process_matched(params, self.process_data, self.list_match, input_nesting, len(outputs))
+
+        if mesh_outputs and self.mesh_output_linked():
+            from sverchok.utils.mesh.mesh_transport import compose_meshes
+            values = dict(zip((s.name for s in outputs), result))
+            self.outputs['Mesh'].sv_set(compose_meshes(*(values[name] if name else None
+                                                       for name in mesh_outputs)))
 
         if one_output:
-            self.outputs[0].sv_set(result)
+            outputs[0].sv_set(result)
         else:
-            for s, r in zip(self.outputs, result):
+            for s, r in zip(outputs, result):
                 if s.is_linked:
                     s.sv_set(r)
