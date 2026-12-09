@@ -11,7 +11,7 @@ This is a restricted adaptation for simple single contours with distinct
 projected vertices, not a general port of Blender's scanfill library.
 Not used by the production area dispatcher pending legacy parity tests.
 """
-from math import hypot, sqrt
+from math import hypot
 import numpy as np
 
 
@@ -80,7 +80,7 @@ def sweep_triangles(points):
 
     def cosine(a,b,c):
         ux,uy=xy[b][0]-xy[a][0],xy[b][1]-xy[a][1]
-        vx,vy=xy[c][0]-xy[a][0],xy[c][1]-xy[a][1]
+        vx,vy=xy[b][0]-xy[c][0],xy[b][1]-xy[c][1]
         return (ux*vx+uy*vy)/(hypot(ux,uy)*hypot(vx,vy))
 
     for i in range(n):
@@ -100,9 +100,11 @@ def sweep_triangles(points):
             bottom=min(xy[left][1],xy[right][1])
             candidates=[]
             for c in order[pos+1:]:
+                if available[c]:
+                    continue
                 if xy[c][1]<=bottom:
                     break
-                if not available[c] and side(left,a,c) and side(a,right,c) and side(right,left,c):
+                if side(left,a,c) and side(a,right,c) and side(right,left,c):
                     candidates.append(c)
             if candidates:
                 c=max(candidates,key=lambda i:cosine(a,left,i))

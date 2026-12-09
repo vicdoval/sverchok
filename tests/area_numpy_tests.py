@@ -116,7 +116,7 @@ class AreaKernelTests(unittest.TestCase):
 
 
     def test_experimental_sweep_against_legacy(self):
-        from sverchok.utils.modules.area_scanfill import sweep_area
+        from sverchok.utils.modules.area_scanfill import sweep_area, sweep_triangles
         rng = np.random.default_rng(2026)
         for kind in ('convex','concave'):
             errors=[]
@@ -134,7 +134,13 @@ class AreaKernelTests(unittest.TestCase):
                     except ValueError:
                         failures+=1
                         continue
-                    errors.append(abs(new-old)/old)
+                    error = abs(new-old)/old
+                    errors.append(error)
+                    if error > 2e-6:
+                        old_tris = tessellate([[Vector(p) for p in v]])
+                        print('AREA_SWEEP_MISMATCH',kind,sides,error,
+                              'legacy',old_tris,'new',sweep_triangles(v),
+                              'points',v.tolist(),flush=True)
             print('AREA_SWEEP_SAMPLE',kind,len(errors),'failed',failures,
                   'median',float(np.median(errors)) if errors else None,
                   'max',max(errors,default=None),
