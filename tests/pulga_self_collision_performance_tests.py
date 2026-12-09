@@ -213,3 +213,68 @@ class SelfCollisionPerformanceTests(unittest.TestCase):
                 t=perf_counter();faces._edge_contacts_bvh_jit(*args,base);samples.append(perf_counter()-t)
             times.append(float(np.median(samples)))
         print(f'PULGA static edges n={n} exhaustive={times[0]:.6f}s bvh={times[1]:.6f}s speedup={times[0]/times[1]:.3f}x')
+
+
+    def test_adaptive_bvh_rebuild_and_quality(self):
+        from sverchok.utils.pulga_contact_bvh import (
+            ContactBVHCache,_prepare_contact_bvh,_quality_score,_query_contact_bvh)
+        rng=np.random.default_rng(42)
+        points=np.array([[float(x),float(y),0.] for y in range(16) for x in range(16)])
+        cache=ContactBVHCache(quality_interval=2)
+        def update(p):
+            bounds=np.column_stack((p-.05,p+.05))
+            cache.update(*_prepare_contact_bvh(bounds,True,*cache.arguments()))
+            return bounds
+        update(points)
+        baseline=cache.reference_quality
+        update(points+10.)
+        self.assertAlmostEqual(_quality_score(cache.tree,cache.base),baseline,places=10)
+        self.assertFalse(cache.rebuild_requested)
+        shuffled=points[rng.permutation(len(points))]
+        update(shuffled)
+        bounds=update(shuffled)
+        self.assertTrue(cache.rebuild_requested)
+        stack=np.empty(64,dtype=np.int64)
+        candidates=np.empty(len(points),dtype=np.int64)
+        for p in points[::17]:
+            count=_query_contact_bvh(cache.tree,cache.order,cache.base,*p,.1,stack,candidates)
+            expected=np.flatnonzero(np.all((p>=bounds[:,:3]-.1)&(p<=bounds[:,3:]+.1),axis=1))
+            np.testing.assert_array_equal(candidates[:count],expected)
+        update(shuffled)
+        self.assertEqual(cache.rebuilds,2)
+        self.assertLess(cache.reference_quality,baseline*1.1)
+
+    @unittest.skipUnless(edges.HAS_NUMBA,'Numba unavailable')
+    def test_adaptive_bvh_benchmark(self):
+        from sverchok.utils.pulga_contact_bvh import ContactBVHCache
+        rng=np.random.default_rng(44)
+        n=4096
+        points=np.array([[float(x),float(y),0.] for y in range(64) for x in range(64)])
+        eds=np.arange(n).reshape(-1,2)
+        velocity=np.zeros_like(points)
+        swapped=points.reshape(-1,2,3)[rng.permutation(n//2)].reshape(-1,3)
+        # Compare different deformation timings rather than placing the shock
+        # immediately before the fixed scheduler's scheduled rebuild.
+        scenarios={
+            'small-motion': [points + .01*rng.normal(size=points.shape) for _ in range(72)],
+            'early-shock': [points + .01*rng.normal(size=points.shape) for _ in range(2)]
+                          + [swapped + .01*rng.normal(size=points.shape) for _ in range(30)],
+            'late-shock': [points + .01*rng.normal(size=points.shape) for _ in range(12)]
+                         + [swapped + .01*rng.normal(size=points.shape) for _ in range(12)],
+        }
+        for scenario,snapshots in scenarios.items():
+            timings=[[],[]]
+            rebuilds=[]
+            for repetition in range(3):
+                for i in ((0,1) if repetition%2==0 else (1,0)):
+                    cache=(ContactBVHCache(rebuild_interval=16,quality_interval=0)
+                           if i==0 else ContactBVHCache())
+                    edges.contact_forces(points,velocity,[.1],eds,[1.],[0.],[0.],'NUMBA',True,cache)
+                    start=perf_counter()
+                    for p in snapshots:
+                        edges.contact_forces(p,velocity,[.1],eds,[1.],[0.],[0.],'NUMBA',True,cache)
+                    timings[i].append(perf_counter()-start)
+                    if repetition==0:
+                        rebuilds.append(cache.rebuilds)
+            fixed,adaptive=map(np.median,timings)
+            print(f'PULGA adaptive BVH scenario={scenario} n={n} fixed={fixed:.6f}s adaptive={adaptive:.6f}s rebuilds={rebuilds} speedup={fixed/adaptive:.3f}x')

@@ -84,31 +84,69 @@ if numba is not None:
     _query_contact_bvh = numba.extending.register_jitable(_query_contact_bvh)
 
 
+def _quality_score(tree, base):
+    """Normalized sum of internal box widths, including flat/line geometry.
+
+    Higher values indicate larger overlapping traversal regions. Uniform
+    translation/scale do not change the score in exact arithmetic. NumPy
+    also keeps the explicitly selected non-JIT contact engine non-JIT.
+    """
+    if base <= 1:
+        return 0.
+    root = np.sum(tree[1,3:]-tree[1,:3])
+    if root <= 0. or not np.isfinite(root):
+        return 0.
+    boxes=tree[1:base]
+    valid=boxes[:,0]<=boxes[:,3]
+    return float(np.sum((boxes[valid,3:]-boxes[valid,:3])/root))
+
+
 class ContactBVHCache:
-    """Owned by one force instance; rebuild periodically, refit otherwise.
+    """Owned by one force instance; refit until traversal quality degrades.
 
     Reordering only affects traversal cost, not correctness. A new solver
     setup creates a new cache, so topology and mutable buffers never cross
     independent simulations.
     """
-    def __init__(self, rebuild_interval=16):
+    def __init__(self, rebuild_interval=64, quality_interval=4, quality_ratio=1.5):
         self.tree = np.empty((0,6), dtype=np.float64)
         self.order = np.empty(0, dtype=np.int64)
         self.base = 0
         self.age = 0
         self.rebuild_interval = rebuild_interval
+        self.quality_interval = quality_interval
+        self.quality_ratio = quality_ratio
+        self.reference_quality = None
+        self.rebuild_requested = False
+        self.rebuilds = 0
 
     def arguments(self):
-        if self.age >= self.rebuild_interval:
+        if self.age >= self.rebuild_interval or self.rebuild_requested:
             self.tree = np.empty((0,6), dtype=np.float64)
             self.order = np.empty(0,dtype=np.int64)
             self.base = 0
             self.age = 0
+            self.reference_quality = None
+            self.rebuild_requested = False
         return self.tree,self.order,self.base
 
     def update(self, tree, order, base):
+        # A newly allocated tree also occurs when topology/count changes.
+        rebuilt = base > 0 and not np.shares_memory(tree,self.tree)
         self.tree,self.order,self.base = tree,order,base
+        if rebuilt:
+            self.age = 0
+            self.reference_quality = None
+            self.rebuild_requested = False
+            self.rebuilds += 1
         self.age += 1
+        if base > 0 and self.quality_interval > 0:
+            if self.reference_quality is None:
+                self.reference_quality = _quality_score(tree,base)
+            elif self.age % self.quality_interval == 0:
+                quality = _quality_score(tree,base)
+                if quality > self.quality_ratio * self.reference_quality:
+                    self.rebuild_requested = True
 
 
 def _prepare_contact_bvh(bounds, enabled, tree, order, base):
