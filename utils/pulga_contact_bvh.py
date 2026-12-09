@@ -84,35 +84,13 @@ if numba is not None:
     _query_contact_bvh = numba.extending.register_jitable(_query_contact_bvh)
 
 
-def _contact_bvh_quality(tree, base):
+def _quality_score(tree, base):
     """Normalized sum of internal box widths, including flat/line geometry.
 
     Higher values indicate larger overlapping traversal regions. Uniform
-    translation/scale do not change the score in exact arithmetic.
+    translation/scale do not change the score in exact arithmetic. NumPy
+    also keeps the explicitly selected non-JIT contact engine non-JIT.
     """
-    if base <= 1:
-        return 0.
-    root = 0.
-    for axis in range(3):
-        root += tree[1,axis+3]-tree[1,axis]
-    if root <= 0. or not np.isfinite(root):
-        return 0.
-    total = 0.
-    for j in range(1,base):
-        if tree[j,0] <= tree[j,3]:
-            for axis in range(3):
-                total += (tree[j,axis+3]-tree[j,axis])/root
-    return total
-
-
-_quality_jit = None
-if numba is not None and not numba.config.DISABLE_JIT:
-    _quality_jit = numba.njit(cache=True)(_contact_bvh_quality)
-
-
-def _quality_score(tree, base):
-    if _quality_jit is not None:
-        return _quality_jit(tree,base)
     if base <= 1:
         return 0.
     root = np.sum(tree[1,3:]-tree[1,:3])
