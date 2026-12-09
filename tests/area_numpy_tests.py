@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Blender integration and legacy numerical reference, not a runtime dependency."""
 import unittest
+from unittest.mock import patch
 import numpy as np
 from mathutils import Vector
 from mathutils.geometry import area_tri as area
@@ -130,6 +131,17 @@ class AreaKernelTests(unittest.TestCase):
             self.assertLessEqual(max(errors),2e-6)
 
 
+    def test_explicit_mathutils_backend(self):
+        from sverchok.utils.modules.area_legacy import areas_from_polygons_legacy
+        v = np.array([[0,0,0],[3,0,0],[3,3,1],[1,1,0.5],[0,3,0]], dtype=float)
+        f = [[0,1,2], [0,1,2,3], [0,1,2,3,4], [0,1], []]
+        for verts in (v, v.tolist()):
+            for faces in (f, f[:0], [np.array(face, dtype=np.intp) for face in f]):
+                for summed in (False, True):
+                    self.assertEqual(areas_from_polygons_legacy(verts, faces, summed),
+                                     legacy_reference(verts, faces, summed))
+
+
 class AreaNodeTests(EmptyTreeTestCase):
     def test_groups_and_ungrouped(self):
         self.tree.sv_process = False
@@ -169,3 +181,50 @@ class AreaNodeTests(EmptyTreeTestCase):
         expected = legacy_reference(v, f[:-1], True)
         np.testing.assert_allclose(node.outputs['area'].sv_get(), [expected],
                                    rtol=2e-6)
+
+
+    def test_implementation_selection(self):
+        from sverchok.utils.modules import area_legacy
+        self.tree.sv_process = False
+        node = self.tree.nodes.new('SvAreaNodeMK2')
+        self.assertEqual(node.implementation, 'AUTO')
+        v = [[0,0,0],[3,0,0],[3,3,1],[1,1,.5],[0,3,0]]
+        f = [[0,1,2], [0,1,2,3], [0,1,2,3,4], []]
+        for name in ('vertices', 'polygons', 'groups_id'):
+            src = self.tree.nodes.new('NodeReroute')
+            self.tree.links.new(src.outputs[0], node.inputs[name])
+        for out in node.outputs:
+            sink = self.tree.nodes.new('NodeReroute')
+            self.tree.links.new(out, sink.inputs[0])
+        sv_set_socket(node.inputs['vertices'], [v])
+        sv_set_socket(node.inputs['polygons'], [f])
+        for implementation in ('AUTO', 'MATHUTILS', 'AUTO'):
+            node.implementation = implementation
+            for ids in ([2,None,2,1], [2,None], [], [2]*6):
+                sv_set_socket(node.inputs['groups_id'], [ids])
+                for summed in (False, True):
+                    node.sum_faces = summed
+                    with patch.object(area_legacy, 'areas_from_polygons_legacy',
+                                      wraps=area_legacy.areas_from_polygons_legacy) as legacy:
+                        node.process()
+                        self.assertEqual(legacy.called, implementation == 'MATHUTILS')
+                    if summed:
+                        expected_ids = sorted(set(ids[:len(f)]), key=lambda x: (x is not None, x))
+                        expected = [legacy_reference(v, [face for face, g in zip(f, ids)
+                                                        if g == key], True)[0]
+                                    for key in expected_ids]
+                    else:
+                        expected_ids = list(ids)
+                        expected = legacy_reference(v, f)
+                    actual = node.outputs['area'].sv_get()
+                    if implementation == 'MATHUTILS':
+                        self.assertEqual(actual, [expected])
+                    else:
+                        np.testing.assert_allclose(actual, [expected], rtol=2e-6, atol=1e-7)
+                    self.assertEqual(node.outputs['groups_id'].sv_get(), [expected_ids])
+        node.implementation = 'MATHUTILS'
+        node.sum_faces = True
+        sv_set_socket(node.inputs['polygons'], [f + [[99,99,99]]])
+        sv_set_socket(node.inputs['groups_id'], [[0]*len(f)])
+        node.process()
+        self.assertEqual(node.outputs['area'].sv_get(), [legacy_reference(v,f,True)])

@@ -16,7 +16,15 @@ Non-planar ngons use a standalone sweep triangulation adapted from the
 historical ScanFill algorithm. Unsupported projections fall back to a
 fan or ear clipping, and their areas may differ from previous versions. Self-intersections and holes are not supported.
 Mixed face sizes preserve input order. Outputs remain Python lists, and small
-floating-point differences from previous versions are possible.
+floating-point differences from previous versions are possible in Auto mode.
+
+The **Implementation** setting in the node's N-panel selects between:
+
+* **Auto** (default): the independent Python/NumPy/Numba kernel.
+* **Mathutils (Legacy)**: the original Blender-backed calculation, which may be
+  faster for small Python lists and preserves the historical tessellation.
+
+The setting is stored per node and does not change inputs, outputs or grouping.
 
 Inputs
 ------

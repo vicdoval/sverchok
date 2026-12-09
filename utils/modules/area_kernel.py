@@ -356,9 +356,10 @@ def areas_from_polygons(verts, polygons, sum_faces=False):
     return [sum(areas)] if sum_faces else areas
 
 
-def grouped_areas_from_polygons(verts, polygons, groups, sum_faces=False):
+def grouped_areas_from_polygons(verts, polygons, groups, sum_faces=False,
+                                *, area_function=areas_from_polygons):
     """Preserve historical group truncation, ordering and non-summed IDs."""
     if not sum_faces:
-        return areas_from_polygons(verts, polygons), list(groups)
+        return area_function(verts, polygons), list(groups)
     selected = polygons[:len(groups)] if len(groups) < len(polygons) else polygons
-    return group_areas(areas_from_polygons(verts, selected), groups)
+    return group_areas(area_function(verts, selected), groups)

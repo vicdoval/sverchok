@@ -17,12 +17,12 @@
 # ##### END GPL LICENSE BLOCK #####
 
 import bpy
-from bpy.props import BoolProperty
+from bpy.props import BoolProperty, EnumProperty
 
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode
 
-from sverchok.utils.modules.area_kernel import grouped_areas_from_polygons
+from sverchok.utils.modules.area_kernel import areas_from_polygons, grouped_areas_from_polygons
 
 class SvAreaNodeMK2(SverchCustomTreeNode, bpy.types.Node):
     ''' Area '''
@@ -32,6 +32,16 @@ class SvAreaNodeMK2(SverchCustomTreeNode, bpy.types.Node):
     sv_icon = 'SV_AREA'
 
     sum_faces: BoolProperty(name='sum faces', default=False, update=updateNode)
+
+    implementation: EnumProperty(
+        name="Implementation",
+        items=[
+            ('AUTO', "Auto", "Independent Python/NumPy calculation with optional Numba acceleration"),
+            ('MATHUTILS', "Mathutils (Legacy)", "Original Blender Mathutils calculation; may be faster for small Python lists"),
+        ],
+        default='AUTO',
+        update=updateNode,
+    )
 
     def sv_init(self, context):
         self.inputs.new('SvVerticesSocket', "vertices")
@@ -50,6 +60,10 @@ class SvAreaNodeMK2(SverchCustomTreeNode, bpy.types.Node):
     def draw_buttons(self, context, layout):
         layout.prop(self, "sum_faces", text="Sum Faces")
 
+    def sv_draw_buttons_ext(self, context, layout):
+        self.draw_buttons(context, layout)
+        layout.prop(self, "implementation")
+
     def process(self):
         inputs = self.inputs
         objs_vertices = inputs["vertices"].sv_get(default=None)
@@ -67,12 +81,17 @@ class SvAreaNodeMK2(SverchCustomTreeNode, bpy.types.Node):
         else:
             objs_groups_id=inputs["groups_id"].sv_get()
 
+        area_function = areas_from_polygons
+        if self.implementation == 'MATHUTILS':
+            from sverchok.utils.modules.area_legacy import areas_from_polygons_legacy
+            area_function = areas_from_polygons_legacy
+
         # no smart auto extending here.
         res_areas = []
         res_groups_id = []
         for vertices, polygons, groups_id in zip(objs_vertices, objs_polygons, objs_groups_id):
             obj1_areas, obj1_groups_id = grouped_areas_from_polygons(
-                vertices, polygons, groups_id, self.sum_faces)
+                vertices, polygons, groups_id, self.sum_faces, area_function=area_function)
 
             res_areas.append(obj1_areas)
             res_groups_id.append(obj1_groups_id)
