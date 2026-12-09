@@ -66,3 +66,43 @@ class InflatePerformanceTests(unittest.TestCase):
                     t=perf_counter();force.add(ps);samples.append(perf_counter()-t)
                 times.append(float(np.median(samples)))
             print(f'PULGA inflate faces={len(polys)} numpy={times[0]:.6f}s numba={times[1]:.6f}s speedup={times[0]/times[1]:.3f}x')
+
+
+    @unittest.skipUnless(core.HAS_NUMBA_INFLATE,'Numba unavailable')
+    def test_parallel_inflate_order_and_benchmark(self):
+        rng=np.random.default_rng(44)
+        numba=core.numba
+        original=numba.get_num_threads()
+        try:
+            numba.set_num_threads(min(4,original))
+            for n in (16,64,128,256):
+                vertices=np.array([[x,y,.1*rng.normal()] for y in range(n+1) for x in range(n+1)])
+                polys=[[y*(n+1)+x,y*(n+1)+x+1,(y+1)*(n+1)+x+1,(y+1)*(n+1)+x]
+                       for y in range(n) for x in range(n)]
+                # Exercise mixed polygon sizes and repeated vertices.
+                polys[0]=polys[0][:3]
+                polys[1]=polys[1]+[polys[1][0]]
+                polys[2][-1]=-1
+                force=core.SvInflateForce(polys,[.2],use_numba=True)
+                ps=system(vertices,[force])
+                offsets,faces=core._inflate_vertex_adjacency(force.targets,force.face_ids,len(vertices))
+                args=(vertices,force.corners,force.offsets,force._magnitude)
+                reference=np.full_like(vertices,.25)
+                result=reference.copy()
+                def serial():
+                    core._inflate_numba(*args,force.targets,force.face_ids,reference)
+                def parallel():
+                    core._inflate_parallel(*args,offsets,faces,result)
+                serial();parallel()
+                np.testing.assert_array_equal(result,reference)
+                times=[]
+                for run,out in ((serial,reference),(parallel,result)):
+                    samples=[]
+                    for _ in range(7):
+                        out.fill(.25)
+                        t=perf_counter();run();samples.append(perf_counter()-t)
+                    times.append(float(np.median(samples)))
+                print(f'PULGA inflate parallel faces={len(polys)} threads={numba.get_num_threads()} serial={times[0]:.6f}s parallel={times[1]:.6f}s speedup={times[0]/times[1]:.3f}x')
+            self.assertTrue(core._inflate_parallel.nopython_signatures)
+        finally:
+            numba.set_num_threads(original)
