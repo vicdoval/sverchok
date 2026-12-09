@@ -19,10 +19,70 @@ Largest node diffs (added/removed): Matrix Apply & Join 150/20, Mesh Join
 The substantial changes are primarily matching, dynamic socket grouping
 and legacy compatibility, not buffer ownership.
 
-Ownership and representation
-----------------------------
+Release scope: two sequential architecture PRs
+-----------------------------------------------
 
-Keep immutable bytes, fresh read-only NumPy views, and explicit copies when
+Phase 1: a transport-only Mesh Socket
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The first PR is a minimal, performance-neutral geometry transport layer.
+Treat a mesh as an atomic Python object containing the existing vertices,
+edges and polygons; it is not a file, a serialized Blender mesh, or a new
+geometry algorithm. Retain the component representation produced by the
+existing node (Python lists or NumPy arrays). Do not require conversion to
+float64, ragged polygon storage, immutable byte serialization, or a dense
+array merely to pass through the socket.
+
+A coordinate-only operation may create a new mesh value with new vertices
+and direct references to unchanged edges and polygons. Share the component
+objects, not the entire previous mesh. No topology cache, explicit
+reference counting, memory pools, BMesh reuse or viewer acceleration.
+Sharing is allowed only if vertex identity/order is preserved. The wrapper
+being immutable does not make its contents immutable: audit consumers for
+in-place writes and preserve the existing socket copy policy, with explicit
+private copies before modifying borrowed data. Do not silently expose
+writable shared buffers to an unaudited consumer.
+
+Keep the same geometric kernels, matching, nesting, indices, masks, and
+existing component outputs. Define a small common read/publish interface
+and avoid two independent algorithm paths. The Components-only route
+must not construct mesh wrappers or perform new conversions. A mesh-only
+link must not materialize unused components. Mixed-mode connections must
+retain correctness and existing saved tree compatibility. Migrate a small
+vertical slice first (generator, deformation, topology modifier, analyzer,
+viewer) before expanding coverage.
+
+Acceptance: benchmark the wrapper and actual linked node pipelines against
+the corresponding unchanged component layout, separately for lists and
+NumPy, with the same kernels, output settings and exact viewer behavior.
+Include branched consumers, mixed polygon sizes, full and incremental
+evaluation, and memory retention. Expect no material regression outside
+normal benchmark variance; report wrapper overhead on tiny meshes rather
+than claiming literally zero cost. Require parity and branch isolation
+before enlarging the first PR.
+
+Phase 2: optional representation and execution optimizations
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Only after Phase 1 is validated, review a separate PR (or small independent
+PRs) for compact immutable NumPy storage, ragged/dense face buffers,
+topology metadata and caches, optimized packing, direct-buffer analyzers,
+and exact topology-aware Mesh Viewer updates. Each optimization needs its
+own evidence and should not complicate the Phase 1 API.
+
+The existing experimental byte-buffer core and benchmark branches are useful
+reference implementations, not the required Phase 1 design. Preserve them
+for comparison, rather than automatically merging the optimizations into
+the first architecture PR.
+
+Independent geometric algorithms and correctness fixes continue to go to
+upstream master first, with their own tests/benchmarks. Neither architecture
+phase should carry an unrelated kernel optimization.
+
+Experimental ownership design (Phase 2 candidate)
+-------------------------------------------------
+
+The existing experimental implementation uses immutable bytes, fresh read-only NumPy views, and explicit copies when
 a kernel writes. with_vertices allocates new vertex storage; it shares
 edge/face buffers without copying them. This is not zero-copy coordinate
 output. Its same-count check is necessary but not sufficient: the caller
@@ -110,7 +170,7 @@ dedicated adapters, not in every node or in a universal over-generalized
 mixin. Extract reusable behavior only after parity tests protect the
 existing ordering and group IDs.
 
-Priority 3: keep viewer complexity out of nodes
+Priority 3 (Phase 2): keep viewer complexity out of nodes
 -----------------------------------------------
 
 The experimental combined viewer branch adds exact target connectivity
