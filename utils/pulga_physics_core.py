@@ -8,6 +8,8 @@
 import numpy as np
 import warnings
 from sverchok.dependencies import numba
+from sverchok.utils.pulga_contact_bvh import (
+    ContactBVHCache, _prepare_contact_bvh, _query_contact_bvh)
 
 def cross_indices3(n):
     '''create crossed indices'''
@@ -129,6 +131,82 @@ if numba is not None and not numba.config.DISABLE_JIT:
 HAS_NUMBA_LITE = _lite_pair_rows_jit is not None
 
 
+def _lite_spatial_contacts(verts, radii, collision, use_collide, use_grow,
+                           cached_tree, cached_order, cached_base):
+    """Stream spatial candidates per particle; never allocate a pair table."""
+    n = len(verts)
+    bounds = np.empty((n,6),dtype=np.float64)
+    for i in range(n):
+        for axis in range(3):
+            x = verts[i,axis]
+            # Conservative rounding at box boundaries; exact distance below.
+            pad = 8*np.finfo(np.float64).eps*(abs(x)+radii[i])
+            bounds[i,axis] = x-radii[i]-pad
+            bounds[i,axis+3] = x+radii[i]+pad
+    tree,order,base = _prepare_contact_bvh(bounds,True,cached_tree,cached_order,cached_base)
+    result = np.zeros((n,3),dtype=np.float64)
+    touch = np.zeros(n,dtype=np.bool_)
+    stack = np.empty(64,dtype=np.int64)
+    candidates = np.empty(n,dtype=np.int64)
+    for i in range(n):
+        px,py,pz = verts[i,0],verts[i,1],verts[i,2]
+        count = (_query_contact_bvh(tree,order,base,px,py,pz,radii[i],stack,candidates)
+                 if base else n)
+        for k in range(count):
+            j = candidates[k] if base else k
+            if i == j:
+                continue
+            x,y,z = px-verts[j,0],py-verts[j,1],pz-verts[j,2]
+            distance = np.sqrt(x*x+y*y+z*z)
+            sum_rad = radii[i]+radii[j]
+            if sum_rad <= distance:
+                continue
+            touch[i] = True
+            if not use_collide:
+                if use_grow:
+                    break
+                continue
+            corrected = np.minimum(1e4,np.maximum(1e-6,distance))
+            penetration = distance-sum_rad
+            strength = collision[0 if len(collision)==1 else j]
+            result[i,0] += -(x/corrected)*penetration*strength
+            result[i,1] += -(y/corrected)*penetration*strength
+            result[i,2] += -(z/corrected)*penetration*strength
+    return result,touch,tree,order,base
+
+
+_lite_spatial_contacts_jit = None
+if HAS_NUMBA_LITE:
+    _lite_spatial_contacts_jit = numba.njit(cache=True,boundscheck=True,error_model="numpy")(_lite_spatial_contacts)
+
+
+def _try_lite_spatial(ps,radii,collision,use_collide,use_grow):
+    """Return scratch forces and contact flags, or None for the dense loop."""
+    n = ps.v_len
+    if (_lite_spatial_contacts_jit is None or n < 512
+            or getattr(ps,'_lite_spatial_failed',False)
+            or not np.isfinite(ps.verts).all() or not np.isfinite(radii).all()
+            or np.any(radii<0.) or np.max(np.abs(ps.verts))>1e150
+            or np.max(radii)>1e150):
+        return None
+    # A very compact cloud tends to benefit from the existing direct loop.
+    if np.max(np.ptp(ps.verts,axis=0)) <= 8*np.max(radii):
+        return None
+    if not hasattr(ps,'_lite_contact_bvh'):
+        ps._lite_contact_bvh=ContactBVHCache()
+    cache=ps._lite_contact_bvh
+    try:
+        result,touch,tree,order,base = _lite_spatial_contacts_jit(
+            ps.verts,radii,collision,use_collide,use_grow,*cache.arguments())
+    except numba.core.errors.NumbaError as error:
+        ps._lite_spatial_failed=True
+        warnings.warn(f"Pulga Lite spatial JIT failed; using direct loop: {error}",
+                      RuntimeWarning,stacklevel=2)
+        return None
+    cache.update(tree,order,base)
+    return result,touch
+
+
 def self_react_accelerated(params):
     """JIT the normal float64 path; preserve blocked NumPy for other inputs."""
     ps, collision, initial_radii, gates, att_params, fit_params = params
@@ -150,6 +228,14 @@ def self_react_accelerated(params):
             or any(a.dtype.kind not in "bifu" or a.dtype.itemsize>8
                    for a in (radii,mass,collision,attract))):
         return self_react_blocked(params)
+    spatial = None if use_attract else _try_lite_spatial(ps,radii,collision,use_collide,use_grow)
+    if spatial is not None:
+        result,touch = spatial
+        ps.r += result
+        if use_grow:
+            _fit_touch_mask(ps,touch,fit_params)
+            ps.mass = ps.density * np.power(ps.rads,3)
+        return
     result = np.empty((n,3),dtype=np.float64)
     touch = np.empty(n,dtype=np.bool_)
     args=(ps.verts,radii,mass,collision,attract,decay,
