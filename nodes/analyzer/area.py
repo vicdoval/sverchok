@@ -16,19 +16,13 @@
 #
 # ##### END GPL LICENSE BLOCK #####
 
-import math
-
-from mathutils import Vector, Matrix
-
 import bpy
 from bpy.props import BoolProperty
 
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode
 
-from mathutils.geometry import area_tri as area
-from mathutils.geometry import tessellate_polygon as tessellate
-from sverchok.utils.modules.polygon_utils import areas_from_polygons
+from sverchok.utils.modules.polygon_utils import areas_from_polygons, can_vectorize_areas
 
 class SvAreaNodeMK2(SverchCustomTreeNode, bpy.types.Node):
     ''' Area '''
@@ -79,7 +73,17 @@ class SvAreaNodeMK2(SverchCustomTreeNode, bpy.types.Node):
         for vertices, polygons, groups_id in zip(objs_vertices, objs_polygons, objs_groups_id):
             obj1_areas = []
             obj1_groups_id = []
-            if self.sum_faces==True:
+            if self.sum_faces and can_vectorize_areas(vertices, polygons):
+                # Match the legacy truncation to the available group IDs.
+                selected = polygons[:len(groups_id)]
+                areas = areas_from_polygons(vertices, selected)
+                grouped = {}
+                for group_id, value in zip(groups_id, areas):
+                    grouped.setdefault(group_id, []).append(value)
+                for key in sorted(grouped, key=lambda x: (x is not None, x)):
+                    obj1_areas.append(sum(grouped[key]))
+                    obj1_groups_id.append(key)
+            elif self.sum_faces==True:
                 group_polygons=dict()
                 len_polygons = len(polygons)
                 for I, group_id in enumerate(groups_id):

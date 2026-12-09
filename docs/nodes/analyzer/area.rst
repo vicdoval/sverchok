@@ -9,6 +9,13 @@ Functionality
 
 Area node is one of the analyzer type. It is used to get the area of any polygon or groups of polygons, no matter the number of its vertices or its world position.
 
+For dense NumPy vertex and triangle or quad index arrays, Area automatically
+uses a vectorized calculation for sufficiently large meshes. Lists, small
+meshes, mixed face sizes and ngons retain the original calculation. Quads
+use the original fixed diagonal, including for non-planar faces. Outputs
+remain Python lists, with possible small floating-point rounding differences.
+No new node settings are required.
+
 Inputs
 ------
 

@@ -18,7 +18,24 @@ from sverchok.nodes.analyzer.mesh_filter import Faces
 from .edge_utils import adjacent_faces_idx
 
 
+def can_vectorize_areas(verts, polygons):
+    """Use the fast path only for sufficiently large, dense native arrays."""
+    return (isinstance(verts, np.ndarray) and verts.ndim == 2
+            and verts.shape[1] == 3 and verts.dtype.kind in 'fiu'
+            and isinstance(polygons, np.ndarray) and polygons.ndim == 2
+            and polygons.shape[1] in (3, 4) and polygons.dtype.kind in 'iu'
+            and len(polygons) >= 32)
+
+
 def areas_from_polygons(verts, polygons, sum_faces=False):
+    """Compute face areas, preserving the original list and sum contract."""
+    if can_vectorize_areas(verts, polygons):
+        areas = areas_from_polygons_numpy(verts, polygons)
+        return [sum(areas)] if sum_faces else areas
+    return _areas_from_polygons_legacy(verts, polygons, sum_faces)
+
+
+def _areas_from_polygons_legacy(verts, polygons, sum_faces=False):
     '''
     returns pols area as [float, float,...]
     vertices: list as [vertex, vertex, ...], being each vertex [float, float, float].
@@ -49,6 +66,37 @@ def areas_from_polygons(verts, polygons, sum_faces=False):
         areas = [sum(areas)]
 
     return areas
+
+
+def areas_from_polygons_numpy(verts, polygons):
+    """Same triangle and fixed-diagonal quad convention as the legacy kernel.
+
+    Keep ngons/mixed/irregular inputs on the tessellation path. Coordinates
+    are cast to float32 as mathutils does; sums of two triangle areas use
+    float64, like the existing Python addition. Return ordinary Python lists.
+    """
+    try:
+        faces = np.asarray(polygons)
+    except (ValueError, TypeError):
+        return _areas_from_polygons_legacy(verts, polygons)
+    if (faces.ndim != 2 or faces.shape[1] not in (3, 4)
+            or faces.dtype.kind not in 'iu'):
+        return _areas_from_polygons_legacy(verts, polygons)
+    vertices = np.asarray(verts, dtype=np.float32)
+    if vertices.ndim != 2 or vertices.shape[1] != 3:
+        return _areas_from_polygons_legacy(verts, polygons)
+    # Chunk to limit gathered coordinates and cross-product temporaries.
+    result = []
+    for start in range(0, len(faces), 65536):
+        xyz = vertices[faces[start:start+65536]]
+        def tri(i, j, k):
+            return (0.5 * np.linalg.norm(np.cross(
+                xyz[:, j] - xyz[:, i], xyz[:, k] - xyz[:, i]), axis=1)).astype(np.float64)
+        areas = tri(0, 1, 2)
+        if faces.shape[1] == 4:
+            areas += tri(0, 2, 3)
+        result.extend(areas.tolist())
+    return result
 
 
 def pols_perimeters(verts, polygons, sum_perimeters=False, output_numpy=False):
