@@ -9,6 +9,15 @@ Functionality
 
 Area node is one of the analyzer type. It is used to get the area of any polygon or groups of polygons, no matter the number of its vertices or its world position.
 
+Area uses a standalone Python/NumPy kernel with optional Numba acceleration.
+Triangle and quad areas use the historical fixed diagonal for quads. Simple
+planar ngons use their oriented area vector, including concave polygons.
+Non-planar ngons use a standalone sweep triangulation adapted from the
+historical ScanFill algorithm. Unsupported projections fall back to a
+fan or ear clipping, and their areas may differ from previous versions. Self-intersections and holes are not supported.
+Mixed face sizes preserve input order. Outputs remain Python lists, and small
+floating-point differences from previous versions are possible.
+
 Inputs
 ------
 
