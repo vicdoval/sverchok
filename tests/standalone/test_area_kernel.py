@@ -85,9 +85,9 @@ class StandaloneAreaTests(unittest.TestCase):
         v = np.eye(3)
         f = [[0, 1, 2]] * 64
         self.assertIsNotNone(ak.prepare_auto_dense(v, f))
-        self.assertIsNone(ak.prepare_auto_dense(v.tolist(), f))
+        self.assertIsNotNone(ak.prepare_auto_dense(v.tolist(), f))
         self.assertIsNotNone(ak.prepare_auto_dense(v.tolist(), f * 2))
-        self.assertIsNone(ak.prepare_auto_dense(v, f[:63]))
+        self.assertIsNone(ak.prepare_auto_dense(v, f[:31]))
         self.assertIsNone(ak.prepare_auto_dense(v, f + [[0, 1, 2, 0]]))
         np.testing.assert_allclose(ak.dense_areas(v, f, 'auto'), reference(v, f))
 
@@ -216,3 +216,30 @@ class GeneralPolygonTests(unittest.TestCase):
         expected = sum(reference(v,[[1,2,3],[0,1,3],[0,3,4]]))
         with patch('area_scanfill.sweep_area',side_effect=ValueError('projection')):
             self.assertAlmostEqual(ak.areas_from_polygons(v,[[0,1,2,3,4]])[0],expected)
+
+
+    def test_scalar_cache_is_local_and_lazy(self):
+        v = [[0,0,0],[1,0,0],[0,1,0],None]
+        f = [[0,1,2],[-4,1,2],[]]*8
+        self.assertEqual(ak.scalar_areas(v,f),[.5,.5,0.]*8)
+        v[1][0] = 2
+        self.assertEqual(ak.scalar_areas(v,f),[1.,1.,0.]*8)
+        with self.assertRaises(IndexError):
+            ak.scalar_areas(v,[[0,1,9]]*8)
+
+    def test_dense_manual_cross_parity(self):
+        rng = np.random.default_rng(42)
+        v = rng.normal(size=(500,3)).astype(np.float32)
+        for size in (1,8,32,1024,65537):
+            for sides in (3,4):
+                f = rng.integers(0,len(v),size=(size,sides),dtype=np.intp)
+                f[0] = 0
+                q = v[f]
+                def tri(a,b,c):
+                    return (0.5*np.linalg.norm(np.cross(q[:,b]-q[:,a],
+                               q[:,c]-q[:,a]),axis=1)).astype(np.float64)
+                expected = tri(0,1,2)
+                if sides == 4:
+                    expected += tri(0,2,3)
+                np.testing.assert_allclose(ak.numpy_dense(v,f),expected,
+                                           rtol=2e-6,atol=1e-7)

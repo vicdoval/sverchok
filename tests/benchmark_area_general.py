@@ -8,7 +8,7 @@ import area_kernel as ak
 
 def main():
     rng = np.random.default_rng(42)
-    for count in (32,128,1024,16384,65536):
+    for count in (1,8,16,32,64,128,1024,16384,65536):
         v = rng.random((count*2,3)).astype(np.float32)
         tri = rng.integers(0,len(v),size=(count,3),dtype=np.intp)
         quad = rng.integers(0,len(v),size=(count,4),dtype=np.intp)

@@ -10,8 +10,11 @@ from math import hypot, isfinite, sqrt
 
 
 def triangle_area(a, b, c):
-    ux, uy, uz = b[0]-a[0], b[1]-a[1], b[2]-a[2]
-    vx, vy, vz = c[0]-a[0], c[1]-a[1], c[2]-a[2]
+    ax, ay, az = a
+    bx, by, bz = b
+    cx, cy, cz = c
+    ux, uy, uz = bx-ax, by-ay, bz-az
+    vx, vy, vz = cx-ax, cy-ay, cz-az
     x, y, z = uy*vz-uz*vy, uz*vx-ux*vz, ux*vy-uy*vx
     return 0.5 * sqrt(x*x+y*y+z*z)
 

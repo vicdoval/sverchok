@@ -100,7 +100,7 @@ class AreaKernelTests(unittest.TestCase):
         from statistics import median
         from time import perf_counter
         rng = np.random.default_rng(2026)
-        for count in (32,1024,65536):
+        for count in (1,8,32,64,128,1024,65536):
             v = rng.random((count*2,3)).tolist()
             for sides in (3,4):
                 f = rng.integers(0,len(v),size=(count,sides)).tolist()

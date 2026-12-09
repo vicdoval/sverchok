@@ -15,6 +15,8 @@ else:
     from area_ngon import triangle_area, ngon_area
 
 _FLOAT3 = Struct('=fff')
+_pack_point = _FLOAT3.pack
+_unpack_point = _FLOAT3.unpack
 
 COLD_WORK = 5_000_000  # accumulated face count before attempting JIT
 PARALLEL_MIN = 4096
@@ -28,10 +30,10 @@ def can_vectorize_areas(verts, polygons):
     if isinstance(verts, np.ndarray):
         if verts.ndim != 2 or verts.shape[1] != 3 or verts.dtype.kind not in 'fiu':
             return False
-        threshold = 32 if isinstance(polygons, np.ndarray) else 64
+        threshold = 8 if isinstance(polygons, np.ndarray) else 32
     else:
         # Conversion of a very large unused vertex pool can dominate.
-        threshold = 128
+        threshold = 64
         if not isinstance(verts, (list, tuple)) or len(verts) > 8 * len(polygons):
             return False
     if isinstance(polygons, np.ndarray):
@@ -66,6 +68,21 @@ def prepare_dense(verts, polygons):
     return vertices, faces
 
 
+def _cross_area(u, v):
+    """Float32 cross product and norm, without generic np.cross dispatch."""
+    x = u[:, 1]*v[:, 2] - u[:, 2]*v[:, 1]
+    y = u[:, 2]*v[:, 0] - u[:, 0]*v[:, 2]
+    z = u[:, 0]*v[:, 1] - u[:, 1]*v[:, 0]
+    x *= x
+    y *= y
+    z *= z
+    x += y
+    x += z
+    np.sqrt(x, out=x)
+    x *= np.float32(0.5)
+    return x.astype(np.float64)
+
+
 def numpy_dense(vertices, faces):
     """Area array, bounded temporary memory; inputs are prepared buffers."""
     # NumPy may wrap uint64 indices to signed pointer-sized integers.
@@ -75,15 +92,11 @@ def numpy_dense(vertices, faces):
     result = np.empty(len(faces), dtype=np.float64)
     for start in range(0, len(faces), 65536):
         xyz = vertices[faces[start:start + 65536]]
-
-        def tri(i, j, k):
-            return (0.5 * np.linalg.norm(np.cross(
-                xyz[:, j] - xyz[:, i], xyz[:, k] - xyz[:, i]),
-                axis=1)).astype(np.float64)
-
-        areas = tri(0, 1, 2)
+        origin = xyz[:, 0]
+        diagonal = xyz[:, 2] - origin
+        areas = _cross_area(xyz[:, 1] - origin, diagonal)
         if faces.shape[1] == 4:
-            areas += tri(0, 2, 3)
+            areas += _cross_area(diagonal, xyz[:, 3] - origin)
         result[start:start + len(areas)] = areas
     return result
 
@@ -209,7 +222,7 @@ def _point(verts, i):
     p = verts[index(i)]
     # Match the historical coordinate quantization without converting the
     # entire vertex pool for small/sparse or irregular meshes.
-    return _FLOAT3.unpack(_FLOAT3.pack(*p))
+    return _unpack_point(_pack_point(*p))
 
 
 def scalar_face_area(verts, face):
@@ -227,8 +240,34 @@ def scalar_face_area(verts, face):
 
 
 def scalar_areas(verts, polygons):
-    """Independent scalar baseline; no conversion of unused vertices."""
-    return [scalar_face_area(verts, face) for face in polygons]
+    """Scalar baseline, lazily quantizing referenced vertices only once."""
+    if len(polygons) < 8:
+        return [scalar_face_area(verts, face) for face in polygons]
+    cache = {}
+
+    def point(i):
+        key = index(i)
+        p = cache.get(key)
+        if p is None:
+            p = _unpack_point(_pack_point(*verts[key]))
+            cache[key] = p
+        return p
+
+    result = []
+    for face in polygons:
+        size = len(face)
+        if size < 3:
+            result.append(0.0)
+            continue
+        a, b, c = point(face[0]), point(face[1]), point(face[2])
+        if size == 3:
+            result.append(triangle_area(a, b, c))
+        elif size == 4:
+            result.append(triangle_area(a, b, c) +
+                          triangle_area(a, c, point(face[3])))
+        else:
+            result.append(ngon_area([a, b, c] + [point(i) for i in face[3:]]))
+    return result
 
 
 def numpy_ngons(vertices, faces):
@@ -301,7 +340,7 @@ def areas_from_polygons(verts, polygons, sum_faces=False):
                     positions.append(pos)
                     faces.append(face)
             for size, (positions, faces) in batches.items():
-                threshold = 64 if size > 4 or isinstance(verts, np.ndarray) else 128
+                threshold = 64 if size > 4 or not isinstance(verts, np.ndarray) else 32
                 buffers = (_batch_buffers(dense_vertices, faces, size)
                            if dense_vertices is not None and len(faces) >= threshold
                            else None)
