@@ -93,3 +93,13 @@ class AdaptivePolygonsTests(SverchokTestCase):
                                 'Donor Index': [[0,1,0]]},
                                matching_mode='PERFACE', donor_matching_mode='INDEX')
         self.assertEqual(result['FaceData'], [[None], ['second'], [None]])
+
+    def test_join_numpy_vertices_with_and_without_weld(self):
+        for weld in (False, True):
+            with self.subTest(weld=weld):
+                result = self.run_node(join=True, remove_doubles=weld, output_numpy=True)
+                self.assertIsInstance(result['Vertices'][0], np.ndarray)
+                self.assertEqual(result['Vertices'][0].shape[1], 3)
+                self.assertEqual(len(result['Vertices'][0]), len(result['VertRecptIdx'][0]))
+                self.assertEqual(len(result['Edges'][0]), len(result['EdgeRecptIdx'][0]))
+                self.assertEqual(len(result['Polygons'][0]), len(result['FaceRecptIdx'][0]))
