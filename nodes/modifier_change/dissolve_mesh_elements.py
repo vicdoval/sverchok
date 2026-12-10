@@ -10,6 +10,7 @@ import bpy
 import bmesh
 
 from sverchok.data_structure import updateNode, fixed_iter
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_input_mode_property, mesh_output_mode_property
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.utils.sv_bmesh_utils import empty_bmesh, add_mesh_to_bmesh, mesh_indexes_from_bmesh
 from sverchok.utils.nodes_mixins.sockets_config import ModifierNode
@@ -18,7 +19,7 @@ modes = [(n, n, '', ic, i) for i, (n, ic) in
          enumerate(zip(('Verts', 'Edges', 'Faces'), ('VERTEXSEL', 'EDGESEL', 'FACESEL')))]
 
 
-class SvDissolveMeshElements(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
+class SvDissolveMeshElements(SvMeshTransportMixin, ModifierNode, SverchCustomTreeNode, bpy.types.Node):
     """
     Triggers: dissolve delete remove
 
@@ -32,6 +33,11 @@ class SvDissolveMeshElements(ModifierNode, SverchCustomTreeNode, bpy.types.Node)
     use_face_split: bpy.props.BoolProperty(update=updateNode)
     use_boundary_tear: bpy.props.BoolProperty(update=updateNode)
     use_verts: bpy.props.BoolProperty(update=updateNode)
+
+    mesh_component_inputs = ('Verts', 'Edges', 'Faces')
+    mesh_component_outputs = ('Verts', 'Edges', 'Faces')
+    mesh_input_mode: mesh_input_mode_property()
+    mesh_output_mode: mesh_output_mode_property()
 
     def sv_init(self, context):
         self.inputs.new('SvVerticesSocket', 'Verts')
@@ -47,8 +53,11 @@ class SvDissolveMeshElements(ModifierNode, SverchCustomTreeNode, bpy.types.Node)
         self.outputs.new('SvStringsSocket', 'Edges ind')
         self.outputs.new('SvStringsSocket', 'Face ind')
         self.outputs.new('SvStringsSocket', 'Loop ind')
+        self.init_mesh_input()
+        self.init_mesh_output()
 
     def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
         layout.prop(self, 'use_face_split', toggle=1)
         layout.prop(self, 'use_boundary_tear', toggle=1)
         layout.prop(self, 'use_verts', toggle=1)
@@ -58,9 +67,12 @@ class SvDissolveMeshElements(ModifierNode, SverchCustomTreeNode, bpy.types.Node)
         layout.prop(self, 'mask_mode', expand=True, text='')
 
     def process(self):
-        verts = self.inputs['Verts'].sv_get(deepcopy=False, default=[])
-        edges = self.inputs['Edges'].sv_get(deepcopy=False, default=[])
-        faces = self.inputs['Faces'].sv_get(deepcopy=False, default=[])
+        verts, edges, faces = self.read_geometry(defaults=([], [], []), flatten=True)
+        if self.uses_mesh_input() and not verts:
+            for socket in self.outputs:
+                if socket.is_linked:
+                    socket.sv_set([])
+            return
         masks = self.inputs['Mask'].sv_get(deepcopy=False, default=[])
 
         obj_n = max(len(verts), len(edges), len(faces), len(masks))
@@ -100,6 +112,10 @@ class SvDissolveMeshElements(ModifierNode, SverchCustomTreeNode, bpy.types.Node)
                 out_fi.append(fi)
                 out_li.append(li)
 
+        if self.mesh_output_linked():
+            from sverchok.utils.mesh.mesh_transport import compose_meshes
+            self.outputs['Mesh'].sv_set(compose_meshes(out_v, out_e if len(out_e) else None,
+                                                       out_f if len(out_f) else None))
         self.outputs['Verts'].sv_set(out_v)
         self.outputs['Edges'].sv_set(out_e)
         self.outputs['Faces'].sv_set(out_f)
