@@ -313,6 +313,30 @@ class OutputData():
         self.edge_recpt_idx_out = [self.edge_recpt_idx_out]
         self.face_recpt_idx_out = [self.face_recpt_idx_out]
 
+class RecipientNormalCache:
+    """Lazy per-recipient vertex normals, including the optional shell factor.
+
+    Construct after applying custom normals. A shared vertex's shell factor
+    depends on the unchanged BMesh, not on the recipient patch using it.
+    """
+    def __init__(self, vertices, use_shell_factor):
+        self.vertices = vertices
+        self.use_shell_factor = use_shell_factor
+        self.cache = {}
+
+    def for_face(self, indices):
+        result = []
+        for i in indices:
+            if i not in self.cache:
+                vert = self.vertices[i]
+                normal = vert.normal.copy()
+                if self.use_shell_factor:
+                    normal *= vert.calc_shell_factor()
+                self.cache[i] = normal
+            result.append(self.cache[i])
+        return result
+
+
 class RecptFaceData():
     def __init__(self):
         self.vertices_co = []
@@ -1294,6 +1318,8 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
                 face_layer = bm.faces.layers.int.get("initial_index")
                 for face in bm.faces:
                     face.normal = custom_normals[face[face_layer]]
+            normal_cache = RecipientNormalCache(bm_verts, self.use_shell_factor)
+
             if single_donor:
                 verts_donor = [verts_donor]
                 edges_donor = [edges_donor]
@@ -1337,10 +1363,7 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
                 recpt_face_data.normal_mode = n_mode
                 recpt_face_data.center = recpt_face_bm.calc_center_median()
                 recpt_face_data.vertices_co = [bm_verts[i].co for i in recpt_face]
-                if self.use_shell_factor:
-                    recpt_face_data.vertices_normal = [bm_verts[i].normal * bm_verts[i].calc_shell_factor() for i in recpt_face]
-                else:
-                    recpt_face_data.vertices_normal = [bm_verts[i].normal for i in recpt_face]
+                recpt_face_data.vertices_normal = normal_cache.for_face(recpt_face)
                 recpt_face_data.vertices_idxs = recpt_face[:]
                 if not isinstance(frame_width, (int, float)):
                     raise Exception(f"Unexpected data type for frame_width: {frame_width}")
