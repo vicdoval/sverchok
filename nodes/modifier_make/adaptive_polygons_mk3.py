@@ -18,7 +18,8 @@
 
 from math import sin, cos, pi, sqrt, pow
 from functools import reduce
-from itertools import cycle
+from itertools import cycle, chain
+from collections import OrderedDict
 from numpy import (array as np_array,
                    newaxis as np_newaxis,
                    cross as np_cross,
@@ -48,8 +49,10 @@ from sverchok.ui.utils import enum_split
 from sverchok.utils.sv_bmesh_utils import bmesh_from_pydata, remove_doubles
 from sverchok.utils.geom import diameter, LineEquation2D, center
 from sverchok.utils.math import np_normalize_vectors
-from sverchok.utils.mesh_functions import join_meshes, meshes_py, to_elements
+from numpy import concatenate as np_concatenate, ndarray
 from sverchok.utils.nodes_mixins.sockets_config import ModifierNode
+from sverchok.utils.mesh.adaptive_polygons import triangle_weights, quad_weights, map_patch
+from sverchok.utils.mesh.adaptive_polygons_batch import map_patch_batch
 # "coauthor": "Alessandro Zomparelli (sketchesofcode)"
 
 cos_pi_6 = cos(pi/6)
@@ -59,9 +62,30 @@ sqrt_3_6 = sqrt_3/6
 sqrt_3_3 = sqrt_3/3
 sqrt_3_2 = sqrt_3/2
 
-def join(vertices, edges, faces):
-    meshes = join_meshes(meshes_py(vertices, edges, faces))
-    return to_elements(meshes)
+def join(vertices, edges, faces, output_numpy=False):
+    """Join donor copies in one pass, offsetting each topology independently."""
+    joined_edges, joined_faces = [], []
+    offset = 0
+    for i, verts in enumerate(vertices):
+        if edges and len(edges[i]):
+            block = edges[i]
+            if isinstance(block, ndarray):
+                joined_edges.extend((block + offset).tolist())
+            else:
+                joined_edges.extend((a + offset, b + offset) for a, b in block)
+        if faces and len(faces[i]):
+            block = faces[i]
+            if isinstance(block, ndarray):
+                joined_faces.extend((block + offset).tolist())
+            else:
+                joined_faces.extend([j + offset for j in face] for face in block)
+        offset += len(verts)
+    if output_numpy:
+        joined_vertices = np_concatenate([np_array(v).reshape(-1, 3) for v in vertices], axis=0)
+    else:
+        joined_vertices = list(chain.from_iterable(
+            v.tolist() if isinstance(v, ndarray) else v for v in vertices))
+    return [joined_vertices], [joined_edges] if edges else [], [joined_faces] if faces else []
 
 def matrix_def(triangle):
     '''Creation of Transform matrix from triangle'''
@@ -106,14 +130,11 @@ def barycentric_transform_np(verts, src_verts, dst_verts):
 
 def donor_by_index(verts_donor, edges_donor, faces_donor, face_data_donor, donor_index, n_faces_recpt):
     verts_donor_m, edges_donor_m, faces_donor_m, face_data_m = [], [], [], []
-    if not face_data_donor[0]:
-        face_data_m = cycle([[]])
     for i, idx in zip(range(n_faces_recpt), cycle(donor_index)):
         verts_donor_m.append(verts_donor[idx % len(verts_donor)])
         edges_donor_m.append(edges_donor[idx % len(edges_donor)])
         faces_donor_m.append(faces_donor[idx % len(faces_donor)])
-        if face_data_donor[0]:
-            face_data_m.append(face_data_donor[idx % len(face_data_donor)])
+        face_data_m.append(face_data_donor[idx % len(face_data_donor)])
 
     return verts_donor_m, edges_donor_m, faces_donor_m, face_data_m
 
@@ -121,6 +142,18 @@ def donor_by_index(verts_donor, edges_donor, faces_donor, face_data_donor, donor
 class OutputData():
     def __init__(self, node):
         self.verts_out = []
+        self.pending_patches = {}
+        self.pending_vertices = 0
+        self.pending_count = 0
+        self.output_numpy = node.output_numpy
+        self.unit_normals = node.normal_interp_mode == 'SMOOTH'
+        self.compiled_backend = None
+        self.parallel_backend = node.implementation == 'NumbaParallel'
+        if node.implementation in ('Numba', 'NumbaParallel'):
+            from sverchok.dependencies import numba
+            if numba is not None:
+                from sverchok.utils.mesh.adaptive_polygons_numba import map_patch_batch_numba
+                self.compiled_backend = map_patch_batch_numba
         self.edges_out = []
         self.faces_out = []
         self.face_data_out = []
@@ -128,8 +161,9 @@ class OutputData():
         self.edge_recpt_idx_out = []
         self.face_recpt_idx_out = []
 
-        self.get_edges = node.outputs['Edges'].is_linked
-        self.get_faces = node.outputs['Polygons'].is_linked
+        weld = node.join and node.remove_doubles
+        self.get_edges = node.outputs['Edges'].is_linked or weld or node.outputs['EdgeRecptIdx'].is_linked
+        self.get_faces = node.outputs['Polygons'].is_linked or weld or node.outputs['FaceRecptIdx'].is_linked or node.outputs['FaceData'].is_linked
         self.get_face_data = node.outputs['FaceData'].is_linked
         self.get_vert_recpt_idx = node.outputs['VertRecptIdx'].is_linked
         self.get_edge_recpt_idx = node.outputs['EdgeRecptIdx'].is_linked
@@ -142,6 +176,43 @@ class OutputData():
         self.vert_idx_add = self.vert_recpt_idx_out.append
         self.edge_idx_add = self.edge_recpt_idx_out.append
         self.face_idx_add = self.face_recpt_idx_out.append
+
+    def queue_patch(self, weights, corners, heights, z_scale, z_offset,
+                    normals, face_normal):
+        # Bound both patch count and generated vertices. The geometry is copied
+        # out of BMesh before queuing, and results keep the original output order.
+        if self.pending_count and (self.pending_count >= 2048 or
+                                   self.pending_vertices + len(weights) > 262144):
+            self.flush_patches()
+        key = (id(weights), normals is not None)
+        group = self.pending_patches.get(key)
+        if group is None:
+            group = (weights, heights, [])
+            self.pending_patches[key] = group
+        index = len(self.verts_out)
+        self.verts_add(None)
+        group[2].append((index, corners, z_scale, z_offset, normals, face_normal))
+        self.pending_count += 1
+        self.pending_vertices += len(weights)
+
+    def flush_patches(self):
+        for weights, heights, patches in self.pending_patches.values():
+            if len(patches) == 1 and self.compiled_backend is None:
+                index, corners, scale, offset, normals, face_normal = patches[0]
+                result = map_patch(weights, corners, heights * scale + offset,
+                                   normals, face_normal, self.unit_normals)
+                self.verts_out[index] = result if self.output_numpy else result.tolist()
+                continue
+            indices, corners, scales, offsets, normals, face_normals = zip(*patches)
+            backend = self.compiled_backend or map_patch_batch
+            options = {'parallel': self.parallel_backend and len(patches) > 1} if self.compiled_backend else {}
+            result = backend(weights, corners, heights, scales, offsets,
+                             normals if normals[0] is not None else None,
+                             face_normals, self.unit_normals, **options)
+            for index, vertices in zip(indices, result):
+                self.verts_out[index] = vertices if self.output_numpy else vertices.tolist()
+        self.pending_patches.clear()
+        self.pending_count = self.pending_vertices = 0
 
     def set_topology_data(self, donor, idx):
         if self.get_edges:
@@ -183,18 +254,28 @@ class OutputData():
 
     def join(self, rem_doubles, threshold):
 
-        self.verts_out, self.edges_out, self.faces_out = join(self.verts_out, self.edges_out, self.faces_out)
-        self.face_data_out = sum(self.face_data_out, [])
+        if not self.verts_out:
+            self.verts_out = [np_zeros((0, 3), dtype=np_float64)] if self.output_numpy else [[]]
+            self.edges_out = [[]] if self.get_edges else []
+            self.faces_out = [[]] if self.get_faces else []
+            self.face_data_out = [[]] if self.get_face_data else []
+            self.vert_recpt_idx_out = [[]] if self.get_vert_recpt_idx else []
+            self.edge_recpt_idx_out = [[]] if self.get_edge_recpt_idx else []
+            self.face_recpt_idx_out = [[]] if self.get_face_recpt_idx else []
+            return
+        self.verts_out, self.edges_out, self.faces_out = join(self.verts_out, self.edges_out, self.faces_out,
+                                                                   self.output_numpy)
+        self.face_data_out = list(chain.from_iterable(self.face_data_out))
         if self.get_vert_recpt_idx:
-            self.vert_recpt_idx_out = sum(self.vert_recpt_idx_out, [])
+            self.vert_recpt_idx_out = list(chain.from_iterable(self.vert_recpt_idx_out))
         else:
             self.vert_recpt_idx_out = None
         if self.get_edge_recpt_idx:
-            self.edge_recpt_idx_out = sum(self.edge_recpt_idx_out, [])
+            self.edge_recpt_idx_out = list(chain.from_iterable(self.edge_recpt_idx_out))
         else:
             self.edge_recpt_idx_out = None
         if self.get_face_recpt_idx:
-            self.face_recpt_idx_out = sum(self.face_recpt_idx_out, [])
+            self.face_recpt_idx_out = list(chain.from_iterable(self.face_recpt_idx_out))
         else:
             self.face_recpt_idx_out = None
         if rem_doubles:
@@ -204,7 +285,7 @@ class OutputData():
                                          threshold,
                                          face_data=self.face_data_out if self.face_data_out else self.face_recpt_idx_out,
                                          vert_data=self.vert_recpt_idx_out,
-                                         edge_data=self.vert_recpt_idx_out)
+                                         edge_data=self.edge_recpt_idx_out)
 
             if len(doubles_res) == 4:
                 self.verts_out, self.edges_out, self.faces_out, data_out = doubles_res
@@ -220,13 +301,41 @@ class OutputData():
                     self.face_recpt_idx_out = [self.face_recpt_idx_out[idx] for idx in data_out['face_init_index']]
             elif self.face_recpt_idx_out:
                 self.face_recpt_idx_out = data_out.get('faces', [])
-            self.verts_out = [self.verts_out]
+            self.verts_out = [np_array(self.verts_out).reshape(-1, 3) if self.output_numpy else self.verts_out]
             self.edges_out = [self.edges_out]
             self.faces_out = [self.faces_out]
+        if self.get_edges and not self.edges_out:
+            self.edges_out = [[]]
+        if self.get_faces and not self.faces_out:
+            self.faces_out = [[]]
         self.face_data_out = [self.face_data_out]
         self.vert_recpt_idx_out = [self.vert_recpt_idx_out]
         self.edge_recpt_idx_out = [self.edge_recpt_idx_out]
         self.face_recpt_idx_out = [self.face_recpt_idx_out]
+
+class RecipientNormalCache:
+    """Lazy per-recipient vertex normals, including the optional shell factor.
+
+    Construct after applying custom normals. A shared vertex's shell factor
+    depends on the unchanged BMesh, not on the recipient patch using it.
+    """
+    def __init__(self, vertices, use_shell_factor):
+        self.vertices = vertices
+        self.use_shell_factor = use_shell_factor
+        self.cache = {}
+
+    def for_face(self, indices):
+        result = []
+        for i in indices:
+            if i not in self.cache:
+                vert = self.vertices[i]
+                normal = vert.normal.copy()
+                if self.use_shell_factor:
+                    normal *= vert.calc_shell_factor()
+                self.cache[i] = normal
+            result.append(self.cache[i])
+        return result
+
 
 class RecptFaceData():
     def __init__(self):
@@ -261,9 +370,29 @@ class DonorData():
         self.tri_vert_2 = None
         self.tri_vert_3 = None
         self.verts_v = []
+        self.quad_verts_np = None
+        self.raw_verts_np = None
+        self.input_refs = None
+        self.z_size = 0.0
+        self.weights = OrderedDict()
         self.faces_i = []
         self.edges_i = []
         self.face_data_i = []
+
+    def interpolation_weights(self, mode, axes, width):
+        key = (mode, axes, width)
+        if key in self.weights:
+            self.weights.move_to_end(key)
+            return self.weights[key]
+        if mode == 'TRI':
+            source = [self.tri_vert_1, self.tri_vert_2, self.tri_vert_3]
+            result = triangle_weights(self.raw_verts_np, source, axes, width)
+        else:
+            result = quad_weights(self.quad_verts_np, axes, width)
+        self.weights[key] = result
+        if len(self.weights) > 8:
+            self.weights.popitem(last=False)
+        return result
 
 
 class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
@@ -328,7 +457,9 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
     implementation_modes = [
         ("NumPy", "NumPy", "Faster when donor has more than 50 vertices for tris or 12 verts for quads", 0),
         ("Mathutils", "Mathutils", "Faster when donor has less than 50 vertices for tris or 12 verts for quads ", 1),
-        ("Auto", "Auto", "Switched between Mathutils and NumPy implementation depending on donor vert count", 2)
+        ("Auto", "Auto", "Switched between Mathutils and NumPy implementation depending on donor vert count", 2),
+        ("Numba", "Numba (Experimental)", "Compiled patch mapping; NumPy fallback if Numba is unavailable", 3),
+        ("NumbaParallel", "Numba Parallel (Experimental)", "Multithreaded patch mapping; NumPy fallback if Numba is unavailable", 4)
         ]
 
     normal_mode: EnumProperty(
@@ -619,8 +750,7 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
             b.prop(self, 'quads_as', text="Quads as")
             b.prop(self, 'ngons_as', text="NGons as")
         layout.prop(self, "implementation")
-        if not self.join:
-            layout.prop(self, "output_numpy")
+        layout.prop(self, "output_numpy")
 
     def migrate_from(self, old_node):
         if old_node.map_mode == 'QUADTRI':
@@ -787,30 +917,15 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
 
         return v12  + ((v43-v12)/2) + (v43-v12) * (verts[:, Y] * y_coef)[:, np_newaxis]
 
-    def interpolate_quad_3d_np(self, recpt_face_data, verts, w_coef, z_coef, z_offset, indexes):
-        """
-        Map the provided `verts` vertex from the source
-        [-1/2; 1/2] x [-1/2; 1/2] x [-1/2; 1/2] cube
-        to the space defined by `dst_vert_n` vertices.
-        """
-        dst_verts = np_array(recpt_face_data.vertices_co)[indexes]
-        dst_normals = np_array(recpt_face_data.vertices_normal)[indexes]
-        face_normal = np_array(recpt_face_data.normal)
-        x_coef = y_coef = w_coef
-        loc = self.interpolate_quad_2d_np(dst_verts, verts, x_coef, y_coef)
-        if recpt_face_data.normal_mode:
-            if self.normal_interp_mode == 'SMOOTH':
-                normal = self.interpolate_quad_2d_np(dst_normals, verts, x_coef, y_coef)
-                np_normalize_vectors(normal)
-            else:
-                normal = self.interpolate_quad_2d_np(dst_verts + dst_normals, verts, x_coef, y_coef)
-                normal = normal - loc
-        else:
-
-            normal = face_normal[np_newaxis, :]
-        Z = self.normal_axis_idx()
-
-        return loc + normal * (verts[:, Z] * z_coef + z_offset)[:, np_newaxis]
+    def queue_numpy_patch(self, mode, output, recpt_face_data, donor,
+                          w_coef, z_coef, z_offset, indexes):
+        weights = donor.interpolation_weights(mode, self.get_other_axes(), w_coef)
+        corners = np_array(recpt_face_data.vertices_co)[indexes]
+        normals = (np_array(recpt_face_data.vertices_normal)[indexes]
+                   if recpt_face_data.normal_mode else None)
+        heights = donor.raw_verts_np[:, self.normal_axis_idx()]
+        output.queue_patch(weights, corners, heights, z_coef, z_offset,
+                           normals, np_array(recpt_face_data.normal))
 
     def interpolate_tri_2d(self, dst_vert_1, dst_vert_2, dst_vert_3,
                            src_vert_1, src_vert_2, src_vert_3,
@@ -867,35 +982,6 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
         v2d[:, Z] *= 0
         return barycentric_transform_np(v2d, src_verts, dst_verts)
 
-    def interpolate_tri_3d_np(self, recpt_face_data, donor, w_coef, z_coef, z_offset, indexes):
-        """
-        Map the provided `vecs` vertex from the source triangle
-        to the space defined by `dst_vert_n` vertices.
-        """
-        dst_verts = np_array(recpt_face_data.vertices_co)[indexes]
-        src_verts = np_array([donor.tri_vert_1, donor.tri_vert_2, donor.tri_vert_3])/w_coef
-        vecs = donor.verts_v
-        v_at_triangle = self.interpolate_tri_2d_np(dst_verts,
-                                                   src_verts,
-                                                   vecs)
-        if recpt_face_data.normal_mode:
-            dst_normals = np_array(recpt_face_data.vertices_normal)[indexes]
-            if self.normal_interp_mode == 'SMOOTH':
-                normal = self.interpolate_tri_2d_np(dst_normals,
-                                                    src_verts,
-                                                    vecs)
-                np_normalize_vectors(normal)
-            else:
-                normal = self.interpolate_tri_2d_np(dst_verts + dst_normals,
-                                                    src_verts,
-                                                    vecs)
-                normal = normal - v_at_triangle
-        else:
-            normal = np_array(recpt_face_data.normal)
-
-        Z = self.normal_axis_idx()
-        return v_at_triangle + normal * (vecs[:, Z] * z_coef + z_offset)[:, np_newaxis]
-
     def get_other_axes(self):
         if self.normal_axis == 'X':
             return 1, 2
@@ -909,8 +995,8 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
 
     def map_bounds(self, min_v, max_v, x):
         c = (min_v + max_v) / 2.0
-        k = 1.0 / (max_v - min_v)
-        return (x - c) * k
+        span = max_v - min_v
+        return (x - c) / span if span != 0 else (x - c) * 0.0
 
     def rotate_z(self, verts, angle):
         if abs(angle) < 1e-6:
@@ -936,7 +1022,7 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
         scales = [dst_len / src_len for src_len, dst_len in zip(src_lens, dst_lens) if abs(src_len) > 1e-6 and abs(dst_len) > 1e-6]
         n = len(scales)
         prod = reduce(lambda x,y: x*y, scales, 1.0)
-        return pow(prod, 1.0/n)
+        return pow(prod, 1.0/n) if n else 0.0
 
     def interpolate_quads(self, recpt_face_data, donor, w_coef, z_coef, z_offset, X, Y, Z, i0, i1, i2, i3):
         new_verts = []
@@ -1093,7 +1179,7 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
         X, Y = self.get_other_axes()
         Z = self.normal_axis_idx()
 
-        output_numpy = self.output_numpy and not self.join
+        output_numpy = self.output_numpy
 
 
         if map_mode == 'TRI':
@@ -1104,6 +1190,8 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
             # unit triangle.
 
             i0, i1, i2 = rotate_list(self.tri_vert_idxs, face_rot)
+            if donor.tri_vert_1 is None:
+                donor.tri_vert_1, donor.tri_vert_2, donor.tri_vert_3 = self.bounding_triangle(donor.verts_v)
             if self.z_scale == 'AUTO':
                 z_coef = self.calc_z_scale([recpt_face_data.vertices_co[i0],
                                             recpt_face_data.vertices_co[i1],
@@ -1113,11 +1201,9 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
                                             donor.tri_vert_3/w_coef]
                                            ) * z_coef
 
-            if self.implementation == 'NumPy' or (self.implementation == 'Auto' and len(donor.verts_v) > 50):
-                new_verts = self.interpolate_tri_3d_np(recpt_face_data, donor,
-                                                       w_coef, z_coef, z_offset,
-                                                       [i0, i1, i2])
-                output.verts_add(new_verts if output_numpy else new_verts.tolist())
+            if self.implementation in ('NumPy', 'Numba', 'NumbaParallel') or (self.implementation == 'Auto' and len(donor.verts_v) > 50):
+                self.queue_numpy_patch('TRI', output, recpt_face_data, donor,
+                                       w_coef, z_coef, z_offset, [i0, i1, i2])
             else:
                 new_verts = self.interpolate_tris(recpt_face_data, donor,
                                                   w_coef, z_coef, z_offset,
@@ -1153,14 +1239,9 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
                                            [corner1, corner2, corner3, corner4]
                                            ) * z_coef
 
-            if self.implementation == 'NumPy' or (self.implementation == 'Auto' and len(donor.verts_v) > 12):
-                verts = donor.verts_v
-
-                new_verts = self.interpolate_quad_3d_np(recpt_face_data, verts,
-                                                        w_coef, z_coef, z_offset,
-                                                        [i0, i1, i2, i3])
-
-                output.verts_add(new_verts if output_numpy else new_verts.tolist())
+            if self.implementation in ('NumPy', 'Numba', 'NumbaParallel') or (self.implementation == 'Auto' and len(donor.verts_v) > 12):
+                self.queue_numpy_patch('QUAD', output, recpt_face_data, donor,
+                                       w_coef, z_coef, z_offset, [i0, i1, i2, i3])
             else:
                 new_verts = self.interpolate_quads(recpt_face_data, donor,
                                                    w_coef, z_coef, z_offset,
@@ -1225,137 +1306,123 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
         bm = bmesh_from_pydata(verts_recpt, [], faces_recpt,
                                normal_update=True,
                                markup_face_data=self.custom_normal == 'FACE')
-        bm_verts = bm.verts
-        bm_verts.ensure_lookup_table()
-        if self.custom_normal == 'VERTEX':
-            for vert, norm in zip(bm_verts, cycle(custom_normals)):
-                vert.normal = norm
+        try:
+            bm_verts = bm.verts
+            bm_verts.ensure_lookup_table()
+            if self.custom_normal == 'VERTEX':
+                for vert, norm in zip(bm_verts, cycle(custom_normals)):
+                    vert.normal = norm
 
-        elif self.custom_normal == 'FACE':
-            custom_normals = cycle_for_length(custom_normals, len(faces_recpt))
-            face_layer = bm.faces.layers.int.get("initial_index")
-            for face in bm.faces:
-                face.normal = custom_normals[face[face_layer]]
-        if single_donor:
-            # Original (unrotated) donor vertices
-            donor_verts_o = [Vector(vert) for vert in verts_donor]
+            elif self.custom_normal == 'FACE':
+                custom_normals = cycle_for_length(custom_normals, len(faces_recpt))
+                face_layer = bm.faces.layers.int.get("initial_index")
+                for face in bm.faces:
+                    face.normal = custom_normals[face[face_layer]]
+            normal_cache = RecipientNormalCache(bm_verts, self.use_shell_factor)
 
-            verts_donor = [verts_donor]
-            edges_donor = [edges_donor]
-            faces_donor = [faces_donor]
-            face_data_donor = [face_data_donor]
+            if single_donor:
+                verts_donor = [verts_donor]
+                edges_donor = [edges_donor]
+                faces_donor = [faces_donor]
+                face_data_donor = [face_data_donor]
 
-        if self.matching_mode == 'LONG':
-            verts_donor_m, edges_donor_m, faces_donor_m, face_data_m = make_repeaters([verts_donor, edges_donor, faces_donor, face_data_donor])
-        else:
-            if self.donor_matching_mode == 'REPEAT':
+            if self.matching_mode == 'LONG':
                 verts_donor_m, edges_donor_m, faces_donor_m, face_data_m = make_repeaters([verts_donor, edges_donor, faces_donor, face_data_donor])
-            elif  self.donor_matching_mode == 'CYCLE':
-                verts_donor_m, edges_donor_m, faces_donor_m, face_data_m = make_cyclers([verts_donor, edges_donor, faces_donor, face_data_donor])
             else:
-                verts_donor_m, edges_donor_m, faces_donor_m, face_data_m = donor_by_index(verts_donor, edges_donor, faces_donor, face_data_donor, donor_index,  len(faces_recpt))
-
-        X, Y = self.get_other_axes()
-        Z = self.normal_axis_idx()
-
-        donor = DonorData()
-        self.verts_of_unit_triangle(donor)
-
-        if single_donor:
-            # We will be rotating the donor object around Z axis,
-            # so it's size along Z is not going to change.
-            z_size = diameter(donor_verts_o, Z)
-
-        output = OutputData(self)
-
-        prev_angle = None
-        face_data = zip(faces_recpt, bm.faces, frame_widths, verts_donor_m, edges_donor_m, faces_donor_m, face_data_m, z_coefs, z_offsets, z_rotations, w_coefs, face_rots, mask, normal_mode)
-        recpt_face_idx = 0
-        for recpt_face, recpt_face_bm, frame_width, donor_verts_i, donor_edges_i, donor_faces_i, donor_face_data_i, z_coef, z_offset, angle, w_coef, face_rot, m, n_mode in face_data:
-            sides_n = len(recpt_face)
-            map_mode = self.get_map_mode(m, sides_n)
-
-            if map_mode == 'SKIP':
-                continue
-            if map_mode == 'ASIS':
-                # Leave this recipient's face as it was - as a single face.
-                verts = [verts_recpt[i] for i in recpt_face]
-                output.add_sigle_face(verts, sides_n, recpt_face_idx)
-                continue
-
-            recpt_face_data = RecptFaceData()
-            recpt_face_data.index = recpt_face_idx
-            recpt_face_data.normal = recpt_face_bm.normal
-            recpt_face_data.normal_mode = n_mode
-            recpt_face_data.center = recpt_face_bm.calc_center_median()
-            recpt_face_data.vertices_co = [bm_verts[i].co for i in recpt_face]
-            if self.use_shell_factor:
-                recpt_face_data.vertices_normal = [bm_verts[i].normal * bm_verts[i].calc_shell_factor() for i in recpt_face]
-            else:
-                recpt_face_data.vertices_normal = [bm_verts[i].normal for i in recpt_face]
-            recpt_face_data.vertices_idxs = recpt_face[:]
-            if not isinstance(frame_width, (int, float)):
-                raise Exception(f"Unexpected data type for frame_width: {frame_width}")
-            recpt_face_data.frame_width = frame_width
-
-
-            is_fan = abs(frame_width - 1.0) < 1e-6
-            is_tri = map_mode in ['TRI', 'FAN', 'SUB_QUADS_TRI', 'FRAME_TRI'] or (map_mode == 'FRAME_FAN' and is_fan)
-            if self.implementation == 'Auto':
-                numpy_candidate = len(donor_verts_i) > (50 if is_tri else 12)
-            else:
-                numpy_candidate = False
-            numpy_mode = self.implementation == 'NumPy' or (numpy_candidate)
-            if not single_donor:
-                # Original (unrotated) donor vertices
-                donor_verts_o = [Vector(vert) for vert in donor_verts_i]
-                z_size = diameter(donor_verts_o, Z)
-
-            # We have to recalculate rotated vertices and copy topology only if
-            # the rotation angle have changed or f we have multiple donors.
-            if prev_angle is None or angle != prev_angle or not single_donor:
-                donor.faces_i = donor_faces_i
-                donor.edges_i = donor_edges_i
-                donor.face_data_i = cycle_for_length(donor_face_data_i, len(donor_faces_i))
-                verts_v = self.rotate_z(donor_verts_o, angle)
-                np_verts = np_array(verts_v)
-                if numpy_mode:
-                    donor.verts_v = np_verts
+                if self.donor_matching_mode == 'REPEAT':
+                    verts_donor_m, edges_donor_m, faces_donor_m, face_data_m = make_repeaters([verts_donor, edges_donor, faces_donor, face_data_donor])
+                elif  self.donor_matching_mode == 'CYCLE':
+                    verts_donor_m, edges_donor_m, faces_donor_m, face_data_m = make_cyclers([verts_donor, edges_donor, faces_donor, face_data_donor])
                 else:
-                    donor.verts_v = verts_v
+                    verts_donor_m, edges_donor_m, faces_donor_m, face_data_m = donor_by_index(verts_donor, edges_donor, faces_donor, face_data_donor, donor_index,  len(faces_recpt))
 
-                if self.xy_mode == 'BOUNDS' or self.z_scale == 'AUTO' :
-                    donor.max_x = np_max(np_verts[:, X])
-                    donor.min_x = np_min(np_verts[:, X])
+            X, Y = self.get_other_axes()
+            Z = self.normal_axis_idx()
 
-                    donor.max_y = np_max(np_verts[:, Y])
-                    donor.min_y = np_min(np_verts[:, Y])
+            prepared_donors = OrderedDict()
+            output = OutputData(self)
 
-                if self.xy_mode == 'BOUNDS':
-                    if single_donor:
-                        donor.tri_vert_1, donor.tri_vert_2, donor.tri_vert_3 = self.bounding_triangle(verts_v)
-                        if numpy_mode:
-                            np_verts[:, X] = self.map_bounds(donor.min_x, donor.max_x, np_verts[:, X])
-                            np_verts[:, Y] = self.map_bounds(donor.min_y, donor.max_y, np_verts[:, Y])
-                    elif is_tri:
-                        donor.tri_vert_1, donor.tri_vert_2, donor.tri_vert_3 = self.bounding_triangle(verts_v)
+            face_data = zip(faces_recpt, bm.faces, frame_widths, verts_donor_m, edges_donor_m, faces_donor_m, face_data_m, z_coefs, z_offsets, z_rotations, w_coefs, face_rots, mask, normal_mode)
+            for recpt_face_idx, (recpt_face, recpt_face_bm, frame_width, donor_verts_i, donor_edges_i, donor_faces_i, donor_face_data_i, z_coef, z_offset, angle, w_coef, face_rot, m, n_mode) in enumerate(face_data):
+                sides_n = len(recpt_face)
+                map_mode = self.get_map_mode(m, sides_n)
+
+                if map_mode == 'SKIP':
+                    continue
+                if map_mode == 'ASIS':
+                    # Leave this recipient's face as it was - as a single face.
+                    verts = [verts_recpt[i] for i in recpt_face]
+                    if self.output_numpy:
+                        verts = np_array(verts)
+                    output.add_sigle_face(verts, sides_n, recpt_face_idx)
+                    continue
+
+                recpt_face_data = RecptFaceData()
+                recpt_face_data.index = recpt_face_idx
+                recpt_face_data.normal = recpt_face_bm.normal
+                recpt_face_data.normal_mode = n_mode
+                recpt_face_data.center = recpt_face_bm.calc_center_median()
+                recpt_face_data.vertices_co = [bm_verts[i].co for i in recpt_face]
+                recpt_face_data.vertices_normal = normal_cache.for_face(recpt_face)
+                recpt_face_data.vertices_idxs = recpt_face[:]
+                if not isinstance(frame_width, (int, float)):
+                    raise Exception(f"Unexpected data type for frame_width: {frame_width}")
+                recpt_face_data.frame_width = frame_width
+
+
+                if len(donor_verts_i) == 0:
+                    continue
+                # Keep input references alive with the cache entry: object IDs
+                # cannot be recycled while the cached preparation is in use.
+                refs = (donor_verts_i, donor_edges_i, donor_faces_i, donor_face_data_i)
+                key = (*map(id, refs), angle)
+                donor = prepared_donors.get(key)
+                if donor is None:
+                    donor = DonorData()
+                    donor.input_refs = refs
+                    self.verts_of_unit_triangle(donor)
+                    donor_verts_o = [Vector(vert) for vert in donor_verts_i]
+                    donor.z_size = diameter(donor_verts_o, Z)
+                    donor.faces_i = donor_faces_i
+                    donor.edges_i = donor_edges_i
+                    donor.face_data_i = (cycle_for_length(donor_face_data_i, len(donor_faces_i))
+                                         if len(donor_face_data_i) else
+                                         [None] * len(donor_faces_i) if output.get_face_data else [])
+                    donor.verts_v = self.rotate_z(donor_verts_o, angle)
+                    np_verts = np_array(donor.verts_v, dtype=np_float64).reshape(-1, 3)
+                    donor.raw_verts_np = np_verts
+                    donor.quad_verts_np = np_verts
+
+                    if self.xy_mode == 'BOUNDS' or self.z_scale == 'AUTO':
+                        donor.max_x = np_max(np_verts[:, X])
+                        donor.min_x = np_min(np_verts[:, X])
+                        donor.max_y = np_max(np_verts[:, Y])
+                        donor.min_y = np_min(np_verts[:, Y])
+
+                    if self.xy_mode == 'BOUNDS':
+                        donor.tri_vert_1 = None
+                        donor.quad_verts_np = np_verts.copy()
+                        donor.quad_verts_np[:, X] = self.map_bounds(donor.min_x, donor.max_x, np_verts[:, X])
+                        donor.quad_verts_np[:, Y] = self.map_bounds(donor.min_y, donor.max_y, np_verts[:, Y])
+                    prepared_donors[key] = donor
+                    if len(prepared_donors) > 16:
+                        prepared_donors.popitem(last=False)
+                else:
+                    prepared_donors.move_to_end(key)
+                z_size = donor.z_size
+
+                if self.z_scale == 'CONST':
+                    if abs(z_size) < 1e-6:
+                        z_coef = 0
                     else:
-                        if numpy_mode:
-                            np_verts[:, X] = self.map_bounds(donor.min_x, donor.max_x, np_verts[:, X])
-                            np_verts[:, Y] = self.map_bounds(donor.min_y, donor.max_y, np_verts[:, Y])
-            prev_angle = angle
-
-            if self.z_scale == 'CONST':
-                if abs(z_size) < 1e-6:
-                    z_coef = 0
-                else:
-                    z_coef = z_coef / z_size
+                        z_coef = z_coef / z_size
 
 
-            self._process_face(map_mode, output, recpt_face_data, donor, z_coef, z_offset, angle, w_coef, face_rot)
-            recpt_face_idx += 1
+                self._process_face(map_mode, output, recpt_face_data, donor, z_coef, z_offset, angle, w_coef, face_rot)
 
-        bm.free()
+            output.flush_patches()
+        finally:
+            bm.free()
 
         return output
 
@@ -1436,22 +1503,19 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
                                 donor_index,
                                 normal_mode,
                                 custom_normal)
-            output.extend(new)
-
             if self.join:
                 if isinstance(threshold, (list, tuple)):
                     threshold = threshold[0]
-                output.join(self.remove_doubles, threshold)
+                new.join(self.remove_doubles, threshold)
+            output.extend(new)
 
-
-
-            self.outputs['Vertices'].sv_set(output.verts_out)
-            self.outputs['Edges'].sv_set(output.edges_out)
-            self.outputs['Polygons'].sv_set(output.faces_out)
-            self.outputs['FaceData'].sv_set(output.face_data_out)
-            self.outputs['VertRecptIdx'].sv_set(output.vert_recpt_idx_out)
-            self.outputs['EdgeRecptIdx'].sv_set(output.edge_recpt_idx_out)
-            self.outputs['FaceRecptIdx'].sv_set(output.face_recpt_idx_out)
+        self.outputs['Vertices'].sv_set(output.verts_out)
+        self.outputs['Edges'].sv_set(output.edges_out)
+        self.outputs['Polygons'].sv_set(output.faces_out)
+        self.outputs['FaceData'].sv_set(output.face_data_out)
+        self.outputs['VertRecptIdx'].sv_set(output.vert_recpt_idx_out)
+        self.outputs['EdgeRecptIdx'].sv_set(output.edge_recpt_idx_out)
+        self.outputs['FaceRecptIdx'].sv_set(output.face_recpt_idx_out)
 
 def register():
     bpy.utils.register_class(SvAdaptivePolygonsNodeMk3)
