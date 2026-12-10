@@ -6,7 +6,7 @@ import unittest
 import numpy as np
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'utils'/'mesh'))
-from adaptive_polygons_topology import join_topology
+from adaptive_polygons_topology import join_topology, topology_array
 
 
 class AdaptivePolygonsTopologyTests(unittest.TestCase):
@@ -54,6 +54,14 @@ class AdaptivePolygonsTopologyTests(unittest.TestCase):
         expected = [[int(x)+int(off) for x in row] for block,off in zip(blocks,offsets) for row in block]
         np.testing.assert_array_equal(join_topology(blocks,counts,True),expected)
         self.assertEqual(join_topology(blocks,counts),expected)
+
+    def test_topology_array_preserves_dense_and_ragged(self):
+        dense = np.array([[0,1],[1,2]], dtype=np.int64)
+        self.assertIs(topology_array(dense), dense)
+        self.assertEqual(topology_array([]), [])
+        ragged = [[0,1,2],[0,1,2,3]]
+        self.assertIs(topology_array(ragged), ragged)
+        np.testing.assert_array_equal(topology_array([[0,1],[1,2]]), dense)
 
 
 if __name__ == '__main__':
