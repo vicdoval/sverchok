@@ -18,7 +18,7 @@
 
 from math import sin, cos, pi, sqrt, pow
 from functools import reduce
-from itertools import cycle
+from itertools import cycle, chain
 from numpy import (array as np_array,
                    newaxis as np_newaxis,
                    cross as np_cross,
@@ -48,7 +48,7 @@ from sverchok.ui.utils import enum_split
 from sverchok.utils.sv_bmesh_utils import bmesh_from_pydata, remove_doubles
 from sverchok.utils.geom import diameter, LineEquation2D, center
 from sverchok.utils.math import np_normalize_vectors
-from sverchok.utils.mesh_functions import join_meshes, meshes_py, to_elements
+from numpy import concatenate as np_concatenate, ndarray
 from sverchok.utils.nodes_mixins.sockets_config import ModifierNode
 from sverchok.utils.mesh.adaptive_polygons import triangle_weights, quad_weights, map_patch
 # "coauthor": "Alessandro Zomparelli (sketchesofcode)"
@@ -60,9 +60,30 @@ sqrt_3_6 = sqrt_3/6
 sqrt_3_3 = sqrt_3/3
 sqrt_3_2 = sqrt_3/2
 
-def join(vertices, edges, faces):
-    meshes = join_meshes(meshes_py(vertices, edges, faces))
-    return to_elements(meshes)
+def join(vertices, edges, faces, output_numpy=False):
+    """Join donor copies in one pass, offsetting each topology independently."""
+    joined_edges, joined_faces = [], []
+    offset = 0
+    for i, verts in enumerate(vertices):
+        if edges and len(edges[i]):
+            block = edges[i]
+            if isinstance(block, ndarray):
+                joined_edges.extend((block + offset).tolist())
+            else:
+                joined_edges.extend((a + offset, b + offset) for a, b in block)
+        if faces and len(faces[i]):
+            block = faces[i]
+            if isinstance(block, ndarray):
+                joined_faces.extend((block + offset).tolist())
+            else:
+                joined_faces.extend([j + offset for j in face] for face in block)
+        offset += len(verts)
+    if output_numpy:
+        joined_vertices = np_concatenate([np_array(v).reshape(-1, 3) for v in vertices], axis=0)
+    else:
+        joined_vertices = list(chain.from_iterable(
+            v.tolist() if isinstance(v, ndarray) else v for v in vertices))
+    return [joined_vertices], [joined_edges] if edges else [], [joined_faces] if faces else []
 
 def matrix_def(triangle):
     '''Creation of Transform matrix from triangle'''
@@ -126,6 +147,7 @@ class OutputData():
         self.edge_recpt_idx_out = []
         self.face_recpt_idx_out = []
 
+        self.output_numpy = node.output_numpy
         weld = node.join and node.remove_doubles
         self.get_edges = node.outputs['Edges'].is_linked or weld or node.outputs['EdgeRecptIdx'].is_linked
         self.get_faces = node.outputs['Polygons'].is_linked or weld or node.outputs['FaceRecptIdx'].is_linked or node.outputs['FaceData'].is_linked
@@ -183,7 +205,7 @@ class OutputData():
     def join(self, rem_doubles, threshold):
 
         if not self.verts_out:
-            self.verts_out = [[]]
+            self.verts_out = [np_zeros((0, 3), dtype=np_float64)] if self.output_numpy else [[]]
             self.edges_out = [[]] if self.get_edges else []
             self.faces_out = [[]] if self.get_faces else []
             self.face_data_out = [[]] if self.get_face_data else []
@@ -191,18 +213,19 @@ class OutputData():
             self.edge_recpt_idx_out = [[]] if self.get_edge_recpt_idx else []
             self.face_recpt_idx_out = [[]] if self.get_face_recpt_idx else []
             return
-        self.verts_out, self.edges_out, self.faces_out = join(self.verts_out, self.edges_out, self.faces_out)
-        self.face_data_out = sum(self.face_data_out, [])
+        self.verts_out, self.edges_out, self.faces_out = join(self.verts_out, self.edges_out, self.faces_out,
+                                                                   self.output_numpy)
+        self.face_data_out = list(chain.from_iterable(self.face_data_out))
         if self.get_vert_recpt_idx:
-            self.vert_recpt_idx_out = sum(self.vert_recpt_idx_out, [])
+            self.vert_recpt_idx_out = list(chain.from_iterable(self.vert_recpt_idx_out))
         else:
             self.vert_recpt_idx_out = None
         if self.get_edge_recpt_idx:
-            self.edge_recpt_idx_out = sum(self.edge_recpt_idx_out, [])
+            self.edge_recpt_idx_out = list(chain.from_iterable(self.edge_recpt_idx_out))
         else:
             self.edge_recpt_idx_out = None
         if self.get_face_recpt_idx:
-            self.face_recpt_idx_out = sum(self.face_recpt_idx_out, [])
+            self.face_recpt_idx_out = list(chain.from_iterable(self.face_recpt_idx_out))
         else:
             self.face_recpt_idx_out = None
         if rem_doubles:
@@ -228,7 +251,7 @@ class OutputData():
                     self.face_recpt_idx_out = [self.face_recpt_idx_out[idx] for idx in data_out['face_init_index']]
             elif self.face_recpt_idx_out:
                 self.face_recpt_idx_out = data_out.get('faces', [])
-            self.verts_out = [self.verts_out]
+            self.verts_out = [np_array(self.verts_out).reshape(-1, 3) if self.output_numpy else self.verts_out]
             self.edges_out = [self.edges_out]
             self.faces_out = [self.faces_out]
         if self.get_edges and not self.edges_out:
@@ -632,8 +655,7 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
             b.prop(self, 'quads_as', text="Quads as")
             b.prop(self, 'ngons_as', text="NGons as")
         layout.prop(self, "implementation")
-        if not self.join:
-            layout.prop(self, "output_numpy")
+        layout.prop(self, "output_numpy")
 
     def migrate_from(self, old_node):
         if old_node.map_mode == 'QUADTRI':
@@ -1083,7 +1105,7 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
         X, Y = self.get_other_axes()
         Z = self.normal_axis_idx()
 
-        output_numpy = self.output_numpy and not self.join
+        output_numpy = self.output_numpy
 
 
         if map_mode == 'TRI':
@@ -1272,7 +1294,7 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
                 if map_mode == 'ASIS':
                     # Leave this recipient's face as it was - as a single face.
                     verts = [verts_recpt[i] for i in recpt_face]
-                    if self.output_numpy and not self.join:
+                    if self.output_numpy:
                         verts = np_array(verts)
                     output.add_sigle_face(verts, sides_n, recpt_face_idx)
                     continue
