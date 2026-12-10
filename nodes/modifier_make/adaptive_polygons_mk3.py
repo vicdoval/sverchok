@@ -19,6 +19,7 @@
 from math import sin, cos, pi, sqrt, pow
 from functools import reduce
 from itertools import cycle
+from collections import OrderedDict
 from numpy import (array as np_array,
                    newaxis as np_newaxis,
                    cross as np_cross,
@@ -274,9 +275,28 @@ class DonorData():
         self.tri_vert_3 = None
         self.verts_v = []
         self.quad_verts_np = None
+        self.raw_verts_np = None
+        self.input_refs = None
+        self.z_size = 0.0
+        self.weights = OrderedDict()
         self.faces_i = []
         self.edges_i = []
         self.face_data_i = []
+
+    def interpolation_weights(self, mode, axes, width):
+        key = (mode, axes, width)
+        if key in self.weights:
+            self.weights.move_to_end(key)
+            return self.weights[key]
+        if mode == 'TRI':
+            source = [self.tri_vert_1, self.tri_vert_2, self.tri_vert_3]
+            result = triangle_weights(self.raw_verts_np, source, axes, width)
+        else:
+            result = quad_weights(self.quad_verts_np, axes, width)
+        self.weights[key] = result
+        if len(self.weights) > 8:
+            self.weights.popitem(last=False)
+        return result
 
 
 class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
@@ -800,13 +820,14 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
 
         return v12  + ((v43-v12)/2) + (v43-v12) * (verts[:, Y] * y_coef)[:, np_newaxis]
 
-    def interpolate_quad_3d_np(self, recpt_face_data, verts, w_coef, z_coef, z_offset, indexes):
+    def interpolate_quad_3d_np(self, recpt_face_data, donor, w_coef, z_coef, z_offset, indexes):
         """
         Map the provided `verts` vertex from the source
         [-1/2; 1/2] x [-1/2; 1/2] x [-1/2; 1/2] cube
         to the space defined by `dst_vert_n` vertices.
         """
-        weights = quad_weights(verts, self.get_other_axes(), w_coef)
+        verts = donor.quad_verts_np
+        weights = donor.interpolation_weights('QUAD', self.get_other_axes(), w_coef)
         corners = np_array(recpt_face_data.vertices_co)[indexes]
         normals = (np_array(recpt_face_data.vertices_normal)[indexes]
                    if recpt_face_data.normal_mode else None)
@@ -875,9 +896,8 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
         Map the provided `vecs` vertex from the source triangle
         to the space defined by `dst_vert_n` vertices.
         """
-        src_verts = [donor.tri_vert_1, donor.tri_vert_2, donor.tri_vert_3]
-        vecs = np_array(donor.verts_v)
-        weights = triangle_weights(vecs, src_verts, self.get_other_axes(), w_coef)
+        vecs = donor.raw_verts_np
+        weights = donor.interpolation_weights('TRI', self.get_other_axes(), w_coef)
         corners = np_array(recpt_face_data.vertices_co)[indexes]
         normals = (np_array(recpt_face_data.vertices_normal)[indexes]
                    if recpt_face_data.normal_mode else None)
@@ -1146,9 +1166,7 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
                                            ) * z_coef
 
             if self.implementation == 'NumPy' or (self.implementation == 'Auto' and len(donor.verts_v) > 12):
-                verts = donor.quad_verts_np
-
-                new_verts = self.interpolate_quad_3d_np(recpt_face_data, verts,
+                new_verts = self.interpolate_quad_3d_np(recpt_face_data, donor,
                                                         w_coef, z_coef, z_offset,
                                                         [i0, i1, i2, i3])
 
@@ -1230,9 +1248,6 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
                 for face in bm.faces:
                     face.normal = custom_normals[face[face_layer]]
             if single_donor:
-                # Original (unrotated) donor vertices
-                donor_verts_o = [Vector(vert) for vert in verts_donor]
-
                 verts_donor = [verts_donor]
                 edges_donor = [edges_donor]
                 faces_donor = [faces_donor]
@@ -1251,17 +1266,9 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
             X, Y = self.get_other_axes()
             Z = self.normal_axis_idx()
 
-            donor = DonorData()
-            self.verts_of_unit_triangle(donor)
-
-            if single_donor:
-                # We will be rotating the donor object around Z axis,
-                # so it's size along Z is not going to change.
-                z_size = diameter(donor_verts_o, Z) if donor_verts_o else 0.0
-
+            prepared_donors = OrderedDict()
             output = OutputData(self)
 
-            prev_angle = None
             face_data = zip(faces_recpt, bm.faces, frame_widths, verts_donor_m, edges_donor_m, faces_donor_m, face_data_m, z_coefs, z_offsets, z_rotations, w_coefs, face_rots, mask, normal_mode)
             for recpt_face_idx, (recpt_face, recpt_face_bm, frame_width, donor_verts_i, donor_edges_i, donor_faces_i, donor_face_data_i, z_coef, z_offset, angle, w_coef, face_rot, m, n_mode) in enumerate(face_data):
                 sides_n = len(recpt_face)
@@ -1295,19 +1302,25 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
 
                 if len(donor_verts_i) == 0:
                     continue
-                if not single_donor:
+                # Keep input references alive with the cache entry: object IDs
+                # cannot be recycled while the cached preparation is in use.
+                refs = (donor_verts_i, donor_edges_i, donor_faces_i, donor_face_data_i)
+                key = (*map(id, refs), angle)
+                donor = prepared_donors.get(key)
+                if donor is None:
+                    donor = DonorData()
+                    donor.input_refs = refs
+                    self.verts_of_unit_triangle(donor)
                     donor_verts_o = [Vector(vert) for vert in donor_verts_i]
-                    z_size = diameter(donor_verts_o, Z)
-
-                if prev_angle is None or angle != prev_angle or not single_donor:
+                    donor.z_size = diameter(donor_verts_o, Z)
                     donor.faces_i = donor_faces_i
                     donor.edges_i = donor_edges_i
                     donor.face_data_i = (cycle_for_length(donor_face_data_i, len(donor_faces_i))
                                          if len(donor_face_data_i) else
                                          [None] * len(donor_faces_i) if output.get_face_data else [])
-                    verts_v = self.rotate_z(donor_verts_o, angle)
-                    donor.verts_v = verts_v
-                    np_verts = np_array(verts_v, dtype=np_float64).reshape(-1, 3)
+                    donor.verts_v = self.rotate_z(donor_verts_o, angle)
+                    np_verts = np_array(donor.verts_v, dtype=np_float64).reshape(-1, 3)
+                    donor.raw_verts_np = np_verts
                     donor.quad_verts_np = np_verts
 
                     if self.xy_mode == 'BOUNDS' or self.z_scale == 'AUTO':
@@ -1318,9 +1331,15 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
 
                     if self.xy_mode == 'BOUNDS':
                         donor.tri_vert_1 = None
-                        np_verts[:, X] = self.map_bounds(donor.min_x, donor.max_x, np_verts[:, X])
-                        np_verts[:, Y] = self.map_bounds(donor.min_y, donor.max_y, np_verts[:, Y])
-                prev_angle = angle
+                        donor.quad_verts_np = np_verts.copy()
+                        donor.quad_verts_np[:, X] = self.map_bounds(donor.min_x, donor.max_x, np_verts[:, X])
+                        donor.quad_verts_np[:, Y] = self.map_bounds(donor.min_y, donor.max_y, np_verts[:, Y])
+                    prepared_donors[key] = donor
+                    if len(prepared_donors) > 16:
+                        prepared_donors.popitem(last=False)
+                else:
+                    prepared_donors.move_to_end(key)
+                z_size = donor.z_size
 
                 if self.z_scale == 'CONST':
                     if abs(z_size) < 1e-6:
