@@ -19,6 +19,7 @@
 import bpy
 from bpy.props import IntProperty, FloatProperty, BoolProperty
 
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_input_mode_property, mesh_output_mode_property
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode, match_long_repeat
 from sverchok.dependencies import numba
@@ -26,7 +27,7 @@ from sverchok.utils.mesh.smooth import smooth_vertices
 from sverchok.utils.nodes_mixins.sockets_config import ModifierNode
 
 
-class SvSmoothNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
+class SvSmoothNode(SvMeshTransportMixin, ModifierNode, SverchCustomTreeNode, bpy.types.Node):
     """
     Triggers: Smooth vertices
     Tooltip: Smooth the mesh by flattering the angles between the faces/edges.
@@ -99,6 +100,11 @@ class SvSmoothNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         name="Preserve volume", description="Apply volume preservation after smooth",
         default=True, update=updateNode)
 
+    mesh_component_inputs = ('Vertices', 'Edges', 'Faces')
+    mesh_component_outputs = ('Vertices', 'Edges', 'Faces')
+    mesh_input_mode: mesh_input_mode_property()
+    mesh_output_mode: mesh_output_mode_property()
+
     def sv_init(self, context):
         self.inputs.new('SvVerticesSocket', "Vertices")
         self.inputs.new('SvStringsSocket', 'Edges')
@@ -113,6 +119,8 @@ class SvSmoothNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         self.outputs.new('SvVerticesSocket', 'Vertices')
         self.outputs.new('SvStringsSocket', 'Edges')
         self.outputs.new('SvStringsSocket', 'Faces')
+        self.init_mesh_input()
+        self.init_mesh_output()
 
         self.update_mode(context)
 
@@ -134,6 +142,7 @@ class SvSmoothNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
             row.prop(self, "mirror_clip_z", toggle=True)
 
     def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
         row = layout.row()
         row.enabled = numba is not None
         row.prop(self, "use_numba")
@@ -148,9 +157,12 @@ class SvSmoothNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         if not any(output.is_linked for output in self.outputs):
             return
 
-        vertices_s = self.inputs['Vertices'].sv_get(deepcopy=False)
-        edges_s = self.inputs['Edges'].sv_get(default=[[]], deepcopy=False)
-        faces_s = self.inputs['Faces'].sv_get(default=[[]], deepcopy=False)
+        vertices_s, edges_s, faces_s = self.read_geometry(defaults=(..., [[]], [[]]), flatten=True)
+        if self.uses_mesh_input() and not vertices_s:
+            for socket in self.outputs:
+                if socket.is_linked:
+                    socket.sv_set([])
+            return
         masks_s = self.inputs['VertMask'].sv_get(default=[[1]], deepcopy=False)
         iterations_s = self.inputs['Iterations'].sv_get(deepcopy=False)[0]
         if not self.laplacian:
@@ -169,9 +181,10 @@ class SvSmoothNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
 
         axes = (self.use_x, self.use_y, self.use_z)
         clip = (self.mirror_clip_x, self.mirror_clip_y, self.mirror_clip_z)
-        output_vertices = self.outputs['Vertices'].is_linked
-        output_edges = self.outputs['Edges'].is_linked
-        output_faces = self.outputs['Faces'].is_linked
+        mesh_linked = self.mesh_output_linked()
+        output_vertices = mesh_linked or self.outputs['Vertices'].is_linked
+        output_edges = mesh_linked or self.outputs['Edges'].is_linked
+        output_faces = mesh_linked or self.outputs['Faces'].is_linked
         meshes = match_long_repeat([vertices_s, edges_s, faces_s, masks_s, clip_dist_s, factor_s, border_factor_s, iterations_s])
         for vertices, edges, faces, masks, clip_dist, factor, border_factor, iterations in zip(*meshes):
             new_vertices, new_edges, new_faces = smooth_vertices(
@@ -188,6 +201,9 @@ class SvSmoothNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
             result_edges.append(new_edges)
             result_faces.append(new_faces)
 
+        if mesh_linked:
+            self.publish_geometry(result_vertices, result_edges, result_faces)
+            return
         for name, result in zip(('Vertices', 'Edges', 'Faces'),
                                 (result_vertices, result_edges, result_faces)):
             if self.outputs[name].is_linked:
