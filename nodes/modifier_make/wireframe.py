@@ -20,6 +20,7 @@ import bpy
 from bpy.props import FloatProperty, BoolProperty
 import bmesh
 
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_input_mode_property, mesh_output_mode_property
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode, Vector_generate, repeat_last
 from sverchok.utils.sv_bmesh_utils import bmesh_from_pydata, pydata_from_bmesh
@@ -46,7 +47,7 @@ def wireframe(vertices, faces, t, self):
     return pydata_from_bmesh(bm)
 
 
-class SvWireframeNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
+class SvWireframeNode(SvMeshTransportMixin, ModifierNode, SverchCustomTreeNode, bpy.types.Node):
     '''wf Wireframe Modif.'''
     bl_idname = 'SvWireframeNode'
     bl_label = 'Wireframe'
@@ -76,6 +77,11 @@ class SvWireframeNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         name='boundary', description='Creates wireframes on mesh island boundaries',
         default=True, update=updateNode)
 
+    mesh_component_inputs = ('vertices', None, 'polygons')
+    mesh_component_outputs = ('vertices', 'edges', 'polygons')
+    mesh_input_mode: mesh_input_mode_property()
+    mesh_output_mode: mesh_output_mode_property()
+
     def sv_init(self, context):
         self.inputs.new('SvStringsSocket', 'thickness').prop_name = 'thickness'
         self.inputs.new('SvStringsSocket', 'Offset').prop_name = 'offset'
@@ -85,13 +91,22 @@ class SvWireframeNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         self.outputs.new('SvVerticesSocket', 'vertices')
         self.outputs.new('SvStringsSocket', 'edges')
         self.outputs.new('SvStringsSocket', 'polygons')
+        self.init_mesh_input()
+        self.init_mesh_output()
 
     @property
     def sv_internal_links(self):
-        return [
+        links = [
             (self.inputs['vertices'], self.outputs[0]),
             (self.inputs['polygons'], self.outputs[2]),
         ]
+        if 'Mesh' in self.inputs and 'Mesh' in self.outputs:
+            links.append((self.inputs['Mesh'], self.outputs['Mesh']))
+        return links
+
+    def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
+        self.draw_buttons(context, layout)
 
     def draw_buttons(self, context, layout):
         layout.prop(self, 'boundary', text="Boundary")
@@ -102,17 +117,26 @@ class SvWireframeNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
     def process(self):
         inputs, outputs = self.inputs, self.outputs
 
-        if not all(s.is_linked for s in [inputs['vertices'], inputs['polygons']]):
+        if not (self.uses_mesh_input() or all(s.is_linked for s in [inputs['vertices'], inputs['polygons']])):
             return
 
         poly_or_edge_linked = (outputs['edges'].is_linked or outputs['polygons'].is_linked)
-        if not (outputs['vertices'].is_linked and poly_or_edge_linked):
+        if not (self.mesh_output_linked() or (outputs['vertices'].is_linked and poly_or_edge_linked)):
             # doesn't make a lot of sense to process or even
             # output edges/polygons without the associated vertex locations
             return
 
-        verts = Vector_generate(inputs['vertices'].sv_get())
-        polys = inputs['polygons'].sv_get()
+        if self.uses_mesh_input():
+            vertices, _, polys = self.read_geometry(flatten=True)
+            verts = Vector_generate(vertices)
+        else:
+            verts = Vector_generate(inputs['vertices'].sv_get())
+            polys = inputs['polygons'].sv_get()
+        if self.uses_mesh_input() and not verts:
+            for socket in self.outputs:
+                if socket.is_linked:
+                    socket.sv_set([])
+            return
         thickness = inputs['thickness'].sv_get()[0]
 
         verts_out = []
@@ -127,9 +151,7 @@ class SvWireframeNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
             edges_out.append(res[1])
             polys_out.append(res[2])
 
-        outputs['vertices'].sv_set(verts_out)
-        outputs['edges'].sv_set(edges_out)
-        outputs['polygons'].sv_set(polys_out)
+        self.publish_geometry(verts_out, edges_out, polys_out)
 
 
 def register():
