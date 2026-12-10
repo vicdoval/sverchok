@@ -147,6 +147,13 @@ class OutputData():
         self.pending_count = 0
         self.output_numpy = node.output_numpy
         self.unit_normals = node.normal_interp_mode == 'SMOOTH'
+        self.compiled_backend = None
+        self.parallel_backend = node.implementation == 'NumbaParallel'
+        if node.implementation in ('Numba', 'NumbaParallel'):
+            from sverchok.dependencies import numba
+            if numba is not None:
+                from sverchok.utils.mesh.adaptive_polygons_numba import map_patch_batch_numba
+                self.compiled_backend = map_patch_batch_numba
         self.edges_out = []
         self.faces_out = []
         self.face_data_out = []
@@ -190,16 +197,18 @@ class OutputData():
 
     def flush_patches(self):
         for weights, heights, patches in self.pending_patches.values():
-            if len(patches) == 1:
+            if len(patches) == 1 and self.compiled_backend is None:
                 index, corners, scale, offset, normals, face_normal = patches[0]
                 result = map_patch(weights, corners, heights * scale + offset,
                                    normals, face_normal, self.unit_normals)
                 self.verts_out[index] = result if self.output_numpy else result.tolist()
                 continue
             indices, corners, scales, offsets, normals, face_normals = zip(*patches)
-            result = map_patch_batch(weights, corners, heights, scales, offsets,
-                                     normals if normals[0] is not None else None,
-                                     face_normals, self.unit_normals)
+            backend = self.compiled_backend or map_patch_batch
+            options = {'parallel': self.parallel_backend and len(patches) > 1} if self.compiled_backend else {}
+            result = backend(weights, corners, heights, scales, offsets,
+                             normals if normals[0] is not None else None,
+                             face_normals, self.unit_normals, **options)
             for index, vertices in zip(indices, result):
                 self.verts_out[index] = vertices if self.output_numpy else vertices.tolist()
         self.pending_patches.clear()
@@ -424,7 +433,9 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
     implementation_modes = [
         ("NumPy", "NumPy", "Faster when donor has more than 50 vertices for tris or 12 verts for quads", 0),
         ("Mathutils", "Mathutils", "Faster when donor has less than 50 vertices for tris or 12 verts for quads ", 1),
-        ("Auto", "Auto", "Switched between Mathutils and NumPy implementation depending on donor vert count", 2)
+        ("Auto", "Auto", "Switched between Mathutils and NumPy implementation depending on donor vert count", 2),
+        ("Numba", "Numba (Experimental)", "Compiled patch mapping; NumPy fallback if Numba is unavailable", 3),
+        ("NumbaParallel", "Numba Parallel (Experimental)", "Multithreaded patch mapping; NumPy fallback if Numba is unavailable", 4)
         ]
 
     normal_mode: EnumProperty(
@@ -1166,7 +1177,7 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
                                             donor.tri_vert_3/w_coef]
                                            ) * z_coef
 
-            if self.implementation == 'NumPy' or (self.implementation == 'Auto' and len(donor.verts_v) > 50):
+            if self.implementation in ('NumPy', 'Numba', 'NumbaParallel') or (self.implementation == 'Auto' and len(donor.verts_v) > 50):
                 self.queue_numpy_patch('TRI', output, recpt_face_data, donor,
                                        w_coef, z_coef, z_offset, [i0, i1, i2])
             else:
@@ -1204,7 +1215,7 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
                                            [corner1, corner2, corner3, corner4]
                                            ) * z_coef
 
-            if self.implementation == 'NumPy' or (self.implementation == 'Auto' and len(donor.verts_v) > 12):
+            if self.implementation in ('NumPy', 'Numba', 'NumbaParallel') or (self.implementation == 'Auto' and len(donor.verts_v) > 12):
                 self.queue_numpy_patch('QUAD', output, recpt_face_data, donor,
                                        w_coef, z_coef, z_offset, [i0, i1, i2, i3])
             else:
