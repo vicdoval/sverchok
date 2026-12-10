@@ -90,3 +90,15 @@ def join_topology(blocks, vertex_counts, output_numpy=False,
                 np.add(dense[None,:,:],v_offsets[i:j,None,None],out=view)
         begin = end
     return result if output_numpy else result.tolist()
+
+
+def topology_array(block):
+    """Return dense integer topology, preserving empty and ragged domains."""
+    if not len(block):
+        return []
+    if isinstance(block, np.ndarray) and block.ndim == 2:
+        return np.asarray(block, dtype=np.int64)
+    width = len(block[0])
+    if all(len(row) == width for row in block):
+        return np.asarray(block, dtype=np.int64)
+    return block
