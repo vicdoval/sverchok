@@ -50,6 +50,7 @@ from sverchok.utils.geom import diameter, LineEquation2D, center
 from sverchok.utils.math import np_normalize_vectors
 from sverchok.utils.mesh_functions import join_meshes, meshes_py, to_elements
 from sverchok.utils.nodes_mixins.sockets_config import ModifierNode
+from sverchok.utils.mesh.adaptive_polygons import triangle_weights, quad_weights, map_patch
 # "coauthor": "Alessandro Zomparelli (sketchesofcode)"
 
 cos_pi_6 = cos(pi/6)
@@ -793,24 +794,14 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
         [-1/2; 1/2] x [-1/2; 1/2] x [-1/2; 1/2] cube
         to the space defined by `dst_vert_n` vertices.
         """
-        dst_verts = np_array(recpt_face_data.vertices_co)[indexes]
-        dst_normals = np_array(recpt_face_data.vertices_normal)[indexes]
-        face_normal = np_array(recpt_face_data.normal)
-        x_coef = y_coef = w_coef
-        loc = self.interpolate_quad_2d_np(dst_verts, verts, x_coef, y_coef)
-        if recpt_face_data.normal_mode:
-            if self.normal_interp_mode == 'SMOOTH':
-                normal = self.interpolate_quad_2d_np(dst_normals, verts, x_coef, y_coef)
-                np_normalize_vectors(normal)
-            else:
-                normal = self.interpolate_quad_2d_np(dst_verts + dst_normals, verts, x_coef, y_coef)
-                normal = normal - loc
-        else:
-
-            normal = face_normal[np_newaxis, :]
-        Z = self.normal_axis_idx()
-
-        return loc + normal * (verts[:, Z] * z_coef + z_offset)[:, np_newaxis]
+        weights = quad_weights(verts, self.get_other_axes(), w_coef)
+        corners = np_array(recpt_face_data.vertices_co)[indexes]
+        normals = (np_array(recpt_face_data.vertices_normal)[indexes]
+                   if recpt_face_data.normal_mode else None)
+        heights = verts[:, self.normal_axis_idx()] * z_coef + z_offset
+        return map_patch(weights, corners, heights, normals,
+                         recpt_face_data.normal,
+                         self.normal_interp_mode == 'SMOOTH')
 
     def interpolate_tri_2d(self, dst_vert_1, dst_vert_2, dst_vert_3,
                            src_vert_1, src_vert_2, src_vert_3,
@@ -872,29 +863,16 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
         Map the provided `vecs` vertex from the source triangle
         to the space defined by `dst_vert_n` vertices.
         """
-        dst_verts = np_array(recpt_face_data.vertices_co)[indexes]
-        src_verts = np_array([donor.tri_vert_1, donor.tri_vert_2, donor.tri_vert_3])/w_coef
-        vecs = donor.verts_v
-        v_at_triangle = self.interpolate_tri_2d_np(dst_verts,
-                                                   src_verts,
-                                                   vecs)
-        if recpt_face_data.normal_mode:
-            dst_normals = np_array(recpt_face_data.vertices_normal)[indexes]
-            if self.normal_interp_mode == 'SMOOTH':
-                normal = self.interpolate_tri_2d_np(dst_normals,
-                                                    src_verts,
-                                                    vecs)
-                np_normalize_vectors(normal)
-            else:
-                normal = self.interpolate_tri_2d_np(dst_verts + dst_normals,
-                                                    src_verts,
-                                                    vecs)
-                normal = normal - v_at_triangle
-        else:
-            normal = np_array(recpt_face_data.normal)
-
-        Z = self.normal_axis_idx()
-        return v_at_triangle + normal * (vecs[:, Z] * z_coef + z_offset)[:, np_newaxis]
+        src_verts = [donor.tri_vert_1, donor.tri_vert_2, donor.tri_vert_3]
+        vecs = np_array(donor.verts_v)
+        weights = triangle_weights(vecs, src_verts, self.get_other_axes(), w_coef)
+        corners = np_array(recpt_face_data.vertices_co)[indexes]
+        normals = (np_array(recpt_face_data.vertices_normal)[indexes]
+                   if recpt_face_data.normal_mode else None)
+        heights = vecs[:, self.normal_axis_idx()] * z_coef + z_offset
+        return map_patch(weights, corners, heights, normals,
+                         recpt_face_data.normal,
+                         self.normal_interp_mode == 'SMOOTH')
 
     def get_other_axes(self):
         if self.normal_axis == 'X':
