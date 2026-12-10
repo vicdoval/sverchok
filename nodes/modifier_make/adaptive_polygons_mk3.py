@@ -236,8 +236,14 @@ class OutputData():
     def finalize_topology(self):
         if self.numpy_topology:
             # Preserve ragged polygon lists and do not mutate donor data.
-            self.edges_out = [topology_array(block) for block in self.edges_out]
-            self.faces_out = [topology_array(block) for block in self.faces_out]
+            converted = {}
+            def convert(block):
+                key = id(block)
+                if key not in converted:
+                    converted[key] = (block, topology_array(block))
+                return converted[key][1]
+            self.edges_out = [convert(block) for block in self.edges_out]
+            self.faces_out = [convert(block) for block in self.faces_out]
 
     def extend(self, new):
         self.verts_out.extend(new.verts_out)
