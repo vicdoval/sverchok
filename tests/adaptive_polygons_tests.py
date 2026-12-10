@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Adaptive Polygons node regressions in Blender."""
+import bpy
+import numpy as np
+
+from sverchok.core.socket_data import sv_set_socket
+from sverchok.utils.testing import SverchokTestCase
+
+RECIPIENT = [(0,0,0), (1,0,0), (1,1,0), (0,1,0),
+             (2,0,0), (3,0,0), (2,1,0),
+             (4,0,0), (5,0,0), (5,1,0), (4,1,0)]
+FACES = [[0,1,2,3], [4,5,6], [7,8,9,10]]
+DONOR = [(2,3,0), (4,3,0), (4,5,0), (2,5,0)]
+OUTPUTS = ('Vertices', 'Edges', 'Polygons', 'FaceData',
+           'VertRecptIdx', 'EdgeRecptIdx', 'FaceRecptIdx')
+
+
+class AdaptivePolygonsTests(SverchokTestCase):
+    def setUp(self):
+        super().setUp()
+        self.tree = bpy.data.node_groups.new('AdaptivePolygonsCI', 'SverchCustomTreeType')
+        self.tree.sv_process = False
+
+    def tearDown(self):
+        bpy.data.node_groups.remove(self.tree)
+        super().tearDown()
+
+    def run_node(self, inputs=None, **settings):
+        node = self.tree.nodes.new('SvAdaptivePolygonsNodeMk3')
+        node.implementation = 'NumPy'
+        for key, value in settings.items():
+            setattr(node, key, value)
+        values = {'Vertices Recipient': [RECIPIENT],
+                  'Polygons Recipient': [FACES],
+                  'Vertices Donor': [DONOR],
+                  'Edges Donor': [[[0,1], [1,2], [2,3], [3,0]]],
+                  'Polygons Donor': [[[0,1,2,3]]]}
+        values.update(inputs or {})
+        for name, value in values.items():
+            reroute = self.tree.nodes.new('NodeReroute')
+            self.tree.links.new(reroute.outputs[0], node.inputs[name])
+            sv_set_socket(node.inputs[name], value)
+        for name in OUTPUTS:
+            reroute = self.tree.nodes.new('NodeReroute')
+            self.tree.links.new(node.outputs[name], reroute.inputs[0])
+        node.process()
+        return {name: node.outputs[name].sv_get(deepcopy=False) for name in OUTPUTS}
+
+    def test_mask_preserves_recipient_indices(self):
+        result = self.run_node({'PolyMask': [[1,0,1]]})
+        self.assertEqual(result['FaceRecptIdx'], [[0], [2]])
+        self.assertEqual(result['VertRecptIdx'], [[0]*4, [2]*4])
+
+    def test_as_is_preserves_recipient_indices(self):
+        result = self.run_node({'PolyMask': [[1,0,1]]}, mask_mode='ASIS',
+                               output_numpy=True)
+        self.assertEqual(result['FaceRecptIdx'], [[0], [1], [2]])
+        self.assertIsInstance(result['Vertices'][1], np.ndarray)
+
+    def test_join_multiple_recipients(self):
+        other = [(x+10,y,z) for x,y,z in RECIPIENT]
+        result = self.run_node({'Vertices Recipient': [RECIPIENT, other]},
+                               join=True)
+        self.assertEqual([len(v) for v in result['Vertices']], [12,12])
+        self.assertEqual([len(p) for p in result['Polygons']], [3,3])
+        self.assertEqual(result['FaceRecptIdx'], [[0,1,2], [0,1,2]])
+        np.testing.assert_allclose(np.asarray(result['Vertices'][1]) -
+                                   np.asarray(result['Vertices'][0]),
+                                   np.tile([10,0,0], (12,1)), atol=1e-6)
+
+    def test_join_all_skipped(self):
+        result = self.run_node({'PolyMask': [[0]]}, join=True)
+        self.assertEqual(result['Vertices'], [[]])
+        self.assertEqual(result['FaceRecptIdx'], [[]])
+
+    def test_mixed_triangle_quad_matches_individual_faces(self):
+        for backend in ('NumPy', 'Mathutils', 'Auto'):
+            with self.subTest(backend=backend):
+                result = self.run_node(implementation=backend)
+                for i, face in enumerate(FACES):
+                    isolated = self.run_node({'Polygons Recipient': [[face]]},
+                                             implementation=backend)
+                    np.testing.assert_allclose(result['Vertices'][i],
+                                               isolated['Vertices'][0], atol=1e-5)
+
+    def test_optional_face_data(self):
+        result = self.run_node()
+        self.assertEqual(result['FaceData'], [[None], [None], [None]])
+
+    def test_index_matching_keeps_later_donor_data(self):
+        result = self.run_node({'Vertices Donor': [DONOR, DONOR],
+                                'FaceData Donor': [[], ['second']],
+                                'Donor Index': [[0,1,0]]},
+                               matching_mode='PERFACE', donor_matching_mode='INDEX')
+        self.assertEqual(result['FaceData'], [[None], ['second'], [None]])
