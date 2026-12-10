@@ -23,6 +23,8 @@ from mathutils import Vector, Matrix
 import bpy
 from bpy.props import StringProperty, EnumProperty, FloatVectorProperty
 
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_input_mode_property, mesh_output_mode_property
+from sverchok.utils.mesh.mesh_transport import iter_meshes
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode, match_long_repeat, zip_long_repeat
 
@@ -98,7 +100,7 @@ def mirror_plane_coordinate(vertex, plane):
     elif plane == 'YZ':
         return -x, y, z
 
-class SvMirrorNodeMk2(SverchCustomTreeNode, bpy.types.Node):
+class SvMirrorNodeMk2(SvMeshTransportMixin, SverchCustomTreeNode, bpy.types.Node):
     '''
     Triggers: mirror
     Tooltip: Mirror vertices around a point, axis or a plane
@@ -180,6 +182,11 @@ class SvMirrorNodeMk2(SverchCustomTreeNode, bpy.types.Node):
             precision = 3,
             update = updateNode)
 
+    mesh_component_inputs = ('Vertices', None, None)
+    mesh_component_outputs = ('Vertices', None, None)
+    mesh_input_mode: mesh_input_mode_property()
+    mesh_output_mode: mesh_output_mode_property()
+
     def sv_init(self, context):
         self.inputs.new('SvVerticesSocket', "Vertices")
         self.inputs.new('SvVerticesSocket', "Vert A").prop_name = 'vert_a'
@@ -188,7 +195,13 @@ class SvMirrorNodeMk2(SverchCustomTreeNode, bpy.types.Node):
         self.inputs.new('SvVerticesSocket', "Normal").prop_name = 'normal'
         self.inputs.new('SvVerticesSocket', "Direction").prop_name = 'direction'
         self.outputs.new('SvVerticesSocket', "Vertices")
+        self.init_mesh_input()
+        self.init_mesh_output()
         self.mode_change(context)
+
+    def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
+        self.draw_buttons(context, layout)
 
     def draw_buttons(self, context, layout):
         layout.prop(self, "mode", text='')
@@ -198,10 +211,15 @@ class SvMirrorNodeMk2(SverchCustomTreeNode, bpy.types.Node):
             layout.prop(self, "plane", expand=True)
 
     def process(self):
-        if not self.outputs['Vertices'].is_linked:
+        if not (self.mesh_output_linked() or self.outputs['Vertices'].is_linked):
             return
 
-        vertices = self.inputs['Vertices'].sv_get(default=[])
+        native = self.uses_mesh_input()
+        meshes = list(iter_meshes(self.inputs['Mesh'].sv_get(default=[], deepcopy=False))) if native else None
+        if native and not meshes:
+            self.publish_geometry([], None, None)
+            return
+        vertices = [mesh.vertices for mesh in meshes] if native else self.inputs['Vertices'].sv_get(default=[])
         vert_A = self.inputs['Vert A'].sv_get(default=[[[0.0, 0.0, 0.0]]])
         vert_B = self.inputs['Vert B'].sv_get(default=[[[1.0, 0.0, 0.0]]])
         plane = self.inputs['Plane'].sv_get(default=[[Matrix()]])
@@ -211,29 +229,41 @@ class SvMirrorNodeMk2(SverchCustomTreeNode, bpy.types.Node):
         if self.mode == 'VERTEX':
             parameters = match_long_repeat([vertices, vert_A])
             points = [mirror_vertex(v, a) for v, a in zip(*parameters)]
-            self.outputs['Vertices'].sv_set(points)
+
         elif self.mode == 'AXIS2P':
             parameters = match_long_repeat([vertices, vert_A, vert_B])
             points = [mirror_axis_two_points(v, a, b) for v, a, b in zip(*parameters)]
-            self.outputs['Vertices'].sv_set(points)
+
         elif self.mode == 'AXISPD':
             parameters = match_long_repeat([vertices, vert_A, direction])
             points = [mirror_axis_point_and_direction(v, a, d) for v, a, d in zip(*parameters)]
-            self.outputs['Vertices'].sv_set(points)
+
         elif self.mode == 'PLANE_M':
             parameters = match_long_repeat([vertices, plane])
             points = [mirror_plane_matrix(v, p) for v, p in zip(*parameters)]
-            self.outputs['Vertices'].sv_set(points)
+
         elif self.mode == 'PLANE_N':
             parameters = match_long_repeat([vertices, vert_A, normal])
             points = [mirror_plane_point_and_normal(v, a, n) for v, a, n in zip(*parameters)]
-            self.outputs['Vertices'].sv_set(points)
+
         elif self.mode == 'COORDINATE_AXIS':
             points = [[mirror_axis_coordinate(v, self.axis) for v in verts] for verts in vertices]
-            self.outputs['Vertices'].sv_set(points)
+
         elif self.mode == 'COORDINATE_PLANE':
             points = [[mirror_plane_coordinate(v, self.plane) for v in verts] for verts in vertices]
-            self.outputs['Vertices'].sv_set(points)
+
+
+        if native:
+            # All non-coordinate modes use repeat-last object matching.
+            sources = match_long_repeat([meshes, points])[0] if points else []
+            result = [mesh.with_vertices(v) for mesh,v in zip(sources,points)]
+            if self.mesh_output_linked():
+                self.outputs['Mesh'].sv_set(result)
+            if self.outputs['Vertices'].is_linked:
+                self.outputs['Vertices'].sv_set(points)
+        else:
+            self.publish_geometry(points, None, None)
+
 
 def register():
     bpy.utils.register_class(SvMirrorNodeMk2)

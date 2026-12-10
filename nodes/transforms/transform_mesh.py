@@ -15,6 +15,8 @@ import bpy
 import bmesh
 from mathutils import Matrix, Vector
 
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_input_mode_property, mesh_output_mode_property
+from sverchok.utils.mesh.mesh_transport import iter_meshes, SvMesh
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode
 
@@ -474,7 +476,7 @@ def get_item_last(seq, ind):
         return seq[-1]
 
 
-class SvTransformMesh(SverchCustomTreeNode, bpy.types.Node):
+class SvTransformMesh(SvMeshTransportMixin, SverchCustomTreeNode, bpy.types.Node):
     """
     Triggers: move rotate scale
 
@@ -520,6 +522,10 @@ class SvTransformMesh(SverchCustomTreeNode, bpy.types.Node):
     direction: bpy.props.FloatVectorProperty(name='Direction', update=updateNode)
     factor: bpy.props.FloatProperty(name='Factor', default=1.0, update=updateNode)
 
+    def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
+        self.draw_buttons(context, layout)
+
     def draw_buttons(self, context, layout):
         row = layout.row()
         row.scale_y = 1.5
@@ -527,6 +533,11 @@ class SvTransformMesh(SverchCustomTreeNode, bpy.types.Node):
         layout.prop(self, 'mask_mode', expand=True)
         layout.prop(self, 'origin_mode')
         layout.prop(self, 'space_mode')
+
+    mesh_component_inputs = ('Verts', 'Edges', 'Faces')
+    mesh_component_outputs = ('Verts', None, None)
+    mesh_input_mode: mesh_input_mode_property()
+    mesh_output_mode: mesh_output_mode_property()
 
     def sv_init(self, context):
         self.inputs.new('SvVerticesSocket', 'Verts')
@@ -547,6 +558,8 @@ class SvTransformMesh(SverchCustomTreeNode, bpy.types.Node):
         dir_sock.prop_name = 'direction'
         self.inputs.new('SvStringsSocket', "Factor").prop_name = 'factor'
         self.outputs.new('SvVerticesSocket', 'Verts')
+        self.init_mesh_input()
+        self.init_mesh_output()
 
     def draw_mask_socket(self, socket, context, layout):
         layout.label(text='Mask')
@@ -563,12 +576,19 @@ class SvTransformMesh(SverchCustomTreeNode, bpy.types.Node):
                 socket.draw_property(col, self, 'direction')
 
     def process(self):
-        if not self.inputs['Verts'].is_linked:
+        native = self.uses_mesh_input()
+        if not (native or self.inputs['Verts'].is_linked):
             return
 
-        verts = self.inputs['Verts'].sv_get(deepcopy=False)
-        edges = self.inputs['Edges'].sv_get(deepcopy=False, default=cycle([None]))
-        faces = self.inputs['Faces'].sv_get(deepcopy=False, default=cycle([None]))
+        if native:
+            meshes = list(iter_meshes(self.inputs['Mesh'].sv_get(default=[], deepcopy=False)))
+            verts = [mesh.vertices for mesh in meshes]
+            edges = [mesh.edges for mesh in meshes]
+            faces = [mesh.faces for mesh in meshes]
+        else:
+            verts = self.inputs['Verts'].sv_get(deepcopy=False)
+            edges = self.inputs['Edges'].sv_get(deepcopy=False, default=cycle([None]))
+            faces = self.inputs['Faces'].sv_get(deepcopy=False, default=cycle([None]))
         mask = iter_last(self.inputs['Mask'].sv_get(deepcopy=False, default=[None]))
         origin = iter_last(self.inputs['Origin'].sv_get(deepcopy=False))
         space_direction = iter_last(self.inputs['Space direction'].sv_get(deepcopy=False))
@@ -576,13 +596,27 @@ class SvTransformMesh(SverchCustomTreeNode, bpy.types.Node):
         direction = iter_last(self.inputs['Direction'].sv_get(deepcopy=False))
         factor = iter_last(self.inputs['Factor'].sv_get(deepcopy=False))
         out = []
+        used_edges, used_faces = [], []
 
         dir_mode = DIR_MODE.cust if self.inputs['Direction'].is_linked else self.direction_mode
 
         for v, e, f, m, o, sd, ai, d, fac in zip(verts, edges, faces, mask, origin, space_direction, active_index, direction, factor):
+            if self.mesh_output_linked() and not native:
+                used_edges.append(e)
+                used_faces.append(f)
             out.append(transform_mesh(v, e, f, m, o, sd, ai, d, fac, self.transform_mode, self.origin_mode,
                                       dir_mode, self.select_mode, self.space_mode, self.mask_mode))
 
+        if self.mesh_output_linked():
+            if native:
+                result = [mesh.with_vertices(v) for mesh,v in zip(meshes,out)]
+                self.outputs['Mesh'].sv_set(result)
+            else:
+                # The traditional inputs can carry optional topology; retain
+                # exactly the components used by the existing zip loop.
+                self.outputs['Mesh'].sv_set([SvMesh(v, [] if e is None else e,
+                                                      [] if f is None else f)
+                                            for v,e,f in zip(out, used_edges, used_faces)])
         self.outputs['Verts'].sv_set(out)
 
 
