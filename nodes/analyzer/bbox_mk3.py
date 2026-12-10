@@ -22,6 +22,7 @@ import bpy
 from bpy.props import BoolVectorProperty, EnumProperty
 from mathutils import Matrix
 
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_input_mode_property
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.utils.nodes_mixins.recursive_nodes import SvRecursiveNode
 
@@ -133,7 +134,7 @@ def bounding_box(verts,
             *size_vals)
 
 
-class SvBBoxNodeMk3(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
+class SvBBoxNodeMk3(SvMeshTransportMixin, SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
     """
     Triggers: Bbox 2D or 3D
     Tooltip: Get vertices bounding box (vertices, sizes, center)
@@ -187,6 +188,10 @@ class SvBBoxNodeMk3(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
             for j in range(dims):
                 row2 .prop(self, prop[i], index=j, text='XYZ'[j], toggle=True)
 
+    mesh_component_inputs = ('Vertices', None, None)
+    mesh_input_mode: mesh_input_mode_property()
+    recursive_mesh_inputs = ('Vertices',)
+
     def sv_init(self, context):
         son = self.outputs.new
         self.inputs.new('SvVerticesSocket', 'Vertices').is_mandatory = True
@@ -200,10 +205,14 @@ class SvBBoxNodeMk3(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
             for i in range(3):
                 son('SvStringsSocket', titles[j] + ' ' + 'XYZ'[i])
 
+        self.init_mesh_input()
         self.update_sockets(context)
 
     def migrate_from(self, old_node):
         self.box_dimensions = old_node.dimensions
+
+    def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
 
     def process_data(self, params):
 

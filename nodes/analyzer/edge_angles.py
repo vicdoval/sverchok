@@ -22,6 +22,7 @@ from copy import copy
 import bpy
 from bpy.props import BoolProperty, EnumProperty
 
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_input_mode_property
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode, match_long_repeat
 from sverchok.utils.sv_bmesh_utils import bmesh_from_pydata, pydata_from_bmesh
@@ -34,7 +35,7 @@ def untangle_edges(orig_edges, bmesh_edges, angles):
         result.append(angles[i])
     return result
 
-class SvEdgeAnglesNode(SverchCustomTreeNode, bpy.types.Node):
+class SvEdgeAnglesNode(SvMeshTransportMixin, SverchCustomTreeNode, bpy.types.Node):
     '''Calculate angles between faces at edges'''
     bl_idname = 'SvEdgeAnglesNode'
     bl_label = 'Angles at the Edges'
@@ -77,6 +78,7 @@ class SvEdgeAnglesNode(SverchCustomTreeNode, bpy.types.Node):
         layout.prop(self, "angles_mode", expand=True)
 
     def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
         layout.prop(self, "degenerated_mode")
 
     def get_degenerated_angle(self, angle):
@@ -90,12 +92,16 @@ class SvEdgeAnglesNode(SverchCustomTreeNode, bpy.types.Node):
             return angle
         return None
 
+    mesh_component_inputs = ('Vertices', 'Edges', 'Polygons')
+    mesh_input_mode: mesh_input_mode_property()
+
     def sv_init(self, context):
         self.inputs.new('SvVerticesSocket', "Vertices")
         self.inputs.new('SvStringsSocket', "Edges")
         self.inputs.new('SvStringsSocket', "Polygons")
 
         self.outputs.new('SvStringsSocket', "Angles")
+        self.init_mesh_input()
 
     def is_degenerated(self, edge):
         return (edge.is_wire or edge.is_boundary)
@@ -105,9 +111,15 @@ class SvEdgeAnglesNode(SverchCustomTreeNode, bpy.types.Node):
         if not self.outputs['Angles'].is_linked:
             return
 
-        vertices_s = self.inputs['Vertices'].sv_get(default=[[]])
-        edges_s = self.inputs['Edges'].sv_get(default=[[]])
-        faces_s = self.inputs['Polygons'].sv_get(default=[[]])
+        if self.uses_mesh_input():
+            vertices_s, edges_s, faces_s = self.read_geometry(flatten=True)
+            if not vertices_s:
+                self.outputs['Angles'].sv_set([])
+                return
+        else:
+            vertices_s = self.inputs['Vertices'].sv_get(default=[[]])
+            edges_s = self.inputs['Edges'].sv_get(default=[[]])
+            faces_s = self.inputs['Polygons'].sv_get(default=[[]])
 
         result_angles = []
 
