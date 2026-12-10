@@ -106,14 +106,11 @@ def barycentric_transform_np(verts, src_verts, dst_verts):
 
 def donor_by_index(verts_donor, edges_donor, faces_donor, face_data_donor, donor_index, n_faces_recpt):
     verts_donor_m, edges_donor_m, faces_donor_m, face_data_m = [], [], [], []
-    if not face_data_donor[0]:
-        face_data_m = cycle([[]])
     for i, idx in zip(range(n_faces_recpt), cycle(donor_index)):
         verts_donor_m.append(verts_donor[idx % len(verts_donor)])
         edges_donor_m.append(edges_donor[idx % len(edges_donor)])
         faces_donor_m.append(faces_donor[idx % len(faces_donor)])
-        if face_data_donor[0]:
-            face_data_m.append(face_data_donor[idx % len(face_data_donor)])
+        face_data_m.append(face_data_donor[idx % len(face_data_donor)])
 
     return verts_donor_m, edges_donor_m, faces_donor_m, face_data_m
 
@@ -128,8 +125,9 @@ class OutputData():
         self.edge_recpt_idx_out = []
         self.face_recpt_idx_out = []
 
-        self.get_edges = node.outputs['Edges'].is_linked
-        self.get_faces = node.outputs['Polygons'].is_linked
+        weld = node.join and node.remove_doubles
+        self.get_edges = node.outputs['Edges'].is_linked or weld or node.outputs['EdgeRecptIdx'].is_linked
+        self.get_faces = node.outputs['Polygons'].is_linked or weld or node.outputs['FaceRecptIdx'].is_linked or node.outputs['FaceData'].is_linked
         self.get_face_data = node.outputs['FaceData'].is_linked
         self.get_vert_recpt_idx = node.outputs['VertRecptIdx'].is_linked
         self.get_edge_recpt_idx = node.outputs['EdgeRecptIdx'].is_linked
@@ -183,6 +181,15 @@ class OutputData():
 
     def join(self, rem_doubles, threshold):
 
+        if not self.verts_out:
+            self.verts_out = [[]]
+            self.edges_out = [[]] if self.get_edges else []
+            self.faces_out = [[]] if self.get_faces else []
+            self.face_data_out = [[]] if self.get_face_data else []
+            self.vert_recpt_idx_out = [[]] if self.get_vert_recpt_idx else []
+            self.edge_recpt_idx_out = [[]] if self.get_edge_recpt_idx else []
+            self.face_recpt_idx_out = [[]] if self.get_face_recpt_idx else []
+            return
         self.verts_out, self.edges_out, self.faces_out = join(self.verts_out, self.edges_out, self.faces_out)
         self.face_data_out = sum(self.face_data_out, [])
         if self.get_vert_recpt_idx:
@@ -204,7 +211,7 @@ class OutputData():
                                          threshold,
                                          face_data=self.face_data_out if self.face_data_out else self.face_recpt_idx_out,
                                          vert_data=self.vert_recpt_idx_out,
-                                         edge_data=self.vert_recpt_idx_out)
+                                         edge_data=self.edge_recpt_idx_out)
 
             if len(doubles_res) == 4:
                 self.verts_out, self.edges_out, self.faces_out, data_out = doubles_res
@@ -223,6 +230,10 @@ class OutputData():
             self.verts_out = [self.verts_out]
             self.edges_out = [self.edges_out]
             self.faces_out = [self.faces_out]
+        if self.get_edges and not self.edges_out:
+            self.edges_out = [[]]
+        if self.get_faces and not self.faces_out:
+            self.faces_out = [[]]
         self.face_data_out = [self.face_data_out]
         self.vert_recpt_idx_out = [self.vert_recpt_idx_out]
         self.edge_recpt_idx_out = [self.edge_recpt_idx_out]
@@ -1270,8 +1281,7 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
 
         prev_angle = None
         face_data = zip(faces_recpt, bm.faces, frame_widths, verts_donor_m, edges_donor_m, faces_donor_m, face_data_m, z_coefs, z_offsets, z_rotations, w_coefs, face_rots, mask, normal_mode)
-        recpt_face_idx = 0
-        for recpt_face, recpt_face_bm, frame_width, donor_verts_i, donor_edges_i, donor_faces_i, donor_face_data_i, z_coef, z_offset, angle, w_coef, face_rot, m, n_mode in face_data:
+        for recpt_face_idx, (recpt_face, recpt_face_bm, frame_width, donor_verts_i, donor_edges_i, donor_faces_i, donor_face_data_i, z_coef, z_offset, angle, w_coef, face_rot, m, n_mode) in enumerate(face_data):
             sides_n = len(recpt_face)
             map_mode = self.get_map_mode(m, sides_n)
 
@@ -1280,6 +1290,8 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
             if map_mode == 'ASIS':
                 # Leave this recipient's face as it was - as a single face.
                 verts = [verts_recpt[i] for i in recpt_face]
+                if self.output_numpy and not self.join:
+                    verts = np_array(verts)
                 output.add_sigle_face(verts, sides_n, recpt_face_idx)
                 continue
 
@@ -1316,7 +1328,9 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
             if prev_angle is None or angle != prev_angle or not single_donor:
                 donor.faces_i = donor_faces_i
                 donor.edges_i = donor_edges_i
-                donor.face_data_i = cycle_for_length(donor_face_data_i, len(donor_faces_i))
+                donor.face_data_i = (cycle_for_length(donor_face_data_i, len(donor_faces_i))
+                                     if len(donor_face_data_i) else
+                                     [None] * len(donor_faces_i) if output.get_face_data else [])
                 verts_v = self.rotate_z(donor_verts_o, angle)
                 np_verts = np_array(verts_v)
                 if numpy_mode:
@@ -1353,7 +1367,6 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
 
 
             self._process_face(map_mode, output, recpt_face_data, donor, z_coef, z_offset, angle, w_coef, face_rot)
-            recpt_face_idx += 1
 
         bm.free()
 
@@ -1436,22 +1449,19 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
                                 donor_index,
                                 normal_mode,
                                 custom_normal)
-            output.extend(new)
-
             if self.join:
                 if isinstance(threshold, (list, tuple)):
                     threshold = threshold[0]
-                output.join(self.remove_doubles, threshold)
+                new.join(self.remove_doubles, threshold)
+            output.extend(new)
 
-
-
-            self.outputs['Vertices'].sv_set(output.verts_out)
-            self.outputs['Edges'].sv_set(output.edges_out)
-            self.outputs['Polygons'].sv_set(output.faces_out)
-            self.outputs['FaceData'].sv_set(output.face_data_out)
-            self.outputs['VertRecptIdx'].sv_set(output.vert_recpt_idx_out)
-            self.outputs['EdgeRecptIdx'].sv_set(output.edge_recpt_idx_out)
-            self.outputs['FaceRecptIdx'].sv_set(output.face_recpt_idx_out)
+        self.outputs['Vertices'].sv_set(output.verts_out)
+        self.outputs['Edges'].sv_set(output.edges_out)
+        self.outputs['Polygons'].sv_set(output.faces_out)
+        self.outputs['FaceData'].sv_set(output.face_data_out)
+        self.outputs['VertRecptIdx'].sv_set(output.vert_recpt_idx_out)
+        self.outputs['EdgeRecptIdx'].sv_set(output.edge_recpt_idx_out)
+        self.outputs['FaceRecptIdx'].sv_set(output.face_recpt_idx_out)
 
 def register():
     bpy.utils.register_class(SvAdaptivePolygonsNodeMk3)
