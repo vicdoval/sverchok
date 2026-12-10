@@ -20,6 +20,7 @@ import bpy
 # from mathutils import Vector
 from bpy.props import EnumProperty, BoolProperty
 
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_input_mode_property, mesh_output_mode_property
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode, repeat_last_for_length
 from sverchok.data_structure import match_long_repeat as mlrepeat
@@ -60,7 +61,7 @@ def flip_to_match_1st(geom, reverse):
     return verts, edges, b_faces
 
 
-class SvFlipNormalsNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
+class SvFlipNormalsNode(SvMeshTransportMixin, ModifierNode, SverchCustomTreeNode, bpy.types.Node):
     ''' Flip face normals '''
     bl_idname = 'SvFlipNormalsNode'
     bl_label = 'Flip Normals'
@@ -75,6 +76,11 @@ class SvFlipNormalsNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
     reverse: BoolProperty(update=updateNode)
 
 
+    mesh_component_inputs = ('Vertices', 'Edges', 'Polygons')
+    mesh_component_outputs = ('Vertices', 'Edges', 'Polygons')
+    mesh_input_mode: mesh_input_mode_property()
+    mesh_output_mode: mesh_output_mode_property()
+
     def sv_init(self, context):
         self.inputs.new('SvVerticesSocket', "Vertices")
         self.inputs.new('SvStringsSocket', 'Edges')
@@ -84,6 +90,8 @@ class SvFlipNormalsNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         self.outputs.new('SvVerticesSocket', 'Vertices')
         self.outputs.new('SvStringsSocket', 'Edges')
         self.outputs.new('SvStringsSocket', 'Polygons')
+        self.init_mesh_input()
+        self.init_mesh_output()
 
     def draw_buttons(self, context, layout):
         r = layout.row(align=True)
@@ -92,14 +100,21 @@ class SvFlipNormalsNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
         r2 = r1.split().row()
         r2.prop(self, "selected_mode", expand=True)
 
+    def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
+        self.draw_buttons(context, layout)
+
     def process(self):
 
-        if not any(self.outputs[idx].is_linked for idx in range(3)):
+        if not (self.mesh_output_linked() or any(self.outputs[idx].is_linked for idx in range(3))):
             return
 
-        vertices_s = self.inputs['Vertices'].sv_get(default=[[]], deepcopy=False)
-        edges_s = self.inputs['Edges'].sv_get(default=[[]], deepcopy=False)
-        faces_s = self.inputs['Polygons'].sv_get(default=[[]], deepcopy=False)
+        vertices_s, edges_s, faces_s = self.read_geometry(defaults=([[]], [[]], [[]]), flatten=True)
+        if self.uses_mesh_input() and not vertices_s:
+            for socket in self.outputs:
+                if socket.is_linked:
+                    socket.sv_set([])
+            return
 
         geom = [[], [], []]
 
@@ -118,7 +133,7 @@ class SvFlipNormalsNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
 
 
     def set_output(self, geom):
-        _ = [self.outputs[idx].sv_set(data) for idx, data in enumerate(geom)]
+        self.publish_geometry(*geom)
 
 
 def register():
