@@ -160,3 +160,38 @@ class AdaptivePolygonsTests(SverchokTestCase):
                 self.assertEqual(len(result['Vertices'][0]), len(result['VertRecptIdx'][0]))
                 self.assertEqual(len(result['Edges'][0]), len(result['EdgeRecptIdx'][0]))
                 self.assertEqual(len(result['Polygons'][0]), len(result['FaceRecptIdx'][0]))
+
+    def test_numba_node_backends_match_numpy(self):
+        from unittest.mock import patch
+        from sverchok.dependencies import numba
+        if numba is None:
+            self.skipTest("Numba not installed")
+        from sverchok.utils.mesh import adaptive_polygons_numba as module
+        inputs = {'PolyMask': [[4,6,1]], 'Z_Offset': [[.2,.3,.4]],
+                  'FaceData Donor': [['panel']]}
+        settings = {'mask_mode': 'TRANSFORM', 'normal_interp_mode': 'SMOOTH',
+                    'output_numpy': True, 'join': True}
+        expected = self.run_node(inputs, implementation='NumPy', **settings)
+        for implementation in ('Numba', 'NumbaParallel'):
+            with self.subTest(backend=implementation):
+                with patch.object(module, 'map_patch_batch_numba',
+                                  wraps=module.map_patch_batch_numba) as compiled:
+                    actual = self.run_node(inputs, implementation=implementation, **settings)
+                    self.assertTrue(compiled.called)
+                    if implementation == 'NumbaParallel':
+                        self.assertTrue(any(c.kwargs.get('parallel') for c in compiled.call_args_list))
+                np.testing.assert_allclose(actual['Vertices'][0], expected['Vertices'][0], atol=1e-10)
+                for name in OUTPUTS[1:]:
+                    self.assertEqual(actual[name], expected[name])
+
+    def test_numba_node_falls_back_when_dependency_unavailable(self):
+        from unittest.mock import patch
+        from sverchok import dependencies
+        expected = self.run_node(implementation='NumPy', output_numpy=True)
+        with patch.object(dependencies, 'numba', None):
+            for implementation in ('Numba', 'NumbaParallel'):
+                actual = self.run_node(implementation=implementation, output_numpy=True)
+                for a, b in zip(actual['Vertices'], expected['Vertices']):
+                    np.testing.assert_allclose(a, b)
+                for name in OUTPUTS[1:]:
+                    self.assertEqual(actual[name], expected[name])
