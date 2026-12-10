@@ -126,3 +126,27 @@ class AdaptivePolygonsTests(SverchokTestCase):
         for width in range(2, 20):
             donor.interpolation_weights('QUAD', (0,1), float(width))
         self.assertLessEqual(len(donor.weights), 8)
+
+    def test_batch_groups_preserve_mixed_patch_order(self):
+        from unittest.mock import patch
+        from sverchok.nodes.modifier_make import adaptive_polygons_mk3 as module
+        inputs = {'Z_Coef': [[.5,1.2,2.0]], 'Z_Offset': [[.1,.2,.3]],
+                  'PolyRotation': [[0,1,2]]}
+        with patch.object(module, 'map_patch_batch', wraps=module.map_patch_batch) as batch:
+            result = self.run_node(inputs, implementation='NumPy', output_numpy=True)
+            self.assertTrue(batch.called)
+        self.assertEqual(result['FaceRecptIdx'], [[0], [1], [2]])
+        for i, face in enumerate(FACES):
+            isolated = self.run_node({
+                'Polygons Recipient': [[face]],
+                **{name: [[values[0][i]]] for name, values in inputs.items()}
+            }, implementation='NumPy', output_numpy=True)
+            np.testing.assert_allclose(result['Vertices'][i],
+                                       isolated['Vertices'][0], atol=1e-6)
+
+    def test_batch_fan_and_frame_keep_original_face_ids(self):
+        result = self.run_node({'PolyMask': [[4,6,1]]}, mask_mode='TRANSFORM',
+                               implementation='NumPy', output_numpy=True)
+        self.assertEqual(result['FaceRecptIdx'], [[0]]*4 + [[1]]*3 + [[2]])
+        self.assertTrue(all(isinstance(v, np.ndarray) for v in result['Vertices']))
+        self.assertTrue(all(np.isfinite(v).all() for v in result['Vertices']))
