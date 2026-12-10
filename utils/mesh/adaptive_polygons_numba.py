@@ -9,40 +9,52 @@ import numpy as np
 from numba import njit, prange
 
 
-def _map_patches(weights, corners, heights, scales, offsets, normals,
-                 face_normals, map_normals, unit_normals, out):
-    for p in prange(len(corners)):
-        for v in range(len(weights)):
-            x = y = z = 0.0
-            nx = ny = nz = 0.0
-            for k in range(weights.shape[1]):
-                w = weights[v,k]
-                x += w * corners[p,k,0]
-                y += w * corners[p,k,1]
-                z += w * corners[p,k,2]
-                if map_normals:
-                    nx += w * normals[p,k,0]
-                    ny += w * normals[p,k,1]
-                    nz += w * normals[p,k,2]
+@njit(cache=True, inline='always')
+def _map_one_patch(p, weights, corners, heights, scales, offsets, normals,
+                   face_normals, map_normals, unit_normals, out):
+    for v in range(len(weights)):
+        x = y = z = 0.0
+        nx = ny = nz = 0.0
+        for k in range(weights.shape[1]):
+            w = weights[v,k]
+            x += w * corners[p,k,0]
+            y += w * corners[p,k,1]
+            z += w * corners[p,k,2]
             if map_normals:
-                if unit_normals:
-                    length = np.sqrt(nx*nx + ny*ny + nz*nz)
-                    if length > 0.0:
-                        nx /= length
-                        ny /= length
-                        nz /= length
-            else:
-                nx = face_normals[p,0]
-                ny = face_normals[p,1]
-                nz = face_normals[p,2]
-            height = heights[v]*scales[p] + offsets[p]
-            out[p,v,0] = x + nx*height
-            out[p,v,1] = y + ny*height
-            out[p,v,2] = z + nz*height
+                nx += w * normals[p,k,0]
+                ny += w * normals[p,k,1]
+                nz += w * normals[p,k,2]
+        if map_normals:
+            if unit_normals:
+                length = np.sqrt(nx*nx + ny*ny + nz*nz)
+                if length > 0.0:
+                    nx /= length
+                    ny /= length
+                    nz /= length
+        else:
+            nx = face_normals[p,0]
+            ny = face_normals[p,1]
+            nz = face_normals[p,2]
+        height = heights[v]*scales[p] + offsets[p]
+        out[p,v,0] = x + nx*height
+        out[p,v,1] = y + ny*height
+        out[p,v,2] = z + nz*height
 
 
-_map_serial = njit(cache=True)(_map_patches)
-_map_parallel = njit(cache=True, parallel=True)(_map_patches)
+@njit(cache=True)
+def _map_serial(weights, corners, heights, scales, offsets, normals,
+                face_normals, map_normals, unit_normals, out):
+    for p in range(len(corners)):
+        _map_one_patch(p, weights, corners, heights, scales, offsets, normals,
+                       face_normals, map_normals, unit_normals, out)
+
+
+@njit(cache=True, parallel=True)
+def _map_parallel(weights, corners, heights, scales, offsets, normals,
+                  face_normals, map_normals, unit_normals, out):
+    for p in prange(len(corners)):
+        _map_one_patch(p, weights, corners, heights, scales, offsets, normals,
+                       face_normals, map_normals, unit_normals, out)
 
 
 def map_patch_batch_numba(weights, corners, donor_heights, z_scale=1.0,
