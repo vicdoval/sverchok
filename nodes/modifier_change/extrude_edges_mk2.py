@@ -18,6 +18,7 @@
 
 import bpy
 
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_input_mode_property, mesh_output_mode_property
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode
 from sverchok.utils.mesh.extrude_edges import extrude_edges, extrude_edges_bmesh
@@ -25,8 +26,7 @@ from sverchok.utils.nodes_mixins.recursive_nodes import SvRecursiveNode
 from sverchok.utils.nodes_mixins.sockets_config import ModifierNode
 
 
-class SvExtrudeEdgesNodeMk2(
-        ModifierNode, SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
+class SvExtrudeEdgesNodeMk2(SvMeshTransportMixin, ModifierNode, SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
     '''
     Triggers: Extrude edges
     Tooltip: Extrude some edges of the mesh
@@ -45,8 +45,14 @@ class SvExtrudeEdgesNodeMk2(
         update=updateNode
     )
     def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
         layout.prop(self, 'implementation')
         layout.prop(self, 'list_match')
+
+    mesh_component_inputs = ('Vertices', 'Edges', 'Faces')
+    mesh_component_outputs = ('Vertices', 'Edges', 'Faces')
+    mesh_input_mode: mesh_input_mode_property()
+    mesh_output_mode: mesh_output_mode_property()
 
     def sv_init(self, context):
         self.inputs.new('SvVerticesSocket', "Vertices")
@@ -63,6 +69,8 @@ class SvExtrudeEdgesNodeMk2(
         self.outputs.new('SvStringsSocket', 'NewEdges')
         self.outputs.new('SvStringsSocket', 'NewFaces')
         self.outputs.new('SvStringsSocket', 'FaceData')
+        self.init_mesh_input()
+        self.init_mesh_output()
 
     def pre_setup(self):
         self.inputs[0].is_mandatory = True
@@ -71,9 +79,12 @@ class SvExtrudeEdgesNodeMk2(
         self.inputs[5].nesting_level = 2
         self.inputs[5].default_mode = 'MATRIX'
 
+    recursive_mesh_inputs = ('Vertices', 'Edges', 'Faces')
+    recursive_mesh_outputs = ('Vertices', 'Edges', 'Faces')
+
     def process_data(self, params):
 
-        output_data = [[] for s in self.outputs]
+        output_data = [[] for s in self.outputs if s.name != 'Mesh']
 
         for vertices, edges, faces, edge_mask, face_data, matrices in zip(*params):
 
