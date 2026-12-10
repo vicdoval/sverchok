@@ -93,3 +93,36 @@ class AdaptivePolygonsTests(SverchokTestCase):
                                 'Donor Index': [[0,1,0]]},
                                matching_mode='PERFACE', donor_matching_mode='INDEX')
         self.assertEqual(result['FaceData'], [[None], ['second'], [None]])
+
+    def test_cached_donors_with_alternating_rotation_and_width(self):
+        other = [(x*2,y,z+.2) for x,y,z in DONOR]
+        inputs = {'Vertices Donor': [DONOR, other],
+                  'Donor Index': [[0,1,0]],
+                  'Z_Rotation': [[.1,.3,.1]],
+                  'W_Coef': [[.8,1.3,.8]]}
+        settings = {'matching_mode': 'PERFACE', 'donor_matching_mode': 'INDEX',
+                    'normal_mode': 'FACE'}
+        actual = self.run_node(inputs, **settings)
+        for i, face in enumerate(FACES):
+            isolated = self.run_node({
+                'Polygons Recipient': [[face]],
+                'Vertices Donor': [[DONOR, other][i % 2]],
+                'Z_Rotation': [[inputs['Z_Rotation'][0][i]]],
+                'W_Coef': [[inputs['W_Coef'][0][i]]],
+            }, normal_mode='FACE')
+            np.testing.assert_allclose(actual['Vertices'][i],
+                                       isolated['Vertices'][0], atol=1e-6)
+
+    def test_weight_cache_reuses_only_compatible_weights(self):
+        from sverchok.nodes.modifier_make.adaptive_polygons_mk3 import DonorData
+        donor = DonorData()
+        donor.raw_verts_np = np.array(DONOR, dtype=float)
+        donor.quad_verts_np = donor.raw_verts_np.copy()
+        donor.tri_vert_1, donor.tri_vert_2, donor.tri_vert_3 = DONOR[:3]
+        a = donor.interpolation_weights('QUAD', (0,1), 1.0)
+        self.assertIs(a, donor.interpolation_weights('QUAD', (0,1), 1.0))
+        self.assertIsNot(a, donor.interpolation_weights('QUAD', (0,1), 1.5))
+        self.assertEqual(donor.interpolation_weights('TRI', (0,1), 1.0).shape, (4,3))
+        for width in range(2, 20):
+            donor.interpolation_weights('QUAD', (0,1), float(width))
+        self.assertLessEqual(len(donor.weights), 8)
