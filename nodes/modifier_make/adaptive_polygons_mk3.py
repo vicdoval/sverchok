@@ -53,6 +53,7 @@ from numpy import concatenate as np_concatenate, ndarray
 from sverchok.utils.nodes_mixins.sockets_config import ModifierNode
 from sverchok.utils.mesh.adaptive_polygons import triangle_weights, quad_weights, map_patch
 from sverchok.utils.mesh.adaptive_polygons_batch import map_patch_batch
+from sverchok.utils.mesh.adaptive_polygons_topology import join_topology, topology_array
 # "coauthor": "Alessandro Zomparelli (sketchesofcode)"
 
 cos_pi_6 = cos(pi/6)
@@ -62,30 +63,18 @@ sqrt_3_6 = sqrt_3/6
 sqrt_3_3 = sqrt_3/3
 sqrt_3_2 = sqrt_3/2
 
-def join(vertices, edges, faces, output_numpy=False):
-    """Join donor copies in one pass, offsetting each topology independently."""
-    joined_edges, joined_faces = [], []
-    offset = 0
-    for i, verts in enumerate(vertices):
-        if edges and len(edges[i]):
-            block = edges[i]
-            if isinstance(block, ndarray):
-                joined_edges.extend((block + offset).tolist())
-            else:
-                joined_edges.extend((a + offset, b + offset) for a, b in block)
-        if faces and len(faces[i]):
-            block = faces[i]
-            if isinstance(block, ndarray):
-                joined_faces.extend((block + offset).tolist())
-            else:
-                joined_faces.extend([j + offset for j in face] for face in block)
-        offset += len(verts)
+def join(vertices, edges, faces, output_numpy=False, numpy_topology=False):
+    """Join independent topology domains, with dense arrays only on request."""
+    counts = [len(v) for v in vertices]
+    joined_edges = join_topology(edges, counts, numpy_topology) if edges else []
+    joined_faces = join_topology(faces, counts, numpy_topology) if faces else []
     if output_numpy:
         joined_vertices = np_concatenate([np_array(v).reshape(-1, 3) for v in vertices], axis=0)
     else:
         joined_vertices = list(chain.from_iterable(
             v.tolist() if isinstance(v, ndarray) else v for v in vertices))
     return [joined_vertices], [joined_edges] if edges else [], [joined_faces] if faces else []
+
 
 def matrix_def(triangle):
     '''Creation of Transform matrix from triangle'''
@@ -146,6 +135,7 @@ class OutputData():
         self.pending_vertices = 0
         self.pending_count = 0
         self.output_numpy = node.output_numpy
+        self.numpy_topology = node.output_numpy_topology
         self.unit_normals = node.normal_interp_mode == 'SMOOTH'
         self.compiled_backend = None
         self.parallel_backend = node.implementation == 'NumbaParallel'
@@ -243,6 +233,12 @@ class OutputData():
         if self.get_face_recpt_idx:
             self.face_idx_add([recpt_face_idx])
 
+    def finalize_topology(self):
+        if self.numpy_topology:
+            # Preserve ragged polygon lists and do not mutate donor data.
+            self.edges_out = [topology_array(block) for block in self.edges_out]
+            self.faces_out = [topology_array(block) for block in self.faces_out]
+
     def extend(self, new):
         self.verts_out.extend(new.verts_out)
         self.edges_out.extend(new.edges_out)
@@ -264,7 +260,8 @@ class OutputData():
             self.face_recpt_idx_out = [[]] if self.get_face_recpt_idx else []
             return
         self.verts_out, self.edges_out, self.faces_out = join(self.verts_out, self.edges_out, self.faces_out,
-                                                                   self.output_numpy)
+                                                                   self.output_numpy,
+                                                                   self.numpy_topology and not rem_doubles)
         self.face_data_out = list(chain.from_iterable(self.face_data_out))
         if self.get_vert_recpt_idx:
             self.vert_recpt_idx_out = list(chain.from_iterable(self.vert_recpt_idx_out))
@@ -632,6 +629,12 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
         default=1e-4,
         update=updateNode)
 
+    output_numpy_topology: BoolProperty(
+        name="Output NumPy Topology",
+        description="Output regular edges and polygons as integer arrays; keep mixed polygon sizes as lists",
+        default=False,
+        update=updateNode)
+
     output_numpy: BoolProperty(
         name="Output Numpy",
         description="Output Arrays",
@@ -727,6 +730,7 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
             b.prop(self, 'ngons_as', text="NGons as")
         layout.prop(self, "implementation")
         layout.prop(self, "output_numpy")
+        layout.prop(self, "output_numpy_topology")
 
     def migrate_from(self, old_node):
         if old_node.map_mode == 'QUADTRI':
@@ -1484,6 +1488,7 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
                 if isinstance(threshold, (list, tuple)):
                     threshold = threshold[0]
                 new.join(self.remove_doubles, threshold)
+            new.finalize_topology()
             output.extend(new)
 
         self.outputs['Vertices'].sv_set(output.verts_out)
