@@ -156,6 +156,31 @@ def spatial_pairs(points, radius, use_numba=False, max_pairs=None):
     return pairs[np.lexsort((pairs[:,1],pairs[:,0]))]
 
 
+def _filter_verlet_loop(points, pairs, radius):
+    """Filter ordered candidate pairs with one byte of scratch per pair."""
+    keep=np.empty(len(pairs),dtype=np.bool_)
+    count=0
+    for i in range(len(pairs)):
+        a,b=pairs[i,0],pairs[i,1]
+        x=points[a,0]-points[b,0]
+        y=points[a,1]-points[b,1]
+        z=points[a,2]-points[b,2]
+        active=np.sqrt(x*x+y*y+z*z)<=radius
+        keep[i]=active
+        count+=int(active)
+    result=np.empty((count,2),dtype=np.intp)
+    cursor=0
+    for i in range(len(pairs)):
+        if keep[i]:
+            result[cursor,0]=pairs[i,0]
+            result[cursor,1]=pairs[i,1]
+            cursor+=1
+    return result
+
+
+_filter_verlet_numba=numba.njit(cache=True,boundscheck=True)(_filter_verlet_loop) if HAS_NUMBA else None
+
+
 class VerletPairCache:
     """Bounded, solver-owned neighbor cache for slowly moving particles.
 
@@ -174,6 +199,7 @@ class VerletPairCache:
         self._dense_cooldown = 0
         self._dense_radius = None
         self._dense_count = None
+        self._filter_jit_failed = False
 
     def query(self, points, radius):
         radius = abs(float(radius))
@@ -190,7 +216,7 @@ class VerletPairCache:
             if np.max(displacement) <= 0.49*(coverage-radius):
                 self.hits += 1
                 self.entries.append(self.entries.pop(index))
-                return self._filter(points,pairs,radius)
+                return self._filter_cached(points,pairs,radius)
         # Skip speculative expansions for a few calls after a dense query.
         # This is only an optimization: the exact requested radius is always
         # evaluated, and a smaller radius/new particle count is retried.
@@ -212,6 +238,19 @@ class VerletPairCache:
         self.entries.append((points.copy(),coverage,pairs))
         if len(self.entries) > self.max_entries:
             self.entries.pop(0)
+        return self._filter(points,pairs,radius)
+
+    def _filter_cached(self,points,pairs,radius):
+        if (_filter_verlet_numba is not None and not self._filter_jit_failed
+                and len(pairs)>=256 and points.dtype==np.float64
+                and points.ndim==2 and points.shape[1]==3
+                and pairs.dtype==np.intp):
+            try:
+                return _filter_verlet_numba(points,pairs,radius)
+            except numba.core.errors.NumbaError as error:
+                self._filter_jit_failed=True
+                warnings.warn(f"Pulga Verlet filter JIT failed; using NumPy: {error}",
+                              RuntimeWarning,stacklevel=2)
         return self._filter(points,pairs,radius)
 
     @staticmethod
