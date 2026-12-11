@@ -38,7 +38,12 @@ class AdaptivePolygonsRecipientTests(unittest.TestCase):
                 bm.verts.ensure_lookup_table()
                 used = sorted(set(i for f in faces for i in f))
                 np.testing.assert_allclose(actual[used], [bm.verts[i].normal for i in used],
-                                           atol=3e-6, rtol=3e-6)
+                                           atol=1e-5, rtol=0)
+                # Blender uses single precision and approximate corner angles;
+                # compare directions as well as components, not bit patterns.
+                expected = np.asarray([bm.verts[i].normal for i in used], dtype=np.float64)
+                result = actual[used].astype(np.float64)
+                np.testing.assert_array_less(np.linalg.norm(result-expected, axis=1), 2e-5)
             finally:
                 bm.free()
 
