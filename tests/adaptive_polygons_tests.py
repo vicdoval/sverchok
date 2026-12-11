@@ -387,10 +387,11 @@ class AdaptivePolygonsTests(SverchokTestCase):
     def test_subpatch_auto_z_scaling_falls_back(self):
         from unittest.mock import patch
         from sverchok.nodes.modifier_make import adaptive_polygons_mk3 as module
-        with patch.object(module, 'subpatch_corners',
-                          side_effect=AssertionError('unexpected vectorized preparation')):
+        with patch.object(module.SvAdaptivePolygonsNodeMk3, 'calc_z_scale',
+                          autospec=True, return_value=1.0) as scale:
             self.run_node({'PolyMask': [[4]]}, mask_mode='TRANSFORM',
                           z_scale='AUTO', implementation='NumPy')
+            self.assertTrue(scale.called)
 
     def test_dense_recipient_mapped_normals_parity(self):
         from unittest.mock import patch
@@ -588,3 +589,49 @@ class AdaptivePolygonsTests(SverchokTestCase):
                                        atol=1e-5,rtol=0)
             for name in OUTPUTS[1:]:
                 self.assertEqual(actual[name],expected[name])
+
+    def test_new_properties_round_trip(self):
+        from sverchok.utils.sv_json_export import JSONExporter
+        from sverchok.utils.sv_json_import import JSONImporter
+        node = self.tree.nodes.new('SvAdaptivePolygonsNodeMk3')
+        self.assertEqual(node.implementation, 'Auto')
+        self.assertFalse(node.output_numpy)
+        self.assertFalse(node.output_numpy_topology)
+        self.assertFalse(node.experimental_dense_recipient)
+        node.implementation = 'NumbaParallel'
+        node.output_numpy = True
+        node.output_numpy_topology = True
+        node.experimental_dense_recipient = True
+        node.z_scale = 'AUTO'
+        data = JSONExporter.get_tree_structure(self.tree)
+        self.tree.nodes.clear()
+        importer = JSONImporter(data)
+        importer.import_into_tree(self.tree)
+        self.assertFalse(importer.has_fails, importer.fail_massage)
+        restored = next(n for n in self.tree.nodes if n.bl_idname == 'SvAdaptivePolygonsNodeMk3')
+        self.assertEqual(restored.implementation, 'NumbaParallel')
+        self.assertTrue(restored.output_numpy)
+        self.assertTrue(restored.output_numpy_topology)
+        self.assertTrue(restored.experimental_dense_recipient)
+        self.assertEqual(restored.z_scale, 'AUTO')
+
+    def test_numpy_outputs_feed_merge_by_distance(self):
+        # Exercise real socket links rather than converting arrays in the test.
+        names = ('Vertices','Edges','Polygons')
+        outputs = []
+        for dense in (False, True):
+            self.tree.nodes.clear()
+            self.run_node(join=True, output_numpy=dense, output_numpy_topology=dense)
+            source = next(n for n in self.tree.nodes if n.bl_idname == 'SvAdaptivePolygonsNodeMk3')
+            target = self.tree.nodes.new('SvMergeByDistanceNumpyNode')
+            target.neighbor_backend = 'GRID_PY'
+            for name in names:
+                self.tree.links.new(source.outputs[name], target.inputs[name])
+                sink = self.tree.nodes.new('NodeReroute')
+                self.tree.links.new(target.outputs[name], sink.inputs[0])
+            target.process()
+            outputs.append({name: target.outputs[name].sv_get(deepcopy=False) for name in names})
+        for name in names:
+            self.assertEqual(len(outputs[0][name]),len(outputs[1][name]))
+            for a,b in zip(outputs[0][name],outputs[1][name]):
+                np.testing.assert_array_equal(a,b)
