@@ -300,17 +300,23 @@ class AdaptivePolygonsTests(SverchokTestCase):
         for widths, mask in (([[1]], [[1]]), ([[1,.7,1]], [[1]]),
                              ([[1]], [[1,0,1]])):
             inputs = {'W_Coef': widths, 'PolyMask': mask}
+            contiguous = widths == [[1]] and mask == [[1]]
+            if contiguous:
+                inputs['Polygons Recipient'] = [[FACES[0], FACES[2]]]
             with patch.object(module, 'DIRECT_BUFFER_MIN_VERTICES', 1000000):
                 expected = self.run_node(inputs, mask_mode='ASIS', **settings)
             with patch.object(module, 'DIRECT_BUFFER_MIN_VERTICES', 1):
                 with patch.object(module, 'map_patch_batch', wraps=module.map_patch_batch) as batch:
                     actual = self.run_node(inputs, mask_mode='ASIS', **settings)
-                    if widths == [[1]] and mask == [[1]]:
+                    if contiguous:
                         self.assertTrue(any(c.kwargs.get('out') is not None
                                             for c in batch.call_args_list))
             np.testing.assert_allclose(actual['Vertices'][0], expected['Vertices'][0])
             for name in ('Edges','Polygons'):
-                np.testing.assert_array_equal(actual[name][0], expected[name][0])
+                if isinstance(actual[name][0], np.ndarray):
+                    np.testing.assert_array_equal(actual[name][0], expected[name][0])
+                else:
+                    self.assertEqual(actual[name], expected[name])
             for name in ('FaceData','VertRecptIdx','EdgeRecptIdx','FaceRecptIdx'):
                 self.assertEqual(actual[name], expected[name])
 
