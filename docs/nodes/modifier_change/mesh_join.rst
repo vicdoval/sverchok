@@ -136,3 +136,13 @@ Old Examples
 
 Notes
 -----
+
+Mesh sockets
+------------
+
+Choose Geometry Input in the N-panel to enable a Mesh socket in each
+input group. Existing linked component sockets remain available. When
+both layouts are connected, the selected representation takes precedence
+per group. Matrices, Join Groups and output IDs retain their existing
+meaning. Geometry Output enables the combined Mesh output or Both.
+Mesh input groups are flattened to object lists before existing matching.
