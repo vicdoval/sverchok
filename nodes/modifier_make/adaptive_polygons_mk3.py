@@ -1186,6 +1186,12 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
         # Automatic Z scaling still uses per-subpatch Mathutils lengths.
         if self.z_scale == 'AUTO' or not output.use_array_backend(sub_map_mode, len(donor.verts_v)):
             return False
+        # The full-node benchmarks show that constructing several tiny
+        # NumPy arrays per recipient face costs more than Mathutils for
+        # FRAME and SUB_QUADS. Keep their existing scalar preparation;
+        # interpolation itself still uses the batched array backend.
+        if mode != 'FAN':
+            return False
         if sub_map_mode == 'TRI' and donor.tri_vert_1 is None:
             donor.tri_vert_1, donor.tri_vert_2, donor.tri_vert_3 = self.bounding_triangle(donor.verts_v)
         corners = subpatch_corners(face.vertices_co, face.center, mode, face.frame_width)
