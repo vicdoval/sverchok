@@ -464,7 +464,7 @@ def remove_doubles(vertices, edges, faces, d, face_data=None, vert_data=None, ed
     if has_vert_data:
         data['verts'] = vert_data_from_bmesh_verts(bm, vert_data)
     if has_edge_data:
-        data['edges'] = edge_data_from_bmesh_edges(bm, vert_data)
+        data['edges'] = edge_data_from_bmesh_edges(bm, edge_data)
     if has_face_data:
         data['faces'] = face_data_from_bmesh_faces(bm, face_data)
     bm.free()
