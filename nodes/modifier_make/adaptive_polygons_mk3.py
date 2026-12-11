@@ -760,7 +760,7 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
 
     experimental_dense_recipient: BoolProperty(
         name="Experimental NumPy Recipient",
-        description="Avoid BMesh preparation for triangle and quad meshes without custom normals or shell factor; otherwise use BMesh",
+        description="Avoid BMesh preparation for triangles, quads and supported convex planar n-gons without custom normals or shell factor; otherwise use BMesh",
         default=False,
         update=updateNode)
 
