@@ -95,6 +95,7 @@ def parse_args(argv):
     p.add_argument('--weld', action='store_true')
     p.add_argument('--output-numpy', action='store_true')
     p.add_argument('--output-numpy-topology', action='store_true')
+    p.add_argument('--dense-recipient', action='store_true')
     p.add_argument('--profile', action='store_true', help='record a separate cProfile evaluation after timings')
     p.add_argument('--outputs', choices=['vertices', 'mesh', 'all'], default='mesh')
     p.add_argument('--vary-width', action='store_true', help='cycle eight width coefficients')
@@ -135,7 +136,14 @@ def run(args):
         node.join = args.join
         node.remove_doubles = args.weld
         node.output_numpy = args.output_numpy
-        node.output_numpy_topology = args.output_numpy_topology
+        if hasattr(node, 'output_numpy_topology'):
+            node.output_numpy_topology = args.output_numpy_topology
+        elif args.output_numpy_topology:
+            raise RuntimeError('This revision does not support NumPy topology')
+        if hasattr(node, 'experimental_dense_recipient'):
+            node.experimental_dense_recipient = args.dense_recipient
+        elif args.dense_recipient:
+            raise RuntimeError('This revision does not support dense recipient preparation')
         node.normal_mode = args.normal_mode
         node.normal_interp_mode = args.normal_interp
         node.use_shell_factor = args.shell_factor
