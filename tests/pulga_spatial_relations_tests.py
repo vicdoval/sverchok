@@ -262,3 +262,35 @@ class SpatialRelationsTests(unittest.TestCase):
                 t=perf_counter();run();samples.append(perf_counter()-t)
             timings.append(float(np.median(samples)))
         print(f'PULGA Verlet dense n={len(points)} exact={len(expected)} expanded={len(expanded)} old={timings[0]:.6f}s budgeted={timings[1]:.6f}s speedup={timings[0]/timings[1]:.3f}x')
+
+
+    @unittest.skipUnless(HAS_NUMBA,'Numba unavailable')
+    def test_fused_verlet_filter_exact_and_benchmark(self):
+        from sverchok.utils.pulga_spatial_relations import VerletPairCache,_filter_verlet_numba
+        rng=np.random.default_rng(42)
+        cache=VerletPairCache()
+        # Axis-aligned exact cutoff and neighboring representable distances.
+        points=np.array([[0.,0.,0.],[1.,0.,0.],[np.nextafter(1.,0.),0.,0.],
+                         [np.nextafter(1.,2.),0.,0.],[0.,0.,0.]])
+        pairs=np.column_stack(np.triu_indices(len(points),1))
+        for radius in (0.,1.,np.nextafter(1.,2.)):
+            np.testing.assert_array_equal(_filter_verlet_numba(points,pairs,radius),
+                cache._filter(points,pairs,radius))
+        for n in (1000,10000,50000):
+            points=rng.uniform(0,n**(1/3),size=(n,3))
+            pairs=spatial_pairs(points,1.25,use_numba=True)
+            original=pairs.copy()
+            for radius in (.5,1.,1.25):
+                np.testing.assert_array_equal(cache._filter_cached(points,pairs,radius),
+                                              cache._filter(points,pairs,radius))
+            np.testing.assert_array_equal(pairs,original)
+            timings=[]
+            for run in (lambda:cache._filter(points,pairs,1.),
+                        lambda:cache._filter_cached(points,pairs,1.)):
+                samples=[]
+                for _ in range(7):
+                    t=perf_counter();run();samples.append(perf_counter()-t)
+                timings.append(float(np.median(samples)))
+            print(f'PULGA Verlet filter n={n} candidates={len(pairs)} numpy={timings[0]:.6f}s fused={timings[1]:.6f}s speedup={timings[0]/timings[1]:.3f}x')
+        self.assertFalse(cache._filter_jit_failed)
+        self.assertTrue(_filter_verlet_numba.nopython_signatures)
