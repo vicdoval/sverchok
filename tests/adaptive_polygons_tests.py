@@ -291,3 +291,34 @@ class AdaptivePolygonsTests(SverchokTestCase):
                 np.testing.assert_allclose(plain['Vertices'][0], dense['Vertices'][0])
                 for name in OUTPUTS[1:]:
                     self.assertEqual(plain[name],dense[name])
+
+    def test_direct_join_buffer_dispatch_and_order(self):
+        from unittest.mock import patch
+        from sverchok.nodes.modifier_make import adaptive_polygons_mk3 as module
+        settings = dict(implementation='NumPy', join=True, output_numpy=True,
+                        output_numpy_topology=True)
+        for widths, mask in (([[1]], [[1]]), ([[1,.7,1]], [[1]]),
+                             ([[1]], [[1,0,1]])):
+            inputs = {'W_Coef': widths, 'PolyMask': mask}
+            with patch.object(module, 'DIRECT_BUFFER_MIN_VERTICES', 1000000):
+                expected = self.run_node(inputs, mask_mode='ASIS', **settings)
+            with patch.object(module, 'DIRECT_BUFFER_MIN_VERTICES', 1):
+                with patch.object(module, 'map_patch_batch', wraps=module.map_patch_batch) as batch:
+                    actual = self.run_node(inputs, mask_mode='ASIS', **settings)
+                    if widths == [[1]] and mask == [[1]]:
+                        self.assertTrue(any(c.kwargs.get('out') is not None
+                                            for c in batch.call_args_list))
+            np.testing.assert_allclose(actual['Vertices'][0], expected['Vertices'][0])
+            for name in ('Edges','Polygons'):
+                np.testing.assert_array_equal(actual[name][0], expected[name][0])
+            for name in ('FaceData','VertRecptIdx','EdgeRecptIdx','FaceRecptIdx'):
+                self.assertEqual(actual[name], expected[name])
+
+    def test_direct_join_buffer_falls_back_for_subpatches(self):
+        from unittest.mock import patch
+        from sverchok.nodes.modifier_make import adaptive_polygons_mk3 as module
+        with patch.object(module, 'DIRECT_BUFFER_MIN_VERTICES', 1):
+            with patch.object(module.OutputData, 'allocate_joined_buffer',
+                              side_effect=AssertionError('unexpected preallocation')):
+                self.run_node({'PolyMask': [[4]]}, mask_mode='TRANSFORM',
+                              implementation='NumPy', join=True, output_numpy=True)
