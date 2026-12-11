@@ -129,7 +129,9 @@ def donor_by_index(verts_donor, edges_donor, faces_donor, face_data_donor, donor
 
 
 class OutputData():
-    def __init__(self, node):
+    def __init__(self, node, recipient_faces=0):
+        self.recipient_faces = recipient_faces
+        self.implementation = node.implementation
         self.verts_out = []
         self.pending_patches = {}
         self.pending_vertices = 0
@@ -166,6 +168,11 @@ class OutputData():
         self.vert_idx_add = self.vert_recpt_idx_out.append
         self.edge_idx_add = self.edge_recpt_idx_out.append
         self.face_idx_add = self.face_recpt_idx_out.append
+
+    def use_array_backend(self, mode, donor_vertices):
+        if self.implementation == 'Auto':
+            return self.recipient_faces >= 100 or donor_vertices > (50 if mode == 'TRI' else 12)
+        return self.implementation != 'Mathutils'
 
     def queue_patch(self, weights, corners, heights, z_scale, z_offset,
                     normals, face_normal):
@@ -458,9 +465,9 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
         ("FACE", "Face", "Use donor face normals", 1)
         ]
     implementation_modes = [
-        ("NumPy", "NumPy", "Faster when donor has more than 50 vertices for tris or 12 verts for quads", 0),
-        ("Mathutils", "Mathutils", "Faster when donor has less than 50 vertices for tris or 12 verts for quads ", 1),
-        ("Auto", "Auto", "Switched between Mathutils and NumPy implementation depending on donor vert count", 2),
+        ("NumPy", "NumPy", "Vectorized and batched interpolation", 0),
+        ("Mathutils", "Mathutils", "Legacy scalar implementation", 1),
+        ("Auto", "Auto", "Select NumPy for large recipients or donors; Mathutils for small cases", 2),
         ("Numba", "Numba (Experimental)", "Compiled patch mapping; NumPy fallback if Numba is unavailable", 3),
         ("NumbaParallel", "Numba Parallel (Experimental)", "Multithreaded patch mapping; NumPy fallback if Numba is unavailable", 4)
         ]
@@ -1211,7 +1218,7 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
                                             donor.tri_vert_3/w_coef]
                                            ) * z_coef
 
-            if self.implementation in ('NumPy', 'Numba', 'NumbaParallel') or (self.implementation == 'Auto' and len(donor.verts_v) > 50):
+            if output.use_array_backend('TRI', len(donor.verts_v)):
                 self.queue_numpy_patch('TRI', output, recpt_face_data, donor,
                                        w_coef, z_coef, z_offset, [i0, i1, i2])
             else:
@@ -1249,7 +1256,7 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
                                            [corner1, corner2, corner3, corner4]
                                            ) * z_coef
 
-            if self.implementation in ('NumPy', 'Numba', 'NumbaParallel') or (self.implementation == 'Auto' and len(donor.verts_v) > 12):
+            if output.use_array_backend('QUAD', len(donor.verts_v)):
                 self.queue_numpy_patch('QUAD', output, recpt_face_data, donor,
                                        w_coef, z_coef, z_offset, [i0, i1, i2, i3])
             else:
@@ -1350,7 +1357,7 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
             Z = self.normal_axis_idx()
 
             prepared_donors = OrderedDict()
-            output = OutputData(self)
+            output = OutputData(self, len(faces_recpt))
 
             face_data = zip(faces_recpt, bm.faces, frame_widths, verts_donor_m, edges_donor_m, faces_donor_m, face_data_m, z_coefs, z_offsets, z_rotations, w_coefs, face_rots, mask, normal_mode)
             for recpt_face_idx, (recpt_face, recpt_face_bm, frame_width, donor_verts_i, donor_edges_i, donor_faces_i, donor_face_data_i, z_coef, z_offset, angle, w_coef, face_rot, m, n_mode) in enumerate(face_data):
