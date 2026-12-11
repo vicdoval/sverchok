@@ -26,6 +26,7 @@ from numpy import (array as np_array,
                    zeros as np_zeros,
                    sqrt as np_sqrt,
                    float64 as np_float64,
+                   float32 as np_float32,
                    dot as np_dot,
                    max as np_max,
                    min as np_min)
@@ -334,6 +335,7 @@ class RecipientNormalCache:
         self.vertices = vertices
         self.use_shell_factor = use_shell_factor
         self.cache = {}
+        self.array_cache = {}
 
     def for_face(self, indices):
         result = []
@@ -346,6 +348,15 @@ class RecipientNormalCache:
                 self.cache[i] = normal
             result.append(self.cache[i])
         return result
+
+    def for_face_array(self, indices):
+        # Convert a shared Mathutils normal only once, then gather tuples.
+        result = []
+        for i in indices:
+            if i not in self.array_cache:
+                self.array_cache[i] = tuple(self.for_face([i])[0])
+            result.append(self.array_cache[i])
+        return np_array(result, dtype=np_float64)
 
 
 class RecptFaceData():
@@ -945,12 +956,14 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
     def queue_numpy_patch(self, mode, output, recpt_face_data, donor,
                           w_coef, z_coef, z_offset, indexes):
         weights = donor.interpolation_weights(mode, self.get_other_axes(), w_coef)
-        corners = np_array(recpt_face_data.vertices_co)[indexes]
-        normals = (np_array(recpt_face_data.vertices_normal)[indexes]
+        corners = (recpt_face_data.vertices_co if isinstance(recpt_face_data.vertices_co, ndarray)
+                   else np_array(recpt_face_data.vertices_co))[indexes]
+        normals = ((recpt_face_data.vertices_normal if isinstance(recpt_face_data.vertices_normal, ndarray)
+                    else np_array(recpt_face_data.vertices_normal))[indexes]
                    if recpt_face_data.normal_mode else None)
         heights = donor.raw_verts_np[:, self.normal_axis_idx()]
         output.queue_patch(weights, corners, heights, z_coef, z_offset,
-                           normals, np_array(recpt_face_data.normal))
+                           normals, tuple(recpt_face_data.normal))
 
     def interpolate_tri_2d(self, dst_vert_1, dst_vert_2, dst_vert_3,
                            src_vert_1, src_vert_2, src_vert_3,
@@ -1370,6 +1383,7 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
             X, Y = self.get_other_axes()
             Z = self.normal_axis_idx()
 
+            recipient_coords = None
             prepared_donors = OrderedDict()
             output = OutputData(self, len(faces_recpt))
 
@@ -1388,27 +1402,6 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
                         verts = np_array(verts)
                     output.add_sigle_face(verts, sides_n, recpt_face_idx)
                     continue
-
-                recpt_face_data = RecptFaceData()
-                recpt_face_data.index = recpt_face_idx
-                recpt_face_data.normal_mode = n_mode
-                if dense is None:
-                    recpt_face_data.normal = recpt_face_bm.normal
-                    recpt_face_data.center = recpt_face_bm.calc_center_median()
-                    recpt_face_data.vertices_co = [bm_verts[i].co for i in recpt_face]
-                    recpt_face_data.vertices_normal = normal_cache.for_face(recpt_face)
-                else:
-                    corners, normals, centers = dense
-                    recpt_face_data.normal = Vector(normals[recpt_face_idx])
-                    recpt_face_data.center = Vector(centers[recpt_face_idx])
-                    recpt_face_data.vertices_co = [Vector(v) for v in corners[recpt_face_idx]]
-                    # No mapped vertex normals are consumed in face-normal mode.
-                    recpt_face_data.vertices_normal = [recpt_face_data.normal] * sides_n
-                recpt_face_data.vertices_idxs = recpt_face[:]
-                if not isinstance(frame_width, (int, float)):
-                    raise Exception(f"Unexpected data type for frame_width: {frame_width}")
-                recpt_face_data.frame_width = frame_width
-
 
                 if len(donor_verts_i) == 0:
                     continue
@@ -1457,6 +1450,41 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
                     else:
                         z_coef = z_coef / z_size
 
+
+                recpt_face_data = RecptFaceData()
+                recpt_face_data.index = recpt_face_idx
+                recpt_face_data.normal_mode = n_mode
+                direct = map_mode in ('TRI', 'QUAD')
+                array_direct = (direct and self.z_scale != 'AUTO'
+                                and output.use_array_backend(map_mode, len(donor.verts_v)))
+                if dense is None:
+                    recpt_face_data.normal = recpt_face_bm.normal
+                    if array_direct:
+                        if recipient_coords is None:
+                            # Match BMesh's single-precision coordinate storage.
+                            recipient_coords = np_array(verts_recpt, dtype=np_float32).astype(np_float64)
+                        recpt_face_data.vertices_co = recipient_coords[list(recpt_face)]
+                        if n_mode:
+                            recpt_face_data.vertices_normal = normal_cache.for_face_array(recpt_face)
+                    else:
+                        recpt_face_data.vertices_co = [bm_verts[i].co for i in recpt_face]
+                        recpt_face_data.vertices_normal = normal_cache.for_face(recpt_face)
+                        if not direct:
+                            recpt_face_data.center = recpt_face_bm.calc_center_median()
+                else:
+                    corners, normals, centers = dense
+                    recpt_face_data.normal = Vector(normals[recpt_face_idx])
+                    if array_direct:
+                        recpt_face_data.vertices_co = corners[recpt_face_idx]
+                    else:
+                        recpt_face_data.vertices_co = [Vector(v) for v in corners[recpt_face_idx]]
+                        recpt_face_data.vertices_normal = [recpt_face_data.normal] * sides_n
+                        if not direct:
+                            recpt_face_data.center = Vector(centers[recpt_face_idx])
+                recpt_face_data.vertices_idxs = recpt_face[:]
+                if not isinstance(frame_width, (int, float)):
+                    raise Exception(f"Unexpected data type for frame_width: {frame_width}")
+                recpt_face_data.frame_width = frame_width
 
                 self._process_face(map_mode, output, recpt_face_data, donor, z_coef, z_offset, angle, w_coef, face_rot)
 
