@@ -990,6 +990,23 @@ class SvCollisionForce():
             np.add.at(ps.force_resultant, id1[mask], normal_v * le * len1)
 
 
+def _attraction_accumulate_loop(pairs,normal,dist2,mass_product,magnitude,resultant):
+    # Keep the original division, multiplication and endpoint scatter order.
+    # NumPy computes the decay separately (no change to power semantics).
+    for endpoint in range(2):
+        for i in range(len(pairs)):
+            target,other=pairs[i,endpoint],pairs[i,1-endpoint]
+            strength=magnitude[0 if len(magnitude)==1 else other]
+            for axis in range(3):
+                direction=normal[i,axis]/dist2[i]*mass_product[i]
+                resultant[target,axis]+=(-direction if endpoint==0 else direction)*strength
+
+
+_attraction_accumulate_numba=None
+if numba is not None and not numba.config.DISABLE_JIT:
+    _attraction_accumulate_numba=numba.njit(cache=True,boundscheck=True,error_model="numpy")(_attraction_accumulate_loop)
+
+
 class SvAttractionForce():
     def __init__(self, magnitude, decay, max_distance, stop_on_collide=False, use_kdtree=False, use_spatial=False):
 
@@ -1011,6 +1028,7 @@ class SvAttractionForce():
             self.add = self.add_brute_force
 
     def setup(self, ps):
+        self._attraction_jit_failed=False
         ps.aware = True
         for need in self.needs:
             ps.relations.needed[need] = True
@@ -1018,6 +1036,29 @@ class SvAttractionForce():
             self.f_magnitude = self.magnitude
         else:
             self.f_magnitude = numpy_fit_long_repeat([self.magnitude], ps.v_len)[0]
+
+    def _try_accumulate(self,ps,pairs,normal,dist2,mass_product):
+        if (not getattr(ps,'use_numba_integration',False)
+                or _attraction_accumulate_numba is None or self._attraction_jit_failed
+                or len(pairs)<1024
+                or pairs.shape!=(len(dist2),2) or pairs.dtype.kind not in "iu"
+                or normal.shape!=(len(pairs),3) or normal.dtype!=np.float64
+                or dist2.shape!=(len(pairs),1) or dist2.dtype!=np.float64
+                or mass_product.shape!=(len(pairs),) or mass_product.dtype!=np.float64
+                or self.f_magnitude.dtype!=np.float64 or self.f_magnitude.ndim!=1
+                or len(self.f_magnitude) not in (1,ps.v_len)
+                or ps.force_resultant.shape!=(ps.v_len,3)
+                or ps.force_resultant.dtype!=np.float64 or not ps.force_resultant.flags.writeable
+                or any(np.may_share_memory(ps.force_resultant,a)
+                       for a in (pairs,normal,dist2,mass_product,self.f_magnitude))):
+            return False
+        args=(pairs,normal,dist2[:,0],mass_product,self.f_magnitude,ps.force_resultant)
+        signature=tuple(numba.typeof(value) for value in args)
+        if signature not in _attraction_accumulate_numba.signatures and not _compile_numba(_attraction_accumulate_numba,args):
+            self._attraction_jit_failed=True
+            return False
+        _attraction_accumulate_numba(*args)
+        return True
 
     def add_brute_force(self, ps):
         relations = ps.relations
@@ -1036,7 +1077,10 @@ class SvAttractionForce():
         id1 = index_non_inter[:, 1]
         dist2 = np.power(relations.dist[mask], self.decay)[:, np.newaxis]
         normal = relations.normal_v[mask]
-        direction = normal / dist2 * relations.mass_product[mask, np.newaxis]
+        mass_product=relations.mass_product[mask]
+        if self._try_accumulate(ps,index_non_inter,normal,dist2,mass_product):
+            return
+        direction = normal / dist2 * mass_product[:,np.newaxis]
 
 
         att = self.f_magnitude
@@ -1064,6 +1108,8 @@ class SvAttractionForce():
             dist2 = np.power(dist[active], self.decay)[:, np.newaxis]
             normal_v = dif_v[active] / dist_cor[:, np.newaxis]
 
+            if self._try_accumulate(ps,indexes[active],normal_v,dist2,mass_product):
+                return
             direction = normal_v / dist2 * mass_product[:, np.newaxis]
 
             att = self.f_magnitude
