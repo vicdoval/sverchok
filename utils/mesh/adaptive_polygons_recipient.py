@@ -20,6 +20,10 @@ def prepare_dense_faces(vertices, faces):
     coords = np.asarray(vertices, dtype=np.float32).astype(np.float64)
     if coords.ndim != 2 or coords.shape[1] != 3 or not np.isfinite(coords).all():
         return None
+    return _prepare_face_group(coords, indices)
+
+
+def _prepare_face_group(coords, indices):
     if np.any(indices < 0) or np.any(indices >= len(coords)):
         return None
     sorted_indices = np.sort(indices, axis=1)
@@ -40,31 +44,82 @@ def prepare_dense_faces(vertices, faces):
     return corners.astype(np.float32), normals, centers
 
 
-def prepare_vertex_normals(vertex_count, faces, corners, face_normals):
-    """Angle-weighted face normals scattered into shared vertex indices.
+def prepare_recipient_faces(vertices, faces):
+    """Prepare homogeneous or mixed triangles/quads, in original face order.
 
-    Each corner contributes its incident unit face normal times the angle
-    between its two edges. Degenerate edges and cancelling contributions
-    fall back to BMesh rather than defining a new normal convention.
+    Each arity is processed as a dense array. The mixed result contains
+    corner views, not an object-dtype array. Unsupported arities or any
+    invalid group reject the whole recipient.
     """
-    indices = np.asarray(faces, dtype=np.int64)
+    if not len(faces):
+        return None
+    groups = {}
+    for i, face in enumerate(faces):
+        width = len(face)
+        if width not in (3, 4):
+            return None
+        groups.setdefault(width, []).append(i)
+    if len(groups) == 1:
+        return prepare_dense_faces(vertices, faces)
+    coords = np.asarray(vertices, dtype=np.float32).astype(np.float64)
+    if coords.ndim != 2 or coords.shape[1] != 3 or not np.isfinite(coords).all():
+        return None
+    corners = [None] * len(faces)
+    normals = np.empty((len(faces), 3), dtype=np.float32)
+    centers = np.empty_like(normals)
+    for ids in groups.values():
+        indices = np.asarray([faces[i] for i in ids])
+        if indices.ndim != 2 or indices.dtype.kind not in 'iu':
+            return None
+        prepared = _prepare_face_group(coords, indices)
+        if prepared is None:
+            return None
+        group_corners, normals[ids], centers[ids] = prepared
+        for i, face_corners in zip(ids, group_corners):
+            corners[i] = face_corners
+    return corners, normals, centers
+
+
+def _accumulate_vertex_normals(result, used, indices, corners, normals):
     corners = np.asarray(corners, dtype=np.float64)
-    normals = np.asarray(face_normals, dtype=np.float64)
+    normals = np.asarray(normals, dtype=np.float64)
     prev = np.roll(corners, 1, axis=1) - corners
     nxt = np.roll(corners, -1, axis=1) - corners
     if np.any(np.linalg.norm(prev, axis=2) <= 1e-12):
-        return None
+        return False
     cross = np.linalg.norm(np.cross(prev, nxt), axis=2)
     dot = np.einsum('ijk,ijk->ij', prev, nxt)
     angles = np.arctan2(cross, dot)
     if np.any(angles <= 1e-12):
-        return None
-    result = np.zeros((vertex_count, 3), dtype=np.float64)
+        return False
     np.add.at(result, indices.ravel(),
               (normals[:, None, :] * angles[:, :, None]).reshape(-1, 3))
-    lengths = np.linalg.norm(result, axis=1)
-    used = np.zeros(vertex_count, dtype=bool)
     used[indices] = True
+    return True
+
+
+def prepare_vertex_normals(vertex_count, faces, corners, face_normals):
+    """Scatter angle-weighted contributions, then normalize once per vertex.
+
+    Mixed triangle/quad recipients accumulate into the same vertex domain,
+    so shared vertices receive contributions from both arities.
+    """
+    result = np.zeros((vertex_count, 3), dtype=np.float64)
+    used = np.zeros(vertex_count, dtype=bool)
+    if isinstance(corners, np.ndarray):
+        if not _accumulate_vertex_normals(result, used, np.asarray(faces, dtype=np.int64),
+                                          corners, face_normals):
+            return None
+    else:
+        groups = {}
+        for i, face in enumerate(faces):
+            groups.setdefault(len(face), []).append(i)
+        for ids in groups.values():
+            indices = np.asarray([faces[i] for i in ids], dtype=np.int64)
+            if not _accumulate_vertex_normals(result, used, indices,
+                                              [corners[i] for i in ids], face_normals[ids]):
+                return None
+    lengths = np.linalg.norm(result, axis=1)
     if np.any(lengths[used] <= 1e-12) or not np.isfinite(lengths).all():
         return None
     np.divide(result, lengths[:, None], out=result, where=lengths[:, None] > 0)
