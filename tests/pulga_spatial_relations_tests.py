@@ -206,3 +206,59 @@ class SpatialRelationsTests(unittest.TestCase):
                 times.append(float(np.median(samples)))
             np.testing.assert_array_equal(np.flatnonzero(free),free_ids)
             print(f'PULGA Fit mask n={n} contacts={count} sets={times[0]:.6f}s mask={times[1]:.6f}s speedup={times[0]/times[1]:.3f}x')
+
+
+    def test_pair_budget_is_not_truncation(self):
+        points=np.zeros((100,3))
+        expected=spatial_pairs(points,1.)
+        self.assertEqual(len(expected),4950)
+        for jit in (False,True):
+            for radius in (0.,1.,np.inf):
+                self.assertIsNone(spatial_pairs(points,radius,use_numba=jit,max_pairs=4949))
+                np.testing.assert_array_equal(
+                    spatial_pairs(points,radius,use_numba=jit,max_pairs=4950),expected)
+            self.assertIsNone(spatial_pairs(points,1.,use_numba=jit,max_pairs=0))
+            self.assertEqual(len(spatial_pairs(np.array([[0.,0.,0.],[2.,0.,0.]]),
+                                               1.,use_numba=jit,max_pairs=0)),0)
+
+    def test_dense_verlet_budget_and_recovery(self):
+        from sverchok.utils.pulga_spatial_relations import VerletPairCache
+        rng=np.random.default_rng(42)
+        points=rng.uniform(0,1,size=(200,3))
+        cache=VerletPairCache()
+        expected=spatial_pairs(points,2.,use_numba=True)
+        for _ in range(5):
+            np.testing.assert_array_equal(cache.query(points,2.),expected)
+        self.assertEqual(cache.budget_rejections,1)
+        self.assertEqual(cache.rebuilds,1)
+        self.assertEqual(len(cache.entries),0)
+        sparse=points*100.
+        expected=spatial_pairs(sparse,2.,use_numba=True)
+        for _ in range(10):
+            np.testing.assert_array_equal(cache.query(sparse,2.),expected)
+        self.assertGreater(cache.hits,0)
+        self.assertEqual(len(cache.entries),1)
+
+    @unittest.skipUnless(HAS_NUMBA,'Numba unavailable')
+    def test_dense_verlet_budget_benchmark(self):
+        from sverchok.utils.pulga_spatial_relations import VerletPairCache
+        rng=np.random.default_rng(43)
+        points=rng.uniform(0,1,size=(1800,3))
+        radius=.5
+        coverage=radius*1.25
+        expected=spatial_pairs(points,radius,use_numba=True)
+        expanded=spatial_pairs(points,coverage,use_numba=True)
+        self.assertGreater(len(expanded),32*len(points))
+        def old():
+            pairs=spatial_pairs(points,coverage,use_numba=True)
+            return VerletPairCache._filter(points,pairs,radius)
+        cache=VerletPairCache()
+        np.testing.assert_array_equal(cache.query(points,radius),expected)
+        np.testing.assert_array_equal(old(),expected)
+        timings=[]
+        for run in (old,lambda:cache.query(points,radius)):
+            samples=[]
+            for _ in range(5):
+                t=perf_counter();run();samples.append(perf_counter()-t)
+            timings.append(float(np.median(samples)))
+        print(f'PULGA Verlet dense n={len(points)} exact={len(expected)} expanded={len(expanded)} old={timings[0]:.6f}s budgeted={timings[1]:.6f}s speedup={timings[0]/timings[1]:.3f}x')

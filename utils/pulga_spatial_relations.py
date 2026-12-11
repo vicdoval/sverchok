@@ -12,7 +12,7 @@ HAS_NUMBA = numba is not None and not numba.config.DISABLE_JIT
 _CELL_KEY = numba.types.UniTuple(numba.types.int64, 3) if HAS_NUMBA else None
 
 
-def _cell_pairs_loop(points, keys, order, starts, radius):
+def _cell_pairs_loop(points, keys, order, starts, radius, max_pairs=-1):
     # The dictionary is local to this evaluation. Each unordered cell pair
     # is visited once, with a first pass counting and a second filling.
     lookup = numba.typed.Dict.empty(key_type=_CELL_KEY, value_type=numba.types.int64)
@@ -52,6 +52,8 @@ def _cell_pairs_loop(points, keys, order, starts, radius):
                                 pairs[cursor,0] = min(i,j)
                                 pairs[cursor,1] = max(i,j)
                             cursor += 1
+                            if phase == 0 and max_pairs >= 0 and cursor > max_pairs:
+                                return None
         if phase == 0:
             pairs = np.empty((cursor,2), dtype=np.int64)
     return pairs
@@ -79,15 +81,30 @@ def _pairs_in_block(points, left, right, radius, same_cell):
                                        np.maximum(first[i], second[j])))
 
 
-def spatial_pairs(points, radius, use_numba=False):
+def _collect_pair_chunks(chunks, budget):
+    result=[]
+    count=0
+    for chunk in chunks:
+        count+=len(chunk)
+        if budget>=0 and count>budget:
+            return None
+        result.append(chunk)
+    return result
+
+
+def spatial_pairs(points, radius, use_numba=False, max_pairs=None):
     """Return unique i<j pairs in lexicographic order, including cutoff ties.
 
     The hash uses cells of width twice the radius and tests the 27 neighboring cells.
     Extreme coordinates and non-finite radii use bounded brute-force blocks
-    instead of overflowing integer cell coordinates.
+    instead of overflowing integer cell coordinates. If max_pairs is supplied,
+    return None (not a truncated list) when the exact result exceeds that budget.
     """
     points = np.asarray(points, dtype=np.float64)
     radius = float(radius)
+    budget = -1 if max_pairs is None else int(max_pairs)
+    if max_pairs is not None and budget < 0:
+        raise ValueError('max_pairs must be non-negative')
     n = len(points)
     empty = np.empty((0, 2), dtype=np.intp)
     if n < 2:
@@ -102,7 +119,7 @@ def spatial_pairs(points, radius, use_numba=False):
         scaled = (points - points.min(axis=0)) / radius
     if radius < np.sqrt(np.finfo(np.float64).tiny) or not np.isfinite(radius) or not np.isfinite(scaled).all() or scaled.max() >= 2**50:
         ids = np.arange(n, dtype=np.intp)
-        chunks = list(_pairs_in_block(points, ids, ids, radius, True))
+        chunks = _collect_pair_chunks(_pairs_in_block(points, ids, ids, radius, True),budget)
     else:
         # A slightly wider cell makes boundary roundoff conservative.
         cells = np.floor(scaled * 0.5).astype(np.int64)
@@ -112,22 +129,27 @@ def spatial_pairs(points, radius, use_numba=False):
         if use_numba and HAS_NUMBA:
             keys = np.ascontiguousarray(sorted_cells[starts[:-1]])
             try:
-                pairs = _cell_pairs_numba(points, keys, order, starts, radius)
+                pairs = _cell_pairs_numba(points, keys, order, starts, radius, budget)
             except numba.core.errors.NumbaError as error:
                 warnings.warn(f"Pulga spatial hash JIT failed; using NumPy: {error}",
                               RuntimeWarning, stacklevel=2)
             else:
+                if pairs is None:
+                    return None
                 return pairs[np.lexsort((pairs[:,1],pairs[:,0]))].astype(np.intp,copy=False)
         groups = {tuple(sorted_cells[a]): order[a:b] for a,b in zip(starts[:-1],starts[1:])}
         offsets = [(x,y,z) for x in (-1,0,1) for y in (-1,0,1) for z in (-1,0,1)
                    if (x,y,z) > (0,0,0)]
-        chunks = []
-        for key, ids in groups.items():
-            chunks.extend(_pairs_in_block(points, ids, ids, radius, True))
-            for dx,dy,dz in offsets:
-                other = groups.get((key[0]+dx,key[1]+dy,key[2]+dz))
-                if other is not None:
-                    chunks.extend(_pairs_in_block(points, ids, other, radius, False))
+        def group_chunks():
+            for key, ids in groups.items():
+                yield from _pairs_in_block(points, ids, ids, radius, True)
+                for dx,dy,dz in offsets:
+                    other = groups.get((key[0]+dx,key[1]+dy,key[2]+dz))
+                    if other is not None:
+                        yield from _pairs_in_block(points, ids, other, radius, False)
+        chunks = _collect_pair_chunks(group_chunks(),budget)
+    if chunks is None:
+        return None
     if not chunks:
         return empty
     pairs = np.concatenate(chunks)
@@ -148,6 +170,10 @@ class VerletPairCache:
         self.entries = []
         self.rebuilds = 0
         self.hits = 0
+        self.budget_rejections = 0
+        self._dense_cooldown = 0
+        self._dense_radius = None
+        self._dense_count = None
 
     def query(self, points, radius):
         radius = abs(float(radius))
@@ -165,15 +191,27 @@ class VerletPairCache:
                 self.hits += 1
                 self.entries.append(self.entries.pop(index))
                 return self._filter(points,pairs,radius)
+        # Skip speculative expansions for a few calls after a dense query.
+        # This is only an optimization: the exact requested radius is always
+        # evaluated, and a smaller radius/new particle count is retried.
+        if (self._dense_cooldown>0 and self._dense_count==len(points)
+                and self._dense_radius<=radius):
+            self._dense_cooldown-=1
+            return spatial_pairs(points,radius,use_numba=True)
         coverage = radius*(1+self.skin_fraction)
-        pairs = spatial_pairs(points,coverage,use_numba=True)
+        budget=min(32*len(points),1_000_000)
+        pairs = spatial_pairs(points,coverage,use_numba=True,max_pairs=budget)
         self.rebuilds += 1
-        # The returned candidates can be large in dense systems; bound
-        # persistent storage separately from the required result size.
-        if len(pairs) <= min(32*len(points),1_000_000):
-            self.entries.append((points.copy(),coverage,pairs))
-            if len(self.entries) > self.max_entries:
-                self.entries.pop(0)
+        if pairs is None:
+            self.budget_rejections+=1
+            self._dense_cooldown=8
+            self._dense_radius=radius
+            self._dense_count=len(points)
+            return spatial_pairs(points,radius,use_numba=True)
+        self._dense_cooldown=0
+        self.entries.append((points.copy(),coverage,pairs))
+        if len(self.entries) > self.max_entries:
+            self.entries.pop(0)
         return self._filter(points,pairs,radius)
 
     @staticmethod
