@@ -527,3 +527,44 @@ class AdaptivePolygonsTests(SverchokTestCase):
             np.testing.assert_array_equal(actual[name][0],expected[name][0])
         for name in OUTPUTS[3:]:
             self.assertEqual(actual[name],expected[name])
+
+    def test_batch_auto_z_scale_against_mathutils_lengths(self):
+        from mathutils import Vector
+        from sverchok.utils.mesh.adaptive_polygons_batch import auto_z_scale_batch
+        node = self.tree.nodes.new('SvAdaptivePolygonsNodeMk3')
+        rng = np.random.default_rng(42)
+        for width in (3,4):
+            corners = rng.normal(size=(64,width,3)).astype(np.float32)
+            corners[0] = 0
+            corners[1,1] = corners[1,0]
+            corners[2] *= 1e-8
+            for source in (np.arange(1,width+1), np.zeros(width),
+                           np.linspace(0,2,width)):
+                expected = [node.calc_z_scale([Vector(v) for v in face],
+                                             src_lens=source) for face in corners]
+                np.testing.assert_allclose(auto_z_scale_batch(corners, source), expected,
+                                           rtol=5e-7, atol=1e-8)
+
+    def test_indexed_auto_z_scale_matches_previous_route(self):
+        from unittest.mock import patch
+        from sverchok.nodes.modifier_make import adaptive_polygons_mk3 as module
+        inputs = {'Vertices Recipient': [[(0,0,0),(2,0,.2),(2,1,.4),(0,1,-.2),
+                                          (3,0,.7),(3,2,-.1)]],
+                  'Polygons Recipient': [[[1,4,2],[0,1,2,3],[4,5,2]]],
+                  'Vertices Donor': [[(x,y,z+.1*i) for i,(x,y,z) in enumerate(DONOR)]],
+                  'Normal Mode': [[1,0,1]], 'Z_Offset': [[.4,-.2]],
+                  'W_Coef': [[.8,1.3,.8]], 'PolyRotation': [[1,2,0]],
+                  'Z_Rotation': [[.1,.2,.1]], 'Z_Coef': [[.5,2.,1.]]}
+        for dense in (False,True):
+            settings = dict(implementation='NumPy', output_numpy=True, join=True,
+                            experimental_dense_recipient=dense, z_scale='AUTO')
+            with patch.object(module, 'INDEXED_PATCH_MIN_FACES', 1000000):
+                expected = self.run_node(inputs, **settings)
+            with patch.object(module, 'INDEXED_PATCH_MIN_FACES', 1):
+                with patch.object(module.SvAdaptivePolygonsNodeMk3, 'calc_z_scale',
+                                  side_effect=AssertionError('unexpected scalar scale')):
+                    actual = self.run_node(inputs, **settings)
+            np.testing.assert_allclose(actual['Vertices'][0],expected['Vertices'][0],
+                                       atol=2e-6,rtol=5e-7)
+            for name in OUTPUTS[1:]:
+                self.assertEqual(actual[name],expected[name])
