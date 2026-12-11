@@ -22,6 +22,7 @@
 import bpy
 from bpy.props import BoolProperty
 
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_input_mode_property, mesh_output_mode_property
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode
 from sverchok.utils.nodes_mixins.recursive_nodes import SvRecursiveNode
@@ -30,7 +31,7 @@ from sverchok.utils.nodes_mixins.sockets_config import ModifierNode
 
 
 class SvMeshCleanNode(
-        ModifierNode, SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
+        SvMeshTransportMixin, ModifierNode, SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
     '''
     Triggers: Duplicated + unreferenced
     Tooltip: Cleans input mesh by removing doubled, unreferenced or bad formed elements
@@ -79,6 +80,13 @@ class SvMeshCleanNode(
         default=False,
         update=updateNode)
 
+    mesh_component_inputs = ('Vertices', 'Edges', 'Faces')
+    mesh_component_outputs = mesh_component_inputs
+    recursive_mesh_inputs = mesh_component_inputs
+    recursive_mesh_outputs = mesh_component_outputs
+    mesh_input_mode: mesh_input_mode_property()
+    mesh_output_mode: mesh_output_mode_property()
+
     def sv_init(self, context):
         self.inputs.new('SvVerticesSocket', "Vertices").is_mandatory = True
         self.inputs.new('SvStringsSocket', "Edges").nesting_level = 3
@@ -91,6 +99,8 @@ class SvMeshCleanNode(
         self.outputs.new('SvStringsSocket', "Removed Vertices Idx")
         self.outputs.new('SvStringsSocket', "Removed Edges Idx")
         self.outputs.new('SvStringsSocket', "Removed Faces Idx")
+        self.init_mesh_input()
+        self.init_mesh_output()
 
     def draw_buttons(self, context, layout):
         col = layout.column(align=True)
@@ -104,6 +114,7 @@ class SvMeshCleanNode(
         col.prop(self, 'remove_loose_verts', toggle=True)
 
     def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
         layout.prop(self, 'list_match')
 
     def rclick_menu(self, context, layout):
@@ -112,7 +123,8 @@ class SvMeshCleanNode(
 
     def process_data(self, params):
         vertices, edges, faces = params
-        calc_verts_idx, calc_edges_idx, calc_faces_idx = [s.is_linked for s in self.outputs[3:]]
+        calc_verts_idx, calc_edges_idx, calc_faces_idx = [self.outputs[name].is_linked for name in
+                                                         ('Removed Vertices Idx', 'Removed Edges Idx', 'Removed Faces Idx')]
         return clean_meshes(
             vertices, edges, faces,
             remove_unreferenced_edges=self.remove_unreferenced_edges,
