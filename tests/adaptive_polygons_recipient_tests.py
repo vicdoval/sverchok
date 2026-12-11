@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import unittest
 import numpy as np
-from sverchok.utils.mesh.adaptive_polygons_recipient import prepare_dense_faces, prepare_vertex_normals
+from sverchok.utils.mesh.adaptive_polygons_recipient import prepare_dense_faces, prepare_vertex_normals, prepare_recipient_faces
 from sverchok.utils.sv_bmesh_utils import bmesh_from_pydata
 
 
@@ -52,3 +52,28 @@ class AdaptivePolygonsRecipientTests(unittest.TestCase):
         vertices = [(0,0,0),(1,0,0),(0,1,0),(0,1,0),(1,0,0)]
         corners, normals, _ = prepare_dense_faces(vertices, faces)
         self.assertIsNone(prepare_vertex_normals(len(vertices), faces, corners, normals))
+
+    def test_mixed_arity_shared_vertex_normals(self):
+        vertices = [(0,0,0),(2,0,.2),(2,1,.4),(0,1,-.2),
+                    (3,0,.7),(3,2,-.1)]
+        faces = [[1,4,2],[0,1,2,3],[4,5,2]]
+        corners, normals, centers = prepare_recipient_faces(vertices, faces)
+        self.assertEqual([len(c) for c in corners], [3,4,3])
+        actual = prepare_vertex_normals(len(vertices), faces, corners, normals)
+        self.assertIsNotNone(actual)
+        bm = bmesh_from_pydata(vertices, [], faces, normal_update=True)
+        try:
+            bm.verts.ensure_lookup_table()
+            np.testing.assert_allclose(normals, [f.normal for f in bm.faces], atol=2e-6)
+            np.testing.assert_allclose(centers, [f.calc_center_median() for f in bm.faces], atol=2e-6)
+            np.testing.assert_allclose(actual, [v.normal for v in bm.verts], atol=1e-5, rtol=0)
+            for i, face in enumerate(faces):
+                np.testing.assert_allclose(corners[i], np.asarray(vertices)[face], atol=2e-6)
+        finally:
+            bm.free()
+
+    def test_mixed_group_rejects_bad_face(self):
+        vertices = [(0,0,0),(1,0,0),(1,1,0),(0,1,0)]
+        for bad in ([0,1,1], [0,1,9], [0,1,2,3,1]):
+            self.assertIsNone(prepare_recipient_faces(vertices, [[0,1,2,3], bad]))
+        self.assertIsNone(prepare_recipient_faces(vertices, [[0,1,2],[0,1,2,3],[2,1,0]]))

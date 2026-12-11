@@ -57,7 +57,7 @@ from sverchok.utils.nodes_mixins.sockets_config import ModifierNode
 from sverchok.utils.mesh.adaptive_polygons import triangle_weights, quad_weights, map_patch
 from sverchok.utils.mesh.adaptive_polygons_batch import map_patch_batch
 from sverchok.utils.mesh.adaptive_polygons_topology import join_topology, topology_array
-from sverchok.utils.mesh.adaptive_polygons_recipient import prepare_dense_faces, prepare_vertex_normals
+from sverchok.utils.mesh.adaptive_polygons_recipient import prepare_recipient_faces, prepare_vertex_normals
 from sverchok.utils.mesh.adaptive_polygons_subpatches import subpatch_corners
 # "coauthor": "Alessandro Zomparelli (sketchesofcode)"
 
@@ -735,7 +735,7 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
 
     experimental_dense_recipient: BoolProperty(
         name="Experimental NumPy Recipient",
-        description="Avoid BMesh preparation for regular triangles or quads without custom normals or shell factor; otherwise use BMesh",
+        description="Avoid BMesh preparation for triangle and quad meshes without custom normals or shell factor; otherwise use BMesh",
         default=False,
         update=updateNode)
 
@@ -1440,7 +1440,7 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
         if (self.experimental_dense_recipient and
                 self.custom_normal == 'NONE' and not self.use_shell_factor and
                 self.implementation != 'Mathutils'):
-            dense = prepare_dense_faces(verts_recpt, faces_recpt)
+            dense = prepare_recipient_faces(verts_recpt, faces_recpt)
             if dense is not None and not face_normals_only:
                 dense_vertex_normals = prepare_vertex_normals(len(verts_recpt), faces_recpt,
                                                               dense[0], dense[1])
