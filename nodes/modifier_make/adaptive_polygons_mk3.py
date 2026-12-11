@@ -139,6 +139,7 @@ def donor_by_index(verts_donor, edges_donor, faces_donor, face_data_donor, donor
 
 
 DIRECT_BUFFER_MIN_VERTICES = 65536
+INDEXED_PATCH_MIN_FACES = 100
 
 
 class OutputData():
@@ -211,16 +212,16 @@ class OutputData():
         return self.implementation != 'Mathutils'
 
     def queue_patch(self, weights, corners, heights, z_scale, z_offset,
-                    normals, face_normal):
+                    normals, face_normal, indexed_source=None):
         # Bound both patch count and generated vertices. The geometry is copied
         # out of BMesh before queuing, and results keep the original output order.
         if self.pending_count and (self.pending_count >= 2048 or
                                    self.pending_vertices + len(weights) > 262144):
             self.flush_patches()
-        key = (id(weights), normals is not None)
+        key = (id(weights), normals is not None, id(indexed_source))
         group = self.pending_patches.get(key)
         if group is None:
-            group = (weights, heights, [])
+            group = (weights, heights, [], indexed_source)
             self.pending_patches[key] = group
         index = len(self.verts_out)
         if self.joined_buffer is None:
@@ -232,9 +233,13 @@ class OutputData():
         self.pending_vertices += len(weights)
 
     def flush_patches(self):
-        for weights, heights, patches in self.pending_patches.values():
+        for weights, heights, patches, indexed_source in self.pending_patches.values():
             if len(patches) == 1 and self.compiled_backend is None:
                 index, corners, scale, offset, normals, face_normal = patches[0]
+                if indexed_source is not None:
+                    gather = list(corners)
+                    corners = indexed_source[0][gather]
+                    normals = indexed_source[1][gather] if normals is not None else None
                 result = map_patch(weights, corners, heights * scale + offset,
                                    normals, face_normal, self.unit_normals)
                 if self.joined_buffer is not None:
@@ -243,6 +248,12 @@ class OutputData():
                     self.verts_out[index] = result if self.keep_patch_arrays else result.tolist()
                 continue
             indices, corners, scales, offsets, normals, face_normals = zip(*patches)
+            if indexed_source is not None:
+                gather = np_asarray(corners)
+                corners = indexed_source[0][gather]
+                normals = indexed_source[1][gather] if normals[0] is not None else None
+            else:
+                normals = normals if normals[0] is not None else None
             backend = self.compiled_backend or map_patch_batch
             options = {'parallel': self.parallel_backend and len(patches) > 1} if self.compiled_backend else {}
             # A contiguous run of compatible patches can write directly into
@@ -256,8 +267,7 @@ class OutputData():
                 options['out'] = self.joined_buffer[start:start+count].reshape(
                     len(indices), len(weights), 3)
             result = backend(weights, corners, heights, scales, offsets,
-                             normals if normals[0] is not None else None,
-                             face_normals, self.unit_normals, **options)
+                             normals, face_normals, self.unit_normals, **options)
             if not direct:
                 for index, vertices in zip(indices, result):
                     if self.joined_buffer is not None:
@@ -391,6 +401,8 @@ class RecipientNormalCache:
         self.use_shell_factor = use_shell_factor
         self.cache = {}
         self.array_cache = {}
+        self.indexed_normals = None
+        self.indexed_filled = set()
 
     def for_face(self, indices):
         result = []
@@ -403,6 +415,18 @@ class RecipientNormalCache:
                 self.cache[i] = normal
             result.append(self.cache[i])
         return result
+
+    def indexed_array(self):
+        if self.indexed_normals is None:
+            self.indexed_normals = np_empty((len(self.vertices), 3), dtype=np_float64)
+        return self.indexed_normals
+
+    def fill_indices(self, indices):
+        array = self.indexed_array()
+        for i in indices:
+            if i not in self.indexed_filled:
+                array[i] = tuple(self.for_face([i])[0])
+                self.indexed_filled.add(i)
 
     def for_face_array(self, indices):
         # Convert a shared Mathutils normal only once, then gather tuples.
@@ -1508,6 +1532,7 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
             Z = self.normal_axis_idx()
 
             recipient_coords = None
+            indexed_source = None
             prepared_donors = OrderedDict()
             output = OutputData(self, len(faces_recpt))
 
@@ -1611,6 +1636,34 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
                     else:
                         z_coef = z_coef / z_size
 
+
+                # Defer gathering indexed corners and normals until a bounded
+                # group is flushed. This avoids small arrays and face objects
+                # on the common direct TRI/QUAD path.
+                if (len(faces_recpt) >= INDEXED_PATCH_MIN_FACES and
+                        map_mode in ('TRI', 'QUAD') and self.z_scale != 'AUTO' and
+                        output.use_array_backend(map_mode, len(donor.verts_v))):
+                    if not isinstance(frame_width, (int, float)):
+                        raise Exception(f"Unexpected data type for frame_width: {frame_width}")
+                    if indexed_source is None:
+                        if recipient_coords is None:
+                            recipient_coords = np_array(verts_recpt, dtype=np_float32).astype(np_float64)
+                        vertex_normals = (dense_vertex_normals if dense is not None else
+                                          (normal_cache.indexed_array() if not face_normals_only else None))
+                        indexed_source = (recipient_coords, vertex_normals)
+                    if map_mode == 'TRI' and donor.tri_vert_1 is None:
+                        donor.tri_vert_1, donor.tri_vert_2, donor.tri_vert_3 = self.bounding_triangle(donor.verts_v)
+                    order = rotate_list(self.tri_vert_idxs if map_mode == 'TRI' else self.quad_vert_idxs,
+                                        face_rot)
+                    indices = tuple(recpt_face[i] for i in order)
+                    if n_mode and dense is None:
+                        normal_cache.fill_indices(indices)
+                    face_normal = tuple(recpt_face_bm.normal) if dense is None else tuple(dense[1][recpt_face_idx])
+                    weights = donor.interpolation_weights(map_mode, (X, Y), w_coef)
+                    output.queue_patch(weights, indices, donor.raw_verts_np[:, Z], z_coef, z_offset,
+                                       True if n_mode else None, face_normal, indexed_source)
+                    output.set_topology_data(donor, recpt_face_idx)
+                    continue
 
                 recpt_face_data = RecptFaceData()
                 recpt_face_data.index = recpt_face_idx
