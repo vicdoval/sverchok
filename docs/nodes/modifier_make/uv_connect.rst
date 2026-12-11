@@ -42,3 +42,13 @@ Example of usage
 .. image:: https://cloud.githubusercontent.com/assets/5783432/4199915/97853346-380a-11e4-9968-3661e95bf80c.png
   :alt: ConnectingUV.PNG
 
+
+Mesh output
+-----------
+
+Geometry Output (in the N-panel) enables Mesh or Both. UV Connection
+continues to accept ordered vertex rows and dynamic vertex inputs; there
+is no Mesh input because existing topology is not used. The Mesh output
+wraps the generated geometry, preserving object boundaries. Edges mode
+contains no faces and Pols mode contains no explicit edges. Traditional
+output shapes and the connection algorithm are unchanged.
