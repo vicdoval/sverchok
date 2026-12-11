@@ -616,7 +616,8 @@ class AdaptivePolygonsTests(SverchokTestCase):
         self.assertEqual(restored.z_scale, 'AUTO')
 
     def test_numpy_outputs_feed_merge_by_distance(self):
-        # Exercise real socket links rather than converting arrays in the test.
+        # Use the same socket data transfer as the tree update system.
+        from sverchok.core.update_system import prepare_input_data
         names = ('Vertices','Edges','Polygons')
         outputs = []
         for dense in (False, True):
@@ -629,6 +630,8 @@ class AdaptivePolygonsTests(SverchokTestCase):
                 self.tree.links.new(source.outputs[name], target.inputs[name])
                 sink = self.tree.nodes.new('NodeReroute')
                 self.tree.links.new(target.outputs[name], sink.inputs[0])
+            prepare_input_data([source.outputs[name] for name in names],
+                               [target.inputs[name] for name in names])
             target.process()
             outputs.append({name: target.outputs[name].sv_get(deepcopy=False) for name in names})
         for name in names:
