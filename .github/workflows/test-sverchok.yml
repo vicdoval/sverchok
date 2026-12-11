@@ -89,6 +89,13 @@ jobs:
           ./installation/blender/blender-softwaregl
         PULGA_REQUIRE_NUMBA: '1'
 
+    - name: Show test results on failure
+      if: failure()
+      run: |
+        if [ -f tests/sverchok_tests.log ]; then
+          tail -n 600 tests/sverchok_tests.log
+        fi
+
     - name: Save logs
       uses: actions/upload-artifact@v4
       if: failure()
