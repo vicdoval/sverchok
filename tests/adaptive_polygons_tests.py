@@ -253,11 +253,11 @@ class AdaptivePolygonsTests(SverchokTestCase):
             for name in OUTPUTS[1:]:
                 self.assertEqual(actual[name],expected[name])
 
-    def test_dense_recipient_ngon_falls_back(self):
+    def test_dense_recipient_nonplanar_ngon_falls_back(self):
         from unittest.mock import patch
         from sverchok.nodes.modifier_make import adaptive_polygons_mk3 as module
         with patch.object(module, 'bmesh_from_pydata', wraps=module.bmesh_from_pydata) as bmesh:
-            self.run_node({'Normal Mode': [[1]], 'Vertices Recipient': [[(0,0,0),(2,0,0),(3,1,0),(1,2,0),(0,1,0)]], 'Polygons Recipient': [[[0,1,2,3,4]]]}, experimental_dense_recipient=True)
+            self.run_node({'Normal Mode': [[1]], 'Vertices Recipient': [[(0,0,0),(2,0,0),(3,1,.1),(1,2,0),(0,1,0)]], 'Polygons Recipient': [[[0,1,2,3,4]]]}, experimental_dense_recipient=True)
             self.assertTrue(bmesh.called)
 
     def test_direct_array_recipient_matches_scalar(self):
@@ -566,5 +566,25 @@ class AdaptivePolygonsTests(SverchokTestCase):
                     actual = self.run_node(inputs, **settings)
             np.testing.assert_allclose(actual['Vertices'][0],expected['Vertices'][0],
                                        atol=2e-6,rtol=5e-7)
+            for name in OUTPUTS[1:]:
+                self.assertEqual(actual[name],expected[name])
+
+    def test_dense_convex_ngon_transform_parity(self):
+        from unittest.mock import patch
+        from sverchok.nodes.modifier_make import adaptive_polygons_mk3 as module
+        inputs = {'Vertices Recipient': [[(0,0,0),(2,0,0),(3,1,0),(1,2,0),(0,1,0),(1,-1,.4)]],
+                  'Polygons Recipient': [[[0,1,2,3,4],[1,0,5]]],
+                  'Vertices Donor': [[(x,y,z+.1*i) for i,(x,y,z) in enumerate(DONOR)]],
+                  'Normal Mode': [[1,0]], 'Z_Offset': [[.4]], 'PolyRotation': [[1,2]]}
+        for mode in (2,3,4,5,6,9,10,11):
+            inputs['PolyMask'] = [[mode]]
+            settings = dict(implementation='NumPy', output_numpy=True, join=True,
+                            mask_mode='TRANSFORM')
+            expected = self.run_node(inputs, **settings)
+            with patch.object(module, 'bmesh_from_pydata',
+                              side_effect=AssertionError('unexpected BMesh')):
+                actual = self.run_node(inputs, experimental_dense_recipient=True, **settings)
+            np.testing.assert_allclose(actual['Vertices'][0],expected['Vertices'][0],
+                                       atol=1e-5,rtol=0)
             for name in OUTPUTS[1:]:
                 self.assertEqual(actual[name],expected[name])

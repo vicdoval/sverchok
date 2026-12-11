@@ -77,3 +77,30 @@ class AdaptivePolygonsRecipientTests(unittest.TestCase):
         for bad in ([0,1,1], [0,1,9], [0,1,2,3,1]):
             self.assertIsNone(prepare_recipient_faces(vertices, [[0,1,2,3], bad]))
         self.assertIsNone(prepare_recipient_faces(vertices, [[0,1,2],[0,1,2,3],[2,1,0]]))
+
+    def test_convex_ngon_with_shared_triangle(self):
+        vertices = [(0,0,0),(2,0,0),(3,1,0),(1,2,0),(0,1,0),(1,-1,.4)]
+        faces = [[0,1,2,3,4],[1,0,5]]
+        corners, normals, centers = prepare_recipient_faces(vertices, faces)
+        actual = prepare_vertex_normals(len(vertices), faces, corners, normals)
+        self.assertIsNotNone(actual)
+        bm = bmesh_from_pydata(vertices, [], faces, normal_update=True)
+        try:
+            bm.verts.ensure_lookup_table()
+            np.testing.assert_allclose(normals, [f.normal for f in bm.faces], atol=2e-6)
+            np.testing.assert_allclose(centers, [f.calc_center_median() for f in bm.faces], atol=2e-6)
+            np.testing.assert_allclose(actual, [v.normal for v in bm.verts], atol=1e-5, rtol=0)
+        finally:
+            bm.free()
+
+    def test_ngon_rejects_nonplanar_concave_and_star_faces(self):
+        vertices = [(0,0,0),(2,0,0),(3,1,0),(1,2,0),(0,1,0)]
+        face = [[0,1,2,3,4]]
+        self.assertIsNotNone(prepare_recipient_faces(vertices, face))
+        nonplanar = vertices.copy()
+        nonplanar[2] = (3,1,.1)
+        self.assertIsNone(prepare_recipient_faces(nonplanar, face))
+        concave = vertices.copy()
+        concave[2] = (1,.5,0)
+        self.assertIsNone(prepare_recipient_faces(concave, face))
+        self.assertIsNone(prepare_recipient_faces(vertices, [[0,2,4,1,3]]))

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Conservative dense triangle/quad geometry preparation for Adaptive Polygons.
+"""Conservative dense polygon geometry preparation for Adaptive Polygons.
 
 Return None for unsupported topology so the caller can retain BMesh behavior.
 Normals are Newell area vectors, including non-planar quads. Use float32
@@ -7,12 +7,15 @@ coordinates to match Blender mesh storage and float64 intermediates.
 """
 import numpy as np
 
+# Bound the cost of the convexity check on experimental n-gon groups.
+MAX_NGON_SIDES = 32
+
 
 def prepare_dense_faces(vertices, faces):
     if not len(faces):
         return None
     width = len(faces[0])
-    if width not in (3, 4) or any(len(f) != width for f in faces):
+    if not 3 <= width <= MAX_NGON_SIDES or any(len(f) != width for f in faces):
         return None
     indices = np.asarray(faces)
     if indices.ndim != 2 or indices.dtype.kind not in 'iu':
@@ -39,13 +42,41 @@ def _prepare_face_group(coords, indices):
     length = np.linalg.norm(area, axis=1)
     if np.any(length <= 1e-12) or not np.isfinite(length).all():
         return None
-    normals = (area / length[:, None]).astype(np.float32)
+    normals = area / length[:, None]
+    if indices.shape[1] > 4 and not _convex_planar_group(corners, normals):
+        return None
+    normals = normals.astype(np.float32)
     centers = corners.mean(axis=1).astype(np.float32)
     return corners.astype(np.float32), normals, centers
 
 
+def _convex_planar_group(corners, normals):
+    """Reject concave, self-intersecting, nonplanar and collinear n-gons.
+
+    Every nonincident corner must be strictly inside every oriented edge.
+    Work one edge at a time instead of allocating a faces*sides*sides array.
+    """
+    local = corners - corners[:, :1]
+    extent = np.max(np.linalg.norm(local, axis=2), axis=1)
+    tolerance = extent * 1e-6
+    distance = np.einsum('fij,fj->fi', local, normals)
+    if np.any(np.abs(distance) > tolerance[:, None]):
+        return False
+    width = corners.shape[1]
+    area_tolerance = extent**2 * 1e-12
+    for i in range(width):
+        j = (i+1) % width
+        edge = corners[:, j] - corners[:, i]
+        other = [k for k in range(width) if k not in (i,j)]
+        offset = corners[:, other] - corners[:, i:i+1]
+        signed = np.einsum('fij,fj->fi', np.cross(edge[:, None], offset), normals)
+        if np.any(signed <= area_tolerance[:, None]):
+            return False
+    return True
+
+
 def prepare_recipient_faces(vertices, faces):
-    """Prepare homogeneous or mixed triangles/quads, in original face order.
+    """Prepare homogeneous or mixed polygon arities, in original face order.
 
     Each arity is processed as a dense array. The mixed result contains
     corner views, not an object-dtype array. Unsupported arities or any
@@ -56,7 +87,7 @@ def prepare_recipient_faces(vertices, faces):
     groups = {}
     for i, face in enumerate(faces):
         width = len(face)
-        if width not in (3, 4):
+        if not 3 <= width <= MAX_NGON_SIDES:
             return None
         groups.setdefault(width, []).append(i)
     if len(groups) == 1:
@@ -101,7 +132,7 @@ def _accumulate_vertex_normals(result, used, indices, corners, normals):
 def prepare_vertex_normals(vertex_count, faces, corners, face_normals):
     """Scatter angle-weighted contributions, then normalize once per vertex.
 
-    Mixed triangle/quad recipients accumulate into the same vertex domain,
+    Mixed polygon recipients accumulate into the same vertex domain,
     so shared vertices receive contributions from both arities.
     """
     result = np.zeros((vertex_count, 3), dtype=np.float64)
