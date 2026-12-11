@@ -38,3 +38,34 @@ def prepare_dense_faces(vertices, faces):
     normals = (area / length[:, None]).astype(np.float32)
     centers = corners.mean(axis=1).astype(np.float32)
     return corners.astype(np.float32), normals, centers
+
+
+def prepare_vertex_normals(vertex_count, faces, corners, face_normals):
+    """Angle-weighted face normals scattered into shared vertex indices.
+
+    Each corner contributes its incident unit face normal times the angle
+    between its two edges. Degenerate edges and cancelling contributions
+    fall back to BMesh rather than defining a new normal convention.
+    """
+    indices = np.asarray(faces, dtype=np.int64)
+    corners = np.asarray(corners, dtype=np.float64)
+    normals = np.asarray(face_normals, dtype=np.float64)
+    prev = np.roll(corners, 1, axis=1) - corners
+    nxt = np.roll(corners, -1, axis=1) - corners
+    if np.any(np.linalg.norm(prev, axis=2) <= 1e-12):
+        return None
+    cross = np.linalg.norm(np.cross(prev, nxt), axis=2)
+    dot = np.einsum('ijk,ijk->ij', prev, nxt)
+    angles = np.arctan2(cross, dot)
+    if np.any(angles <= 1e-12):
+        return None
+    result = np.zeros((vertex_count, 3), dtype=np.float64)
+    np.add.at(result, indices.ravel(),
+              (normals[:, None, :] * angles[:, :, None]).reshape(-1, 3))
+    lengths = np.linalg.norm(result, axis=1)
+    used = np.zeros(vertex_count, dtype=bool)
+    used[indices] = True
+    if np.any(lengths[used] <= 1e-12) or not np.isfinite(lengths).all():
+        return None
+    np.divide(result, lengths[:, None], out=result, where=lengths[:, None] > 0)
+    return result.astype(np.float32)
