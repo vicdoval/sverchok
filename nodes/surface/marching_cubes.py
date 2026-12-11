@@ -4,6 +4,7 @@ import numpy as np
 import bpy
 from bpy.props import FloatProperty, EnumProperty, IntProperty
 
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_output_mode_property
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.core.sockets import setup_new_node_location
 from sverchok.data_structure import updateNode, match_long_repeat
@@ -21,7 +22,7 @@ if skimage is not None:
 
 # This node can work without dependencies, but slower.
 
-class SvExMarchingCubesNode(DraftMode, SverchCustomTreeNode, bpy.types.Node):
+class SvExMarchingCubesNode(SvMeshTransportMixin, DraftMode, SverchCustomTreeNode, bpy.types.Node):
     """
     Triggers: Marching Cubes
     Tooltip: Marching Cubes
@@ -134,6 +135,9 @@ class SvExMarchingCubesNode(DraftMode, SverchCustomTreeNode, bpy.types.Node):
             tree.links.new(new_node.outputs[0], node.inputs['Bounds'])
             setup_new_node_location(new_node, node)
 
+    mesh_component_outputs = ('Vertices', None, 'Faces')
+    mesh_output_mode: mesh_output_mode_property()
+
     def sv_init(self, context):
         self.inputs.new('SvScalarFieldSocket', "Field")
         self.inputs.new('SvVerticesSocket', "Bounds").link_menu_handler = 'BoundsMenuHandler'
@@ -145,7 +149,12 @@ class SvExMarchingCubesNode(DraftMode, SverchCustomTreeNode, bpy.types.Node):
         self.outputs.new('SvVerticesSocket', "Vertices")
         self.outputs.new('SvStringsSocket', "Faces")
         self.outputs.new('SvVerticesSocket', "VertexNormals")
+        self.init_mesh_output()
         self.update_sockets(context)
+
+    def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
+        self.draw_buttons(context, layout)
 
     def draw_buttons(self, context, layout):
         layout.prop(self, "implementation", text="")
@@ -261,8 +270,7 @@ class SvExMarchingCubesNode(DraftMode, SverchCustomTreeNode, bpy.types.Node):
             faces_out.append(new_faces)
             normals_out.append(new_normals)
 
-        self.outputs['Vertices'].sv_set(verts_out)
-        self.outputs['Faces'].sv_set(faces_out)
+        self.publish_geometry(verts_out, None, faces_out)
         self.outputs['VertexNormals'].sv_set(normals_out)
 
     def does_support_draft_mode(self):
