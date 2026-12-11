@@ -54,6 +54,7 @@ from sverchok.utils.nodes_mixins.sockets_config import ModifierNode
 from sverchok.utils.mesh.adaptive_polygons import triangle_weights, quad_weights, map_patch
 from sverchok.utils.mesh.adaptive_polygons_batch import map_patch_batch
 from sverchok.utils.mesh.adaptive_polygons_topology import join_topology, topology_array
+from sverchok.utils.mesh.adaptive_polygons_recipient import prepare_dense_faces
 # "coauthor": "Alessandro Zomparelli (sketchesofcode)"
 
 cos_pi_6 = cos(pi/6)
@@ -666,6 +667,12 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
         default=1e-4,
         update=updateNode)
 
+    experimental_dense_recipient: BoolProperty(
+        name="Experimental NumPy Recipient",
+        description="Avoid BMesh preparation for regular triangles or quads using face normals only; otherwise use BMesh",
+        default=False,
+        update=updateNode)
+
     output_numpy_topology: BoolProperty(
         name="Output NumPy Topology",
         description="Output regular edges and polygons as integer arrays; keep mixed polygon sizes as lists",
@@ -768,6 +775,7 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
         layout.prop(self, "implementation")
         layout.prop(self, "output_numpy")
         layout.prop(self, "output_numpy_topology")
+        layout.prop(self, "experimental_dense_recipient")
 
     def migrate_from(self, old_node):
         if old_node.map_mode == 'QUADTRI':
@@ -1318,24 +1326,30 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
                  verts_donor, edges_donor, faces_donor, face_data_donor,
                  frame_widths, z_coefs, z_offsets, z_rotations, w_coefs,
                  face_rots, mask, single_donor, donor_index,
-                 normal_mode, custom_normals):
+                 normal_mode, custom_normals, face_normals_only=False):
 
-        bm = bmesh_from_pydata(verts_recpt, [], faces_recpt,
-                               normal_update=True,
-                               markup_face_data=self.custom_normal == 'FACE')
+        dense = None
+        if (self.experimental_dense_recipient and face_normals_only and
+                self.custom_normal == 'NONE' and not self.use_shell_factor and
+                self.implementation != 'Mathutils'):
+            dense = prepare_dense_faces(verts_recpt, faces_recpt)
+        bm = None if dense is not None else bmesh_from_pydata(
+            verts_recpt, [], faces_recpt, normal_update=True,
+            markup_face_data=self.custom_normal == 'FACE')
         try:
-            bm_verts = bm.verts
-            bm_verts.ensure_lookup_table()
-            if self.custom_normal == 'VERTEX':
-                for vert, norm in zip(bm_verts, cycle(custom_normals)):
-                    vert.normal = norm
+            if bm is not None:
+                bm_verts = bm.verts
+                bm_verts.ensure_lookup_table()
+                if self.custom_normal == 'VERTEX':
+                    for vert, norm in zip(bm_verts, cycle(custom_normals)):
+                        vert.normal = norm
 
-            elif self.custom_normal == 'FACE':
-                custom_normals = cycle_for_length(custom_normals, len(faces_recpt))
-                face_layer = bm.faces.layers.int.get("initial_index")
-                for face in bm.faces:
-                    face.normal = custom_normals[face[face_layer]]
-            normal_cache = RecipientNormalCache(bm_verts, self.use_shell_factor)
+                elif self.custom_normal == 'FACE':
+                    custom_normals = cycle_for_length(custom_normals, len(faces_recpt))
+                    face_layer = bm.faces.layers.int.get("initial_index")
+                    for face in bm.faces:
+                        face.normal = custom_normals[face[face_layer]]
+                normal_cache = RecipientNormalCache(bm_verts, self.use_shell_factor)
 
             if single_donor:
                 verts_donor = [verts_donor]
@@ -1359,7 +1373,8 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
             prepared_donors = OrderedDict()
             output = OutputData(self, len(faces_recpt))
 
-            face_data = zip(faces_recpt, bm.faces, frame_widths, verts_donor_m, edges_donor_m, faces_donor_m, face_data_m, z_coefs, z_offsets, z_rotations, w_coefs, face_rots, mask, normal_mode)
+            face_geometry = bm.faces if bm is not None else range(len(faces_recpt))
+            face_data = zip(faces_recpt, face_geometry, frame_widths, verts_donor_m, edges_donor_m, faces_donor_m, face_data_m, z_coefs, z_offsets, z_rotations, w_coefs, face_rots, mask, normal_mode)
             for recpt_face_idx, (recpt_face, recpt_face_bm, frame_width, donor_verts_i, donor_edges_i, donor_faces_i, donor_face_data_i, z_coef, z_offset, angle, w_coef, face_rot, m, n_mode) in enumerate(face_data):
                 sides_n = len(recpt_face)
                 map_mode = self.get_map_mode(m, sides_n)
@@ -1376,11 +1391,19 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
 
                 recpt_face_data = RecptFaceData()
                 recpt_face_data.index = recpt_face_idx
-                recpt_face_data.normal = recpt_face_bm.normal
                 recpt_face_data.normal_mode = n_mode
-                recpt_face_data.center = recpt_face_bm.calc_center_median()
-                recpt_face_data.vertices_co = [bm_verts[i].co for i in recpt_face]
-                recpt_face_data.vertices_normal = normal_cache.for_face(recpt_face)
+                if dense is None:
+                    recpt_face_data.normal = recpt_face_bm.normal
+                    recpt_face_data.center = recpt_face_bm.calc_center_median()
+                    recpt_face_data.vertices_co = [bm_verts[i].co for i in recpt_face]
+                    recpt_face_data.vertices_normal = normal_cache.for_face(recpt_face)
+                else:
+                    corners, normals, centers = dense
+                    recpt_face_data.normal = Vector(normals[recpt_face_idx])
+                    recpt_face_data.center = Vector(centers[recpt_face_idx])
+                    recpt_face_data.vertices_co = [Vector(v) for v in corners[recpt_face_idx]]
+                    # No mapped vertex normals are consumed in face-normal mode.
+                    recpt_face_data.vertices_normal = [recpt_face_data.normal] * sides_n
                 recpt_face_data.vertices_idxs = recpt_face[:]
                 if not isinstance(frame_width, (int, float)):
                     raise Exception(f"Unexpected data type for frame_width: {frame_width}")
@@ -1439,7 +1462,8 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
 
             output.flush_patches()
         finally:
-            bm.free()
+            if bm is not None:
+                bm.free()
 
         return output
 
@@ -1505,6 +1529,7 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
             if get_data_nesting_level(frame_widths) < 1:
                 frame_widths = [frame_widths]
 
+            face_normals_only = not any(normal_mode)
             z_coefs, z_offsets, z_rotations, frame_widths, w_coefs, face_rots, normal_mode = \
                 make_repeaters([z_coefs, z_offsets, z_rotations, frame_widths, w_coefs, face_rots, normal_mode])
             mask = cycle_for_length(mask, n_faces_recpt)
@@ -1519,7 +1544,7 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
                                 mask, single_donor,
                                 donor_index,
                                 normal_mode,
-                                custom_normal)
+                                custom_normal, face_normals_only)
             if self.join:
                 if isinstance(threshold, (list, tuple)):
                     threshold = threshold[0]
