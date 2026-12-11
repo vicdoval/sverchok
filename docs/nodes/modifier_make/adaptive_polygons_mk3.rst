@@ -310,6 +310,10 @@ The default output types remain lists for compatibility with existing
 node trees. For large meshes, converting regular topology to Python lists
 can dominate the execution time and memory use. If the downstream nodes
 accept arrays, enable both NumPy output options to avoid those conversions.
+Some existing consumers (for example Mesh Join Mk3) assume Python topology
+lists. Leave Output NumPy Topology disabled before such nodes. Array outputs
+should be treated as shared input data; downstream nodes must copy before
+modifying them in place.
 
 Join is performed separately for each matched recipient/donor object.
 With Join disabled, each generated donor copy or subpatch remains a separate
