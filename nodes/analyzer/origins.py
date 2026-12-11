@@ -13,6 +13,7 @@ import bpy
 import bmesh
 from mathutils import Vector, Matrix
 
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_input_mode_property
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode
 from sverchok.utils.sv_bmesh_utils import empty_bmesh, add_mesh_to_bmesh
@@ -99,7 +100,7 @@ def iter_last(l):
     return chain(l, cycle([l[-1]]))
 
 
-class SvOrigins(SverchCustomTreeNode, bpy.types.Node):
+class SvOrigins(SvMeshTransportMixin, SverchCustomTreeNode, bpy.types.Node):
     """
     Triggers: origin center normal tangent matrix
 
@@ -120,7 +121,11 @@ class SvOrigins(SverchCustomTreeNode, bpy.types.Node):
         layout.prop(self, 'mode', expand=True)
 
     def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
         layout.prop(self, 'flat_matrix')
+
+    mesh_component_inputs = ('Verts', 'Edges', 'Faces')
+    mesh_input_mode: mesh_input_mode_property()
 
     def sv_init(self, context):
         self.inputs.new('SvVerticesSocket', 'Verts')
@@ -130,17 +135,28 @@ class SvOrigins(SverchCustomTreeNode, bpy.types.Node):
         self.outputs.new('SvVerticesSocket', "Normal")
         self.outputs.new('SvVerticesSocket', "Tangent")
         self.outputs.new('SvMatrixSocket', "Matrix")
+        self.init_mesh_input()
 
     def process(self):
-        if not self.inputs['Verts'].is_linked:
-            return
-        if self.mode == MODE.faces and not self.inputs['Faces'].is_linked:
-            return
-        if self.mode == MODE.edges and not any([self.inputs[n].is_linked for n in ['Edges', 'Faces']]):
-            return
+        if self.uses_mesh_input():
+            params = self.read_geometry(flatten=True)
+            if not params[0]:
+                for socket in self.outputs:
+                    if socket.is_linked:
+                        socket.sv_set([])
+                return
+        else:
+            if not self.inputs['Verts'].is_linked:
+                return
+            if self.mode == MODE.faces and not self.inputs['Faces'].is_linked:
+                return
+            if self.mode == MODE.edges and not any(self.inputs[n].is_linked for n in ('Edges', 'Faces')):
+                return
+            params = [self.inputs[name].sv_get(deepcopy=False, default=iter_last([None]))
+                      for name in self.mesh_component_inputs]
 
         out = []
-        for v, e, f in zip(*[sock.sv_get(deepcopy=False, default=iter_last([None])) for sock in self.inputs]):
+        for v, e, f in zip(*params):
             out.append(get_origin(v, e, f, self.mode))
         if self.flat_matrix:
             [sock.sv_set(data) for sock, data in zip(self.outputs[0:-1], zip(*out))]
