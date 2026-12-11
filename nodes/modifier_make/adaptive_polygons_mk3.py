@@ -25,6 +25,7 @@ from numpy import (array as np_array,
                    newaxis as np_newaxis,
                    cross as np_cross,
                    zeros as np_zeros,
+                   empty as np_empty,
                    sqrt as np_sqrt,
                    float64 as np_float64,
                    float32 as np_float32,
@@ -66,12 +67,15 @@ sqrt_3_6 = sqrt_3/6
 sqrt_3_3 = sqrt_3/3
 sqrt_3_2 = sqrt_3/2
 
-def join(vertices, edges, faces, output_numpy=False, numpy_topology=False):
+def join(vertices, edges, faces, output_numpy=False, numpy_topology=False,
+         joined_buffer=None):
     """Join independent topology domains, with dense arrays only on request."""
     counts = [len(v) for v in vertices]
     joined_edges = join_topology(edges, counts, numpy_topology) if edges else []
     joined_faces = join_topology(faces, counts, numpy_topology) if faces else []
-    if output_numpy:
+    if joined_buffer is not None:
+        joined_vertices = joined_buffer
+    elif output_numpy:
         joined_vertices = np_concatenate([np_asarray(v).reshape(-1, 3) for v in vertices], axis=0)
     elif all(isinstance(v, ndarray) for v in vertices):
         joined_vertices = np_concatenate([v.reshape(-1, 3) for v in vertices], axis=0).tolist()
@@ -133,11 +137,17 @@ def donor_by_index(verts_donor, edges_donor, faces_donor, face_data_donor, donor
     return verts_donor_m, edges_donor_m, faces_donor_m, face_data_m
 
 
+DIRECT_BUFFER_MIN_VERTICES = 65536
+
+
 class OutputData():
     def __init__(self, node, recipient_faces=0):
         self.recipient_faces = recipient_faces
         self.implementation = node.implementation
         self.verts_out = []
+        self.joined_buffer = None
+        self.buffer_cursor = 0
+        self.buffer_starts = []
         self.pending_patches = {}
         self.pending_vertices = 0
         self.pending_count = 0
@@ -167,13 +177,32 @@ class OutputData():
         self.get_edge_recpt_idx = node.outputs['EdgeRecptIdx'].is_linked
         self.get_face_recpt_idx = node.outputs['FaceRecptIdx'].is_linked
 
-        self.verts_add = self.verts_out.append
         self.edges_add = self.edges_out.append
         self.faces_add = self.faces_out.append
         self.face_data_add = self.face_data_out.append
         self.vert_idx_add = self.vert_recpt_idx_out.append
         self.edge_idx_add = self.edge_recpt_idx_out.append
         self.face_idx_add = self.face_recpt_idx_out.append
+
+    def allocate_joined_buffer(self, vertex_count):
+        self.joined_buffer = np_empty((vertex_count, 3), dtype=np_float64)
+
+    def reserve_vertices(self, count):
+        start = self.buffer_cursor
+        end = start + count
+        if end > len(self.joined_buffer):
+            raise RuntimeError("Adaptive Polygons: joined buffer capacity exceeded")
+        self.buffer_cursor = end
+        self.buffer_starts.append(start)
+        view = self.joined_buffer[start:end]
+        self.verts_out.append(view)
+        return view
+
+    def verts_add(self, vertices):
+        if self.joined_buffer is None:
+            self.verts_out.append(vertices)
+        else:
+            self.reserve_vertices(len(vertices))[:] = vertices
 
     def use_array_backend(self, mode, donor_vertices):
         if self.implementation == 'Auto':
@@ -193,7 +222,10 @@ class OutputData():
             group = (weights, heights, [])
             self.pending_patches[key] = group
         index = len(self.verts_out)
-        self.verts_add(None)
+        if self.joined_buffer is None:
+            self.verts_out.append(None)
+        else:
+            self.reserve_vertices(len(weights))
         group[2].append((index, corners, z_scale, z_offset, normals, face_normal))
         self.pending_count += 1
         self.pending_vertices += len(weights)
@@ -204,16 +236,33 @@ class OutputData():
                 index, corners, scale, offset, normals, face_normal = patches[0]
                 result = map_patch(weights, corners, heights * scale + offset,
                                    normals, face_normal, self.unit_normals)
-                self.verts_out[index] = result if self.keep_patch_arrays else result.tolist()
+                if self.joined_buffer is not None:
+                    self.verts_out[index][:] = result
+                else:
+                    self.verts_out[index] = result if self.keep_patch_arrays else result.tolist()
                 continue
             indices, corners, scales, offsets, normals, face_normals = zip(*patches)
             backend = self.compiled_backend or map_patch_batch
             options = {'parallel': self.parallel_backend and len(patches) > 1} if self.compiled_backend else {}
+            # A contiguous run of compatible patches can write directly into
+            # its final slice. Interleaved groups retain their original order
+            # by copying the bounded temporary into the reserved views.
+            direct = self.joined_buffer is not None and all(
+                index == indices[0] + i for i, index in enumerate(indices))
+            if direct:
+                start = self.buffer_starts[indices[0]]
+                count = len(indices) * len(weights)
+                options['out'] = self.joined_buffer[start:start+count].reshape(
+                    len(indices), len(weights), 3)
             result = backend(weights, corners, heights, scales, offsets,
                              normals if normals[0] is not None else None,
                              face_normals, self.unit_normals, **options)
-            for index, vertices in zip(indices, result):
-                self.verts_out[index] = vertices if self.keep_patch_arrays else vertices.tolist()
+            if not direct:
+                for index, vertices in zip(indices, result):
+                    if self.joined_buffer is not None:
+                        self.verts_out[index][:] = vertices
+                    else:
+                        self.verts_out[index] = vertices if self.keep_patch_arrays else vertices.tolist()
         self.pending_patches.clear()
         self.pending_count = self.pending_vertices = 0
 
@@ -280,7 +329,8 @@ class OutputData():
             return
         self.verts_out, self.edges_out, self.faces_out = join(self.verts_out, self.edges_out, self.faces_out,
                                                                    self.output_numpy,
-                                                                   self.numpy_topology and not rem_doubles)
+                                                                   self.numpy_topology and not rem_doubles,
+                                                                   self.joined_buffer[:self.buffer_cursor] if self.joined_buffer is not None else None)
         self.face_data_out = list(chain.from_iterable(self.face_data_out))
         if self.get_vert_recpt_idx:
             self.vert_recpt_idx_out = list(chain.from_iterable(self.vert_recpt_idx_out))
@@ -1392,6 +1442,30 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
             output = OutputData(self, len(faces_recpt))
 
             face_geometry = bm.faces if bm is not None else range(len(faces_recpt))
+            # Conservative first route: one donor, direct patches only.
+            # Skip/As Is contribute their actual counts, and subpatch modes
+            # continue through the existing bounded queue and concatenate.
+            if (self.join and self.output_numpy and single_donor and
+                    len(face_geometry) == len(faces_recpt) and
+                    len(verts_donor[0]) and
+                    len(faces_recpt) * len(verts_donor[0]) >= DIRECT_BUFFER_MIN_VERTICES):
+                donor_count = len(verts_donor[0])
+                total = 0
+                mapped = False
+                for face, m in zip(faces_recpt, mask):
+                    mode = self.get_map_mode(m, len(face))
+                    if mode == 'SKIP':
+                        continue
+                    if mode == 'ASIS':
+                        total += len(face)
+                    elif mode in ('TRI', 'QUAD') and output.use_array_backend(mode, donor_count):
+                        total += donor_count
+                        mapped = True
+                    else:
+                        mapped = False
+                        break
+                if mapped and total >= DIRECT_BUFFER_MIN_VERTICES:
+                    output.allocate_joined_buffer(total)
             face_data = zip(faces_recpt, face_geometry, frame_widths, verts_donor_m, edges_donor_m, faces_donor_m, face_data_m, z_coefs, z_offsets, z_rotations, w_coefs, face_rots, mask, normal_mode)
             for recpt_face_idx, (recpt_face, recpt_face_bm, frame_width, donor_verts_i, donor_edges_i, donor_faces_i, donor_face_data_i, z_coef, z_offset, angle, w_coef, face_rot, m, n_mode) in enumerate(face_data):
                 sides_n = len(recpt_face)
