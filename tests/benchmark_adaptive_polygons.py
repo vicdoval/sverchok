@@ -89,6 +89,10 @@ def parse_args(argv):
     p.add_argument('--grid', type=int, default=100, help='recipient cells per axis')
     p.add_argument('--donor-grid', type=int, default=5, help='donor cells per axis')
     p.add_argument('--topology', choices=['QUAD', 'TRI', 'MIXED'], default='QUAD')
+    p.add_argument('--transform', choices=['DIRECT','FAN','FRAME','SUB_QUADS','FRAME_FAN','FRAME_QUADS','FAN_QUAD','FRAME_TRI','SUB_QUADS_TRI'], default='DIRECT')
+    p.add_argument('--frame-width', type=float, default=.3)
+    p.add_argument('--dense-recipient', action='store_true')
+    p.add_argument('--z-scale', choices=['PROP','CONST','AUTO'], default='PROP')
     p.add_argument('--normal-mode', choices=['FACE', 'MAP'], default='MAP')
     p.add_argument('--normal-interp', choices=['LINEAR', 'SMOOTH'], default='LINEAR')
     p.add_argument('--join', action=argparse.BooleanOptionalAction, default=True)
@@ -122,7 +126,8 @@ def run(args):
 
     recipient, _, faces = grid_mesh(args.grid, args.topology)
     donor, edges, polygons = grid_mesh(args.donor_grid, donor=True)
-    generated = len(faces) * len(donor)
+    patch_count = len(faces) if args.transform == 'DIRECT' else sum(map(len, faces))
+    generated = patch_count * len(donor)
     if generated > args.max_vertices:
         raise ValueError(f'Case generates {generated:,} vertices before weld; increase --max-vertices explicitly')
     if args.backend.startswith('Numba') and numba is None:
@@ -139,11 +144,17 @@ def run(args):
         node.normal_mode = args.normal_mode
         node.normal_interp_mode = args.normal_interp
         node.use_shell_factor = args.shell_factor
+        node.experimental_dense_recipient = args.dense_recipient
+        node.z_scale = args.z_scale
         node.tris_as = 'TRI'
         node.quads_as = 'QUAD'
         values = {'Vertices Recipient': [recipient], 'Polygons Recipient': [faces],
                   'Vertices Donor': [donor], 'Edges Donor': [edges],
                   'Polygons Donor': [polygons], 'FaceData Donor': [[0]*len(polygons)]}
+        if args.transform != 'DIRECT':
+            node.mask_mode = 'TRANSFORM'
+            values['PolyMask'] = [[node.transform_dict[args.transform]]]
+            values['FrameWidth'] = [[args.frame_width]]
         if args.vary_width:
             values['W_Coef'] = [[.8 + .05*(i % 8) for i in range(len(faces))]]
         if args.vary_rotation:
@@ -182,7 +193,7 @@ def run(args):
                   'numba': getattr(numba, '__version__', None),
                   'numba_threads': numba.get_num_threads() if numba is not None else None,
                   'cpu_count': os.cpu_count(), 'platform': platform.platform(),
-                  'recipient_faces': len(faces), 'donor_vertices': len(donor),
+                  'recipient_faces': len(faces), 'patch_count': patch_count, 'donor_vertices': len(donor),
                   'generated_vertices_before_weld': generated,
                   'first_seconds': first, 'warm_seconds': timings,
                   'median_seconds': statistics.median(timings), 'min_seconds': min(timings),
