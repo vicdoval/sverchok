@@ -253,7 +253,7 @@ class AdaptivePolygonsTests(SverchokTestCase):
             for name in OUTPUTS[1:]:
                 self.assertEqual(actual[name],expected[name])
 
-    def test_dense_recipient_mapped_normals_fall_back(self):
+    def test_dense_recipient_mixed_topology_falls_back(self):
         from unittest.mock import patch
         from sverchok.nodes.modifier_make import adaptive_polygons_mk3 as module
         with patch.object(module, 'bmesh_from_pydata', wraps=module.bmesh_from_pydata) as bmesh:
@@ -291,3 +291,25 @@ class AdaptivePolygonsTests(SverchokTestCase):
                 np.testing.assert_allclose(plain['Vertices'][0], dense['Vertices'][0])
                 for name in OUTPUTS[1:]:
                     self.assertEqual(plain[name],dense[name])
+
+    def test_dense_recipient_mapped_normals_parity(self):
+        from unittest.mock import patch
+        from sverchok.nodes.modifier_make import adaptive_polygons_mk3 as module
+        inputs = {'Vertices Recipient': [[(0,0,0),(1,0,.2),(1,1,0),
+                                          (0,1,.1),(2,0,.3),(2,1,-.1)]],
+                  'Polygons Recipient': [[[0,1,2,3],[1,4,5,2]]],
+                  'Vertices Donor': [[(x,y,z+.1*i) for i,(x,y,z) in enumerate(DONOR)]],
+                  'Normal Mode': [[1,0]], 'Z_Offset': [[.4]], 'PolyRotation': [[1,2]]}
+        for mask in (1,4):
+            for interp in ('LINEAR','SMOOTH'):
+                inputs['PolyMask'] = [[mask]]
+                settings = dict(implementation='NumPy', output_numpy=True,
+                                mask_mode='TRANSFORM', normal_interp_mode=interp)
+                expected = self.run_node(inputs, **settings)
+                with patch.object(module, 'bmesh_from_pydata',
+                                  side_effect=AssertionError('unexpected BMesh')):
+                    actual = self.run_node(inputs, experimental_dense_recipient=True, **settings)
+                for a,b in zip(actual['Vertices'],expected['Vertices']):
+                    np.testing.assert_allclose(a,b,atol=3e-6,rtol=3e-6)
+                for name in OUTPUTS[1:]:
+                    self.assertEqual(actual[name],expected[name])
