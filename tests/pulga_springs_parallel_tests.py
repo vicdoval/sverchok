@@ -49,3 +49,42 @@ class SpringsParallelTests(unittest.TestCase):
                         print(f'PULGA springs parallel n={n} edges={len(edges)} tension_only={tension_only} threads={numba.get_num_threads()} setup={setup:.6f}s serial={times[0]:.6f}s parallel={times[1]:.6f}s speedup={times[0]/times[1]:.3f}x')
         finally:
             numba.set_num_threads(original)
+
+
+    def test_auto_parallel_after_reuse(self):
+        from sverchok.tests.pulga_springs_core_tests import system
+        numba=core.numba
+        original=numba.get_num_threads()
+        if original<2:
+            self.skipTest('Multiple threads unavailable')
+        try:
+            numba.set_num_threads(min(4,original))
+            rng=np.random.default_rng(43)
+            verts=rng.normal(size=(1024,3))
+            edges=rng.integers(0,len(verts),size=(4096,2))
+            force=core.SvSpringsForce(edges,[.2],[1.],[.25],True,tension_only=True)
+            ps=system(verts,[force])
+            rest,stiffness,limits=force._numba_parameters
+            reference=np.zeros_like(verts)
+            contributions=np.empty((len(edges),3))
+            for step in range(34):
+                reference.fill(.125)
+                ps.force_resultant.fill(.125)
+                core._accumulate_spring_forces_numba(ps.verts,force._id0,force._id1,
+                    rest,stiffness,limits,force.use_clamp,reference,contributions,True)
+                force.add(ps)
+                np.testing.assert_array_equal(ps.force_resultant,reference)
+                if step<31:
+                    self.assertIsNone(force._spring_adjacency)
+                else:
+                    self.assertTrue(force._parallel_ready)
+                    if step==31:
+                        adjacency=force._spring_adjacency
+                    else:
+                        self.assertIs(force._spring_adjacency,adjacency)
+            numba.set_num_threads(1)
+            ps.force_resultant.fill(.125)
+            force.add(ps)
+            np.testing.assert_array_equal(ps.force_resultant,reference)
+        finally:
+            numba.set_num_threads(original)
