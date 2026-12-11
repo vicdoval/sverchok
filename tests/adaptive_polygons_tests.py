@@ -195,3 +195,26 @@ class AdaptivePolygonsTests(SverchokTestCase):
                     np.testing.assert_allclose(a, b)
                 for name in OUTPUTS[1:]:
                     self.assertEqual(actual[name], expected[name])
+
+    def test_numpy_topology_opt_in(self):
+        for join, weld in ((False,False),(True,False),(True,True)):
+            settings = dict(join=join, remove_doubles=weld, output_numpy=True)
+            plain = self.run_node(**settings)
+            dense = self.run_node(output_numpy_topology=True, **settings)
+            for name in ('Edges', 'Polygons'):
+                self.assertEqual(len(plain[name]), len(dense[name]))
+                for a,b in zip(plain[name],dense[name]):
+                    self.assertIsInstance(b, np.ndarray)
+                    self.assertEqual(b.dtype, np.int64)
+                    np.testing.assert_array_equal(a,b)
+            for a,b in zip(plain['Vertices'],dense['Vertices']):
+                np.testing.assert_allclose(a,b)
+            for name in ('FaceData','VertRecptIdx','EdgeRecptIdx','FaceRecptIdx'):
+                self.assertEqual(plain[name],dense[name])
+
+    def test_numpy_topology_ragged_as_is(self):
+        result = self.run_node({'PolyMask': [[0]]}, mask_mode='ASIS',
+                               join=True, output_numpy_topology=True)
+        self.assertIsInstance(result['Edges'][0], np.ndarray)
+        self.assertIsInstance(result['Polygons'][0], list)
+        self.assertEqual([len(f) for f in result['Polygons'][0]], [4,3,4])
