@@ -479,3 +479,51 @@ class AdaptivePolygonsTests(SverchokTestCase):
         for width in range(2, 20):
             node.donor_source_lengths(donor, 'TRI', float(width))
         self.assertLessEqual(len(donor.source_lengths), 8)
+
+    def test_indexed_patches_match_immediate_gather(self):
+        from unittest.mock import patch
+        from sverchok.nodes.modifier_make import adaptive_polygons_mk3 as module
+        inputs = {'Vertices Recipient': [[(0,0,0),(2,0,.2),(2,1,.4),(0,1,-.2),
+                                          (3,0,.7),(3,2,-.1)]],
+                  'Polygons Recipient': [[[1,4,2],[0,1,2,3],[4,5,2]]],
+                  'Vertices Donor': [[(x,y,z+.1*i) for i,(x,y,z) in enumerate(DONOR)]],
+                  'Normal Mode': [[1,0,1]], 'Z_Offset': [[.4,-.2]],
+                  'W_Coef': [[.8,1.3,.8]], 'PolyRotation': [[1,2,0]],
+                  'Z_Rotation': [[.1,.2,.1]]}
+        for dense, shell in ((False,False),(False,True),(True,False)):
+            for join in (False, True):
+                settings = dict(implementation='NumPy', output_numpy=True, join=join,
+                                experimental_dense_recipient=dense, use_shell_factor=shell)
+                with patch.object(module, 'INDEXED_PATCH_MIN_FACES', 1000000):
+                    expected = self.run_node(inputs, **settings)
+                with patch.object(module, 'INDEXED_PATCH_MIN_FACES', 1):
+                    with patch.object(module.SvAdaptivePolygonsNodeMk3, 'queue_numpy_patch',
+                                      side_effect=AssertionError('unexpected immediate gather')):
+                        actual = self.run_node(inputs, **settings)
+                for a,b in zip(actual['Vertices'],expected['Vertices']):
+                    np.testing.assert_array_equal(a,b)
+                for name in OUTPUTS[1:]:
+                    self.assertEqual(actual[name],expected[name])
+
+    def test_indexed_patches_across_flush_boundaries(self):
+        from unittest.mock import patch
+        from sverchok.nodes.modifier_make import adaptive_polygons_mk3 as module
+        vertices, faces = [], []
+        for i in range(2051):
+            start = len(vertices)
+            vertices.extend([(i*2,0,0),(i*2+1,0,.1),(i*2,1,0)])
+            faces.append([start,start+1,start+2])
+        inputs = {'Vertices Recipient': [vertices], 'Polygons Recipient': [faces],
+                  'Normal Mode': [[1,0]], 'PolyRotation': [[0,1,2]]}
+        settings = dict(implementation='NumPy', output_numpy=True, join=True,
+                        output_numpy_topology=True)
+        with patch.object(module, 'INDEXED_PATCH_MIN_FACES', 1000000):
+            expected = self.run_node(inputs, **settings)
+        with patch.object(module, 'map_patch_batch', wraps=module.map_patch_batch) as batch:
+            actual = self.run_node(inputs, **settings)
+            self.assertGreaterEqual(batch.call_count, 2)
+        np.testing.assert_array_equal(actual['Vertices'][0],expected['Vertices'][0])
+        for name in ('Edges','Polygons'):
+            np.testing.assert_array_equal(actual[name][0],expected[name][0])
+        for name in OUTPUTS[3:]:
+            self.assertEqual(actual[name],expected[name])
