@@ -259,3 +259,22 @@ class AdaptivePolygonsTests(SverchokTestCase):
         with patch.object(module, 'bmesh_from_pydata', wraps=module.bmesh_from_pydata) as bmesh:
             self.run_node({'Normal Mode': [[1]]}, experimental_dense_recipient=True)
             self.assertTrue(bmesh.called)
+
+    def test_direct_array_recipient_matches_scalar(self):
+        # Nonplanar shared vertices, rotated corners, both normal modes and
+        # shell-factor cache. Include a donor with nonzero height.
+        vertices = [(0,0,0),(1,0,.2),(1,1,0),(0,1,.1),(2,0,.3),(2,1,-.1)]
+        faces = [[0,1,2,3],[1,4,5,2]]
+        donor = [(x,y,z+.1*i) for i,(x,y,z) in enumerate(DONOR)]
+        for normal in (0,1):
+            for shell in (False,True):
+                inputs = {'Vertices Recipient': [vertices],
+                          'Polygons Recipient': [faces], 'Vertices Donor': [donor],
+                          'Normal Mode': [[normal]], 'PolyRotation': [[1,2]]}
+                settings = dict(use_shell_factor=shell, output_numpy=True)
+                a = self.run_node(inputs, implementation='Mathutils', **settings)
+                b = self.run_node(inputs, implementation='NumPy', **settings)
+                for x,y in zip(a['Vertices'],b['Vertices']):
+                    np.testing.assert_allclose(x,y,atol=2e-6)
+                for name in OUTPUTS[1:]:
+                    self.assertEqual(a[name],b[name])
