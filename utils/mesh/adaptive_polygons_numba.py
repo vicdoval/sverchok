@@ -8,8 +8,13 @@ normals and avoid introducing different interpolation semantics.
 import numpy as np
 from numba import njit, prange
 
+# Standalone tests/benchmarks import this file by its short name. Numba's
+# disk cache serializes the module name, so do not populate the production
+# cache with entries that a fresh Blender process cannot import.
+_CACHE = __name__ == 'sverchok.utils.mesh.adaptive_polygons_numba'
 
-@njit(cache=True, inline='always')
+
+@njit(cache=_CACHE, inline='always')
 def _map_one_patch(p, weights, corners, heights, scales, offsets, normals,
                    face_normals, map_normals, unit_normals, out):
     for v in range(len(weights)):
@@ -41,7 +46,7 @@ def _map_one_patch(p, weights, corners, heights, scales, offsets, normals,
         out[p,v,2] = z + nz*height
 
 
-@njit(cache=True)
+@njit(cache=_CACHE)
 def _map_serial(weights, corners, heights, scales, offsets, normals,
                 face_normals, map_normals, unit_normals, out):
     for p in range(len(corners)):
@@ -49,7 +54,7 @@ def _map_serial(weights, corners, heights, scales, offsets, normals,
                        face_normals, map_normals, unit_normals, out)
 
 
-@njit(cache=True, parallel=True)
+@njit(cache=_CACHE, parallel=True)
 def _map_parallel(weights, corners, heights, scales, offsets, normals,
                   face_normals, map_normals, unit_normals, out):
     for p in prange(len(corners)):
