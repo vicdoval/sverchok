@@ -1467,27 +1467,37 @@ class SvPinForce():
         ps.params['unpinned'][self._pin_indices] = False
 
 
+def _spring_edge_value(verts, first, second, rest, stiffness, limits,
+                       use_clamp, tension_only, edge):
+    # prange can supply uint64; mixed signed/unsigned ternaries otherwise
+    # promote array indices to float64 in Numba.
+    edge = np.int64(edge)
+    a, b = first[edge], second[edge]
+    dx = verts[a, 0] - verts[b, 0]
+    dy = verts[a, 1] - verts[b, 1]
+    dz = verts[a, 2] - verts[b, 2]
+    distance = sqrt(dx * dx + dy * dy + dz * dz)
+    extension = distance - rest[0 if len(rest) == 1 else edge]
+    if use_clamp:
+        limit = limits[0 if len(limits) == 1 else edge]
+        extension = np.minimum(np.maximum(extension, -limit), limit)
+
+    if tension_only:
+        extension = np.maximum(extension, 0.0)
+    denominator = distance if distance != 0.0 else 1.0
+    strength = extension * stiffness[0 if len(stiffness) == 1 else edge]
+    fx = (dx / denominator) * strength
+    fy = (dy / denominator) * strength
+    fz = (dz / denominator) * strength
+    return fx, fy, fz
+
+
 def _accumulate_spring_forces(verts, first, second, rest, stiffness, limits,
                               use_clamp, resultant, contributions, tension_only=False):
     for edge in range(len(first)):
-        a, b = first[edge], second[edge]
-        dx = verts[a, 0] - verts[b, 0]
-        dy = verts[a, 1] - verts[b, 1]
-        dz = verts[a, 2] - verts[b, 2]
-        distance = sqrt(dx * dx + dy * dy + dz * dz)
-        extension = distance - rest[0 if len(rest) == 1 else edge]
-        if use_clamp:
-            limit = limits[0 if len(limits) == 1 else edge]
-            extension = np.minimum(np.maximum(extension, -limit), limit)
-
-        if tension_only:
-            extension = np.maximum(extension, 0.0)
-        denominator = distance if distance != 0.0 else 1.0
-        strength = extension * stiffness[0 if len(stiffness) == 1 else edge]
-        fx = (dx / denominator) * strength
-        fy = (dy / denominator) * strength
-        fz = (dz / denominator) * strength
-
+        a = first[edge]
+        fx, fy, fz = _spring_edge_value(verts,first,second,rest,stiffness,limits,
+                                       use_clamp,tension_only,edge)
         resultant[a, 0] -= fx
         resultant[a, 1] -= fy
         resultant[a, 2] -= fz
@@ -1505,10 +1515,45 @@ def _accumulate_spring_forces(verts, first, second, rest, stiffness, limits,
 
 
 if numba is not None and not numba.config.DISABLE_JIT:
+    _spring_edge_value = numba.extending.register_jitable(_spring_edge_value)
     _accumulate_spring_forces_numba = numba.njit(cache=True, boundscheck=True)(
         _accumulate_spring_forces)
 else:
     _accumulate_spring_forces_numba = None
+
+
+def _spring_vertex_adjacency(first, second, count):
+    """Stable grouping of all first endpoints followed by all second endpoints."""
+    ids=np.concatenate((first,second)).astype(np.intp,copy=False)
+    if np.any(ids < -count) or np.any(ids >= count):
+        raise IndexError("Spring vertex index out of range")
+    ids=np.where(ids<0,ids+count,ids)
+    order=np.argsort(ids,kind='stable')
+    offsets=np.r_[0,np.cumsum(np.bincount(ids,minlength=count),dtype=np.intp)]
+    return offsets,order
+
+
+_springs_parallel = None
+if numba is not None and not numba.config.DISABLE_JIT:
+    @numba.njit(cache=True,parallel=True,boundscheck=True)
+    def _springs_parallel(verts,first,second,rest,stiffness,limits,use_clamp,
+                          tension_only,offsets,incidences,resultant,contributions):
+        n=len(first)
+        for edge in numba.prange(n):
+            fx,fy,fz=_spring_edge_value(verts,first,second,rest,stiffness,limits,
+                                        use_clamp,tension_only,edge)
+            contributions[edge,0]=fx
+            contributions[edge,1]=fy
+            contributions[edge,2]=fz
+        for vertex in numba.prange(len(resultant)):
+            for j in range(offsets[vertex],offsets[vertex+1]):
+                incidence=incidences[j]
+                if incidence<n:
+                    for axis in range(3):
+                        resultant[vertex,axis]-=contributions[incidence,axis]
+                else:
+                    for axis in range(3):
+                        resultant[vertex,axis]+=contributions[incidence-n,axis]
 
 
 class SvSpringsForce():
@@ -1535,6 +1580,11 @@ class SvSpringsForce():
 
         self._numba_parameters = None
         self._numba_ready = False
+        self._serial_ready = False
+        self._parallel_ready = None
+        self._spring_adjacency = None
+        self._spring_vertex_count = None
+        self._parallel_steps = 0
         if self.use_numba and _accumulate_spring_forces_numba is not None:
             parameters = [np.asarray(value) for value in
                           (self.dist_rest, self.spring_k, self.clamp_distance)]
@@ -1562,12 +1612,37 @@ class SvSpringsForce():
                 ps.verts, id0, id1, rest, stiffness, limits,
                 self.use_clamp, ps.force_resultant, self._spring_contributions,
                 self.tension_only)
-            if not self._numba_ready:
-                self._numba_ready = _compile_numba(_accumulate_spring_forces_numba, arguments)
-                if not self._numba_ready:
+            threads = numba.get_num_threads()
+            # Adjacency setup costs roughly 25-35 warm iterations in CI.
+            # Delay it until a sustained simulation has demonstrated reuse.
+            if (self._parallel_ready is not False and 2 <= threads <= 8
+                    and len(id0) >= max(4096,1024*threads)
+                    and ps.verts.shape == ps.force_resultant.shape
+                    and ps.force_resultant.dtype == np.float64
+                    and ps.force_resultant.flags.c_contiguous
+                    and ps.force_resultant.flags.writeable
+                    and not np.may_share_memory(ps.verts,ps.force_resultant)
+                    and len(ps.verts) <= 2*len(id0)):
+                self._parallel_steps += 1
+                if self._parallel_steps >= 32:
+                    if self._spring_vertex_count != len(ps.verts):
+                        self._spring_adjacency = _spring_vertex_adjacency(id0,id1,len(ps.verts))
+                        self._spring_vertex_count = len(ps.verts)
+                    parallel_args=(*arguments[:7],self.tension_only,*self._spring_adjacency,
+                                   ps.force_resultant,self._spring_contributions)
+                    if self._parallel_ready is None:
+                        self._parallel_ready = _compile_numba(_springs_parallel,parallel_args)
+                    if self._parallel_ready:
+                        _springs_parallel(*parallel_args)
+                        self._numba_ready = True
+                        return
+            if not self._serial_ready:
+                self._serial_ready = _compile_numba(_accumulate_spring_forces_numba, arguments)
+                if not self._serial_ready:
                     self._numba_parameters = None
-            if self._numba_ready:
+            if self._serial_ready:
                 _accumulate_spring_forces_numba(*arguments)
+                self._numba_ready = True
                 return
 
         dif_v = ps.verts[id0, :] - ps.verts[id1, :]
