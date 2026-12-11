@@ -23,3 +23,11 @@ class AdaptivePolygonsOutputTests(unittest.TestCase):
         np.testing.assert_array_equal(vertices[0], [[0,0,0],[1,1,1],[1,1,1]])
         self.assertEqual(edges, [])
         self.assertEqual(faces, [])
+
+    def test_join_preserves_legacy_edge_row_types(self):
+        v = [np.zeros((3,3)), np.zeros((3,3))]
+        e = [np.array([[0,1],[1,2]]), [[0,2]]]
+        _, edges, _ = join(v,e,[],False)
+        self.assertEqual(edges[0], [[0,1],[1,2],(3,5)])
+        _, edges, _ = join(v,e,[],True,True)
+        np.testing.assert_array_equal(edges[0], [[0,1],[1,2],[3,5]])
