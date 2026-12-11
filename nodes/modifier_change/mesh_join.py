@@ -19,7 +19,14 @@
 import bpy
 
 from typing import List, Tuple
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_output_mode_property
+from sverchok.utils.mesh.mesh_transport import iter_meshes
 from sverchok.node_tree import SverchCustomTreeNode
+
+def update_mesh_groups(node, context):
+    node.sv_update()
+    updateNode(node, context)
+
 from sverchok.utils.mesh_functions import meshes_py, meshes_np, to_elements
 from sverchok.utils.nodes_mixins.recursive_nodes import SvRecursiveNode
 from sverchok.utils.nodes_mixins.sockets_config import ModifierNode
@@ -249,7 +256,7 @@ def flatten_atomic(data):
 
     return list(_flatten(data))
 
-class SvMeshJoinNodeMK3( SverchCustomTreeNode, bpy.types.Node, ):
+class SvMeshJoinNodeMK3(SvMeshTransportMixin, SverchCustomTreeNode, bpy.types.Node, ):
     '''
     Triggers: Join Meshes
     Tooltip: Join many mesh into on mesh object
@@ -259,6 +266,13 @@ class SvMeshJoinNodeMK3( SverchCustomTreeNode, bpy.types.Node, ):
     bl_label = 'Mesh Join'
     bl_icon = 'OUTLINER_OB_EMPTY'
     sv_icon = 'SV_MESH_JOIN'
+
+    mesh_component_outputs = ('vertices', 'edges', 'polygons')
+    mesh_input_mode: bpy.props.EnumProperty(name='Geometry Input', items=[
+        ('COMPONENTS', 'Components', 'Traditional socket groups'),
+        ('MESH', 'Mesh', 'Mesh socket per group')],
+        default='COMPONENTS', update=update_mesh_groups)
+    mesh_output_mode: mesh_output_mode_property()
 
     groups_offset = 1 # Количество обязательных сокетов. Их надо пропустить
     group_struct = {'vertices':{'sverchok_socket_type': 'SvVerticesSocket'}, 'edges':{'sverchok_socket_type':'SvStringsSocket'}, 'polygons':{'sverchok_socket_type':'SvStringsSocket',}, 'matrices': {'sverchok_socket_type': 'SvMatrixSocket', }} # список имён сокетов в группе. Последовательность важна. Если сокеты встретятся в другой последовательности, то это будет считаться ошибкой
@@ -303,6 +317,8 @@ class SvMeshJoinNodeMK3( SverchCustomTreeNode, bpy.types.Node, ):
         row.prop(self, 'matrixes_apply')
         
     def draw_buttons_ext(self, context, layout):
+        layout.prop(self, 'mesh_input_mode')
+        self.draw_geometry_modes(layout)
         root = layout
         root.label(text='Implementation:')
         row = root.row(align=True)
@@ -311,6 +327,69 @@ class SvMeshJoinNodeMK3( SverchCustomTreeNode, bpy.types.Node, ):
 
         root.prop(self, 'do_last_group_empty')
         return
+
+    def _has_mesh_groups(self):
+        return any(s.name.startswith('mesh') and s.name[4:].isdigit() for s in self.inputs)
+
+    def sync_mesh_inputs(self):
+        if self.mesh_input_mode == 'MESH' or self._has_mesh_groups():
+            self._sync_hybrid_groups()
+
+    def _sync_hybrid_groups(self):
+        """Keep socket identities and links; append only one empty tail group.
+
+        The original group manager remains in use for old saved nodes that
+        have never enabled Mesh input. Hybrid groups include a Mesh socket
+        after the four original sockets, with per-group representation fallback.
+        """
+        names = tuple(self.group_struct) + ('mesh',)
+        indices = set()
+        for socket in self.inputs:
+            for name in names:
+                if socket.name.startswith(name) and socket.name[len(name):].isdigit():
+                    indices.add(int(socket.name[len(name):]))
+                    break
+        count = max(indices, default=0) + 1
+
+        def linked(index):
+            return any(socket is not None and socket.is_linked
+                       for socket in (self.inputs.get(f'{name}{index}') for name in names))
+
+        last_linked = max((i for i in range(count) if linked(i)), default=-1)
+        desired = max(1, last_linked + 1 + int(self.do_last_group_empty))
+        for index in range(count-1, desired-1, -1):
+            for name in names:
+                socket = self.inputs.get(f'{name}{index}')
+                if socket is not None and not socket.is_linked:
+                    self.inputs.remove(socket)
+        for index in range(desired):
+            for offset, name in enumerate(names):
+                socket_name = f'{name}{index}'
+                socket = self.inputs.get(socket_name)
+                if socket is None:
+                    kind = ('SvMeshSocket' if name == 'mesh' else
+                            self.group_struct[name]['sverchok_socket_type'])
+                    socket = self.inputs.new(kind, socket_name)
+                    socket.label = (f'{name.capitalize()}[{index}]'
+                                    if name in ('vertices', 'mesh') else name.capitalize())
+                    if name == 'vertices':
+                        socket.custom_draw = 'draw_vertices_in_socket'
+                        socket.nesting_level = 3
+                        socket.default_mode = 'NONE'
+                    elif name in ('edges', 'polygons'):
+                        socket.nesting_level = 3
+                        socket.default_mode = 'EMPTY_LIST'
+                position = self.inputs.find(socket_name)
+                wanted_position = self.groups_offset + index * len(names) + offset
+                if position != wanted_position:
+                    self.inputs.move(position, wanted_position)
+                if name == 'vertices':
+                    socket.is_mandatory = False
+                if name != 'matrices':
+                    wanted = (self.mesh_input_mode == 'MESH') if name == 'mesh' else (self.mesh_input_mode != 'MESH')
+                    hide = not wanted and not socket.is_linked
+                    if socket.hide != hide:
+                        socket.hide = hide
 
     def sv_init(self, context):
         join_groups = self.inputs.new('SvStringsSocket', 'join_groups')
@@ -344,6 +423,7 @@ class SvMeshJoinNodeMK3( SverchCustomTreeNode, bpy.types.Node, ):
         self.outputs['original_ids'].label = 'Original Ids'
         self.outputs.new('SvStringsSocket', 'ids')
         self.outputs['ids'].label = 'Ids'
+        self.init_mesh_output()
 
         return
 
@@ -382,12 +462,17 @@ class SvMeshJoinNodeMK3( SverchCustomTreeNode, bpy.types.Node, ):
                 socket_links = []
                 for link in socket_I.links:
                     socket_links.append(dict(from_node_name=link.from_node.name, from_socket_name=link.from_socket.name))
-                socketInfo = SocketInfo(socket_group_name, self.group_struct[socket_group_name]['sverchok_socket_type'], socket_I.name, I, valid_pos, socket_I.is_linked, socket_links)
+                kind = 'SvMeshSocket' if socket_group_name == 'mesh' else self.group_struct[socket_group_name]['sverchok_socket_type']
+                socketInfo = SocketInfo(socket_group_name, kind, socket_I.name, I, valid_pos, socket_I.is_linked, socket_links)
                 setattr(elems[group_idx], socket_group_name, socketInfo)
                 continue
         return elems, invalid_elems
 
     def sv_update(self):
+        self._sync_geometry(self.outputs, self.mesh_component_outputs, self.mesh_output_mode)
+        if self.mesh_input_mode == 'MESH' or self._has_mesh_groups():
+            self._sync_hybrid_groups()
+            return
         # adjust_sockets
 
         group_names = tuple(self.group_struct)
@@ -531,6 +616,8 @@ class SvMeshJoinNodeMK3( SverchCustomTreeNode, bpy.types.Node, ):
     def process(self):
         
         group_names = tuple(self.group_struct)
+        if self._has_mesh_groups():
+            group_names += ('mesh',)
         elems, invalid_elems = self.reload_sockets_data(self.groups_offset, self.inputs, group_names)
         len_group_names = len(group_names)
         
@@ -573,13 +660,23 @@ class SvMeshJoinNodeMK3( SverchCustomTreeNode, bpy.types.Node, ):
                     matrices_IJ = elem_IJ.matrices
                     
 
-                    if verts_IJ.is_linked==False:
-                        # Skip
+                    mesh_IJ = getattr(elem_IJ, 'mesh', None)
+                    use_mesh = (mesh_IJ is not None and mesh_IJ.is_linked
+                                and (self.mesh_input_mode == 'MESH' or not verts_IJ.is_linked))
+                    if not use_mesh and not verts_IJ.is_linked:
                         continue
                     else:
-                        group_vertices_IJ  = self.inputs[verts_IJ.socket_name   ].sv_get(default=[], deepcopy=False)
-                        group_edges_IJ     = self.inputs[edges_IJ.socket_name   ].sv_get(default=[], deepcopy=False)
-                        group_polygons_IJ  = self.inputs[polygons_IJ.socket_name].sv_get(default=[], deepcopy=False)
+                        if use_mesh:
+                            meshes = list(iter_meshes(self.inputs[mesh_IJ.socket_name].sv_get(default=[], deepcopy=False)))
+                            if not meshes:
+                                continue
+                            group_vertices_IJ = [m.vertices for m in meshes]
+                            group_edges_IJ = [m.edges for m in meshes]
+                            group_polygons_IJ = [m.faces for m in meshes]
+                        else:
+                            group_vertices_IJ  = self.inputs[verts_IJ.socket_name   ].sv_get(default=[], deepcopy=False)
+                            group_edges_IJ     = self.inputs[edges_IJ.socket_name   ].sv_get(default=[], deepcopy=False)
+                            group_polygons_IJ  = self.inputs[polygons_IJ.socket_name].sv_get(default=[], deepcopy=False)
                         group_matrices_IJ  = self.inputs[matrices_IJ.socket_name].sv_get(default=[], deepcopy=False)
                         if not group_matrices_IJ:
                             group_matrices_IJ = [Matrix()]
@@ -640,9 +737,7 @@ class SvMeshJoinNodeMK3( SverchCustomTreeNode, bpy.types.Node, ):
                 pass
 
         out_ids = [[I] for I in range(0, len(out_original_ids))]
-        self.outputs['vertices'     ].sv_set(out_vertices)
-        self.outputs['edges'        ].sv_set(out_edges)
-        self.outputs['polygons'     ].sv_set(out_polygons)
+        self.publish_geometry(out_vertices, out_edges, out_polygons)
         self.outputs['matrices'     ].sv_set(out_matrices)
         if 'original_ids' in self.outputs: self.outputs['original_ids' ].sv_set(out_original_ids)
         if          'ids' in self.outputs: self.outputs['ids'          ].sv_set(out_ids)
