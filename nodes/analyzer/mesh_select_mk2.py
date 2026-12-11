@@ -23,6 +23,7 @@ from mathutils import Vector, kdtree
 import bpy
 from bpy.props import IntProperty, FloatProperty, BoolProperty, EnumProperty
 import numpy as np
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_input_mode_property
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode, match_long_repeat, describe_data_shape, numpy_match_long_repeat, repeat_last_for_length
 from sverchok.utils.math import np_dot
@@ -262,7 +263,7 @@ VERT_MODES = ['BySide', 'BBox', 'BySphere', 'ByPlane', 'ByCylinder']
 EDGE_MODES = ['EdgeDir']
 FACE_MODES = ['ByNormal', 'Outside']
 
-class SvMeshSelectNodeMk2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
+class SvMeshSelectNodeMk2(SvMeshTransportMixin, SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
     '''
     Triggers: Mask by geometry
     Tooltip: Select vertices, edges, faces by geometric criteria
@@ -312,11 +313,16 @@ class SvMeshSelectNodeMk2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode)
         if self.mode not in ['ByNormal', 'EdgeDir']:
             layout.prop(self, 'include_partial')
     def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
         self.draw_buttons(context, layout)
         layout.prop(self, 'list_match')
 
     def rclick_menu(self, context, layout):
         layout.prop_menu_enum(self, "list_match", text="List Match")
+
+    mesh_component_inputs = ('Vertices', 'Edges', 'Polygons')
+    recursive_mesh_inputs = mesh_component_inputs
+    mesh_input_mode: mesh_input_mode_property()
 
     def sv_init(self, context):
         self.inputs.new('SvVerticesSocket', "Vertices").is_mandatory = True
@@ -342,6 +348,7 @@ class SvMeshSelectNodeMk2(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode)
         self.outputs.new('SvStringsSocket', 'VerticesMask')
         self.outputs.new('SvStringsSocket', 'EdgesMask')
         self.outputs.new('SvStringsSocket', 'FacesMask')
+        self.init_mesh_input()
 
         self.update_mode(context)
 

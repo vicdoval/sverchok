@@ -18,6 +18,7 @@
 
 import bpy
 from bpy.props import BoolProperty, EnumProperty
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_input_mode_property
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode
 from sverchok.utils.nodes_mixins.recursive_nodes import SvRecursiveNode
@@ -58,7 +59,7 @@ op_dict = { #signature : (prop_name, e for enum and b for boolean)
 }
 
 
-class SvComponentAnalyzerNode(SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
+class SvComponentAnalyzerNode(SvMeshTransportMixin, SverchCustomTreeNode, bpy.types.Node, SvRecursiveNode):
     """
     Triggers: Center/Matrix/Length
     Tooltip: Data from vertices/edges/faces as Orientation, Location, Length, Normal, Center...
@@ -107,6 +108,17 @@ class SvComponentAnalyzerNode(SverchCustomTreeNode, bpy.types.Node, SvRecursiveN
         ('MWS', 'Mean Weighted by Sine', '', 4)
     ]
 
+    def sync_analysis_inputs(self, input_names):
+        for name, key_name in zip(self.mesh_component_inputs, 'vep'):
+            socket = self.inputs[name]
+            if not socket.is_linked:
+                socket.hide_safe = self.mesh_input_mode == 'MESH' or key_name not in input_names
+
+    def sv_update(self):
+        super().sv_update()
+        info = modes_dicts[self.mode][self.actual_mode().replace("_", " ")]
+        self.sync_analysis_inputs(info[1])
+
     def update_mode(self, context):
         # for mode in self.modes:
         info = modes_dicts[self.mode][self.actual_mode().replace("_", " ")]
@@ -114,13 +126,7 @@ class SvComponentAnalyzerNode(SverchCustomTreeNode, bpy.types.Node, SvRecursiveN
         input_names = info[1]
         output_socket_type = info[5]
         output_socket_name = info[6].split(', ')
-        # hide unnecessary inputs only if not connected
-        for input_socket, key_name in zip(self.inputs, 'vep'):
-            if not input_socket.is_linked:
-                if not key_name in input_names:
-                    input_socket.hide_safe = True
-                else:
-                    input_socket.hide_safe = False
+        self.sync_analysis_inputs(input_names)
 
         for idx, s in enumerate(output_socket_type):
             self.outputs[idx].name = output_socket_name[idx]
@@ -268,6 +274,7 @@ class SvComponentAnalyzerNode(SverchCustomTreeNode, bpy.types.Node, SvRecursiveN
             layout.prop(self, 'wrap')
 
     def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
         layout.prop(self, 'list_match')
         self.draw_buttons(context, layout)
         info = modes_dicts[self.mode][self.actual_mode().replace("_", " ")]
@@ -300,6 +307,10 @@ class SvComponentAnalyzerNode(SverchCustomTreeNode, bpy.types.Node, SvRecursiveN
         else:
             layout.prop(self, 'wrap')
 
+    mesh_component_inputs = ('Vertices', 'Edges', 'Faces')
+    recursive_mesh_inputs = mesh_component_inputs
+    mesh_input_mode: mesh_input_mode_property()
+
     def sv_init(self, context):
         new_input = self.inputs.new
         new_input('SvVerticesSocket', "Vertices")
@@ -310,6 +321,7 @@ class SvComponentAnalyzerNode(SverchCustomTreeNode, bpy.types.Node, SvRecursiveN
         new_output('SvStringsSocket', "Vals")
         new_output('SvVerticesSocket', "Faces")
         new_output('SvVerticesSocket', "Mask")
+        self.init_mesh_input()
 
         self.update_mode(context)
 
@@ -332,7 +344,8 @@ class SvComponentAnalyzerNode(SverchCustomTreeNode, bpy.types.Node, SvRecursiveN
 
         socket.sv_set(result_vals)
     def pre_setup(self):
-        for s in self.inputs:
+        for name in self.mesh_component_inputs:
+            s = self.inputs[name]
             s.nesting_level = 3
             s.is_mandatory = False
         modes_dict = modes_dicts[self.mode]
