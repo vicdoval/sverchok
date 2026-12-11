@@ -235,3 +235,27 @@ class AdaptivePolygonsTests(SverchokTestCase):
         for a,b in zip(result['Vertices'],expected['Vertices']):
             np.testing.assert_allclose(a,b)
         self.assertEqual(result['FaceRecptIdx'], expected['FaceRecptIdx'])
+
+    def test_dense_recipient_face_normal_route(self):
+        from unittest.mock import patch
+        from sverchok.nodes.modifier_make import adaptive_polygons_mk3 as module
+        inputs = {'Polygons Recipient': [[FACES[0], FACES[2]]],
+                  'Normal Mode': [[0]], 'Z_Offset': [[.4]]}
+        for mask in (1, 4):
+            settings = dict(implementation='NumPy', output_numpy=True,
+                            mask_mode='TRANSFORM')
+            inputs['PolyMask'] = [[mask]]
+            expected = self.run_node(inputs, **settings)
+            with patch.object(module, 'bmesh_from_pydata', side_effect=AssertionError('unexpected BMesh')):
+                actual = self.run_node(inputs, experimental_dense_recipient=True, **settings)
+            for a,b in zip(actual['Vertices'],expected['Vertices']):
+                np.testing.assert_allclose(a,b,atol=2e-6)
+            for name in OUTPUTS[1:]:
+                self.assertEqual(actual[name],expected[name])
+
+    def test_dense_recipient_mapped_normals_fall_back(self):
+        from unittest.mock import patch
+        from sverchok.nodes.modifier_make import adaptive_polygons_mk3 as module
+        with patch.object(module, 'bmesh_from_pydata', wraps=module.bmesh_from_pydata) as bmesh:
+            self.run_node({'Normal Mode': [[1]]}, experimental_dense_recipient=True)
+            self.assertTrue(bmesh.called)
