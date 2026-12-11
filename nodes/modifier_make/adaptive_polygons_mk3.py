@@ -1206,22 +1206,33 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
         # Automatic Z scaling still uses per-subpatch Mathutils lengths.
         if self.z_scale == 'AUTO' or not output.use_array_backend(sub_map_mode, len(donor.verts_v)):
             return False
+        # On small polygons the overhead of roll/stack and repeated NumPy
+        # allocations outweighs the arithmetic. Prepare the few corners
+        # with Mathutils, then queue them together without recursion.
         if sub_map_mode == 'TRI' and donor.tri_vert_1 is None:
             donor.tri_vert_1, donor.tri_vert_2, donor.tri_vert_3 = self.bounding_triangle(donor.verts_v)
-        corners = subpatch_corners(face.vertices_co, face.center, mode, face.frame_width)
-        normals = None
-        if face.normal_mode:
-            vertex_normals = np_array(face.vertices_normal, dtype=np_float64)
-            if (mode == 'FRAME') != self.use_shell_factor:
-                normal_center = vertex_normals.mean(axis=0)
-            else:
-                normal_center = face.normal
-            normals = subpatch_corners(vertex_normals, normal_center, mode, face.frame_width)
+        n = len(face.vertices_co)
+        def patches(values, center):
+            if mode == 'FAN':
+                return [(values[i], values[(i+1)%n], center) for i in range(n)]
+            if mode == 'SUB_QUADS':
+                mids = [(values[i] + values[(i+1)%n])/2 for i in range(n)]
+                return [(values[i], mids[i], center, mids[i-1]) for i in range(n)]
+            inner = [v.lerp(center, face.frame_width) for v in values]
+            return [(values[i], values[(i+1)%n], inner[(i+1)%n], inner[i])
+                    for i in range(n)]
         indexes = rotate_list(self.tri_vert_idxs if sub_map_mode == 'TRI' else self.quad_vert_idxs,
                               face_rot)
-        corners = corners[:, indexes]
-        if normals is not None:
-            normals = normals[:, indexes]
+        corners = np_array([[tuple(p[i]) for i in indexes]
+                            for p in patches(face.vertices_co, face.center)], dtype=np_float64)
+        normals = None
+        if face.normal_mode:
+            if (mode == 'FRAME') != self.use_shell_factor:
+                normal_center = sum(face.vertices_normal, Vector()) / n
+            else:
+                normal_center = face.normal
+            normals = np_array([[tuple(p[i]) for i in indexes]
+                                for p in patches(face.vertices_normal, normal_center)], dtype=np_float64)
         weights = donor.interpolation_weights(sub_map_mode, self.get_other_axes(), w_coef)
         heights = donor.raw_verts_np[:, self.normal_axis_idx()]
         face_normal = tuple(face.normal)
