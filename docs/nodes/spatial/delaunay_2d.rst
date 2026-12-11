@@ -9,3 +9,9 @@ Examples
 
 .. image:: https://user-images.githubusercontent.com/14288520/202043867-96cad931-5b8d-46af-b49e-b8d021263803.png
   :target: https://user-images.githubusercontent.com/14288520/202043867-96cad931-5b8d-46af-b49e-b8d021263803.png
+Mesh output
+-----------
+
+Geometry Output in the N-panel can expose Mesh or Both. Mesh combines
+the original input points and the generated triangle indices, without
+inferring edges. The traditional Polygons output is unchanged.

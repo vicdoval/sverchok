@@ -22,6 +22,8 @@ import mathutils
 
 from bpy.props import EnumProperty, BoolProperty
 
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_output_mode_property
+from sverchok.utils.mesh.mesh_transport import compose_meshes
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode
 from sverchok.utils.sv_bmesh_utils import pydata_from_bmesh, bmesh_from_pydata
@@ -92,7 +94,7 @@ def make_hull(vertices, params):
 
 
 
-class SvConvexHullNodeMK2(SverchCustomTreeNode, bpy.types.Node):
+class SvConvexHullNodeMK2(SvMeshTransportMixin, SverchCustomTreeNode, bpy.types.Node):
     ''' cvh 2D/3D conv.hull'''
     bl_idname = 'SvConvexHullNodeMK2'
     bl_label = 'Convex Hull'
@@ -111,11 +113,15 @@ class SvConvexHullNodeMK2(SverchCustomTreeNode, bpy.types.Node):
     inside: BoolProperty(default=False, update=updateNode)
     sort_edges: BoolProperty(default=True, update=updateNode)
 
+    mesh_component_outputs = ('Vertices', None, 'Polygons')
+    mesh_output_mode: mesh_output_mode_property()
+
     def sv_init(self, context):
         self.inputs.new('SvVerticesSocket', 'Vertices')
 
         self.outputs.new('SvVerticesSocket', 'Vertices')
         self.outputs.new('SvStringsSocket', 'Polygons')
+        self.init_mesh_output()
 
     def draw_buttons(self, context, layout):
         col = layout.column(align=True)
@@ -136,6 +142,9 @@ class SvConvexHullNodeMK2(SverchCustomTreeNode, bpy.types.Node):
         frow2.enabled = show_me and not self.inside
         frow2.prop(self, 'sort_edges', text='Topo Sort', toggle=True)
 
+    def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
+
     def process(self):
 
         if self.inputs['Vertices'].is_linked:
@@ -152,6 +161,11 @@ class SvConvexHullNodeMK2(SverchCustomTreeNode, bpy.types.Node):
                 verts_out.append(res[0])
                 polys_out.append(res[1])
 
+            if self.mesh_output_linked():
+                # Inside-only results contain an empty polygon placeholder,
+                # not an actual face. Preserve the legacy socket value.
+                mesh_faces = polys_out if self.outside else None
+                self.outputs['Mesh'].sv_set(compose_meshes(verts_out, None, mesh_faces))
             self.outputs['Vertices'].sv_set(verts_out)
             self.outputs['Polygons'].sv_set(polys_out)
 

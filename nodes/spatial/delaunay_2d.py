@@ -19,27 +19,36 @@
 import bpy
 from bpy.props import FloatProperty
 
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_output_mode_property
+from sverchok.utils.mesh.mesh_transport import compose_meshes
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode
 from sverchok.utils.voronoi import Site, computeVoronoiDiagram, computeDelaunayTriangulation
 
 # computeDelaunayTriangulation
-class DelaunayTriangulation2DNode(SverchCustomTreeNode, bpy.types.Node):
+class DelaunayTriangulation2DNode(SvMeshTransportMixin, SverchCustomTreeNode, bpy.types.Node):
     '''dea Verts. Triangulation '''
     bl_idname = 'DelaunayTriangulation2DNode'
     bl_label = 'Delaunay 2D'
     bl_icon = 'OUTLINER_OB_EMPTY'
     sv_icon = 'SV_DELAUNAY'
 
+    mesh_component_outputs = (None, None, 'Polygons')
+    mesh_output_mode: mesh_output_mode_property()
+
     def sv_init(self, context):
         self.inputs.new('SvVerticesSocket', "Vertices")
         self.outputs.new('SvStringsSocket', "Polygons")
+        self.init_mesh_output()
+
+    def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
 
     def process(self):
 
         if not self.inputs['Vertices'].is_linked:
             return
-        if not self.outputs['Polygons'].is_linked:
+        if not (self.outputs['Polygons'].is_linked or self.mesh_output_linked()):
             return
 
         tris_out = []
@@ -52,6 +61,8 @@ class DelaunayTriangulation2DNode(SverchCustomTreeNode, bpy.types.Node):
             tris_out.append([tri for tri in res if -1 not in tri])
 
 
+        if self.mesh_output_linked():
+            self.outputs['Mesh'].sv_set(compose_meshes(points_in, None, tris_out))
         self.outputs['Polygons'].sv_set(tris_out)
 
 def register():

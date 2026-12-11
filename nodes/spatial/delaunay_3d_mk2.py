@@ -12,6 +12,7 @@ from itertools import combinations
 import bpy
 from bpy.props import FloatProperty, EnumProperty, BoolProperty, IntProperty
 
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_output_mode_property
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode, zip_long_repeat, ensure_nesting_level, get_data_nesting_level
 from sverchok.utils.geom import PlaneEquation, bounding_box_aligned
@@ -234,7 +235,7 @@ def get_delaunay_simplices(vertices, threshold):
 
     return simplices
 
-class SvDelaunay3dMk2Node(SverchCustomTreeNode, bpy.types.Node):
+class SvDelaunay3dMk2Node(SvMeshTransportMixin, SverchCustomTreeNode, bpy.types.Node):
     """
     Triggers: Delaunay 3D
     Tooltip: Generate 3D Delaunay Triangulation
@@ -270,6 +271,9 @@ class SvDelaunay3dMk2Node(SverchCustomTreeNode, bpy.types.Node):
     def draw_buttons(self, context, layout):
         layout.prop(self, "join")
 
+    mesh_component_outputs = ('Vertices', 'Edges', 'Faces')
+    mesh_output_mode: mesh_output_mode_property()
+
     def sv_init(self, context):
         self.inputs.new('SvVerticesSocket', "Vertices")
         self.inputs.new('SvStringsSocket', "PlanarThreshold").prop_name = 'volume_threshold'
@@ -277,6 +281,7 @@ class SvDelaunay3dMk2Node(SverchCustomTreeNode, bpy.types.Node):
         self.outputs.new('SvVerticesSocket', "Vertices")
         self.outputs.new('SvStringsSocket', "Edges")
         self.outputs.new('SvStringsSocket', "Faces")
+        self.init_mesh_output()
 
     def make_edges(self, idxs):
         return [(i, j) for i in idxs for j in idxs if i < j]
@@ -296,6 +301,9 @@ class SvDelaunay3dMk2Node(SverchCustomTreeNode, bpy.types.Node):
             if d > threshold:
                 return True
         return False
+
+    def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
 
     def process(self):
         if not any(socket.is_linked for socket in self.outputs):
@@ -461,9 +469,7 @@ class SvDelaunay3dMk2Node(SverchCustomTreeNode, bpy.types.Node):
                     edges_out.extend(edges_item)
                     faces_out.extend(faces_item)
 
-        self.outputs['Vertices'].sv_set(verts_out)
-        self.outputs['Edges'].sv_set(edges_out)
-        self.outputs['Faces'].sv_set(faces_out)
+        self.publish_geometry(verts_out, edges_out, faces_out)
 
 
 def register():
