@@ -1,0 +1,135 @@
+name: Adaptive Polygons final benchmarks
+
+on:
+  pull_request:
+    branches: [ master ]
+    paths:
+      - 'tests/benchmark_adaptive_polygons*.py'
+      - '.github/workflows/adaptive-polygons-final.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'perf/adaptive-polygons-')
+    timeout-minutes: 30
+    env:
+      blender_version: "4.5.10"
+      major_blender_version: "4.5"
+      python_version: "3.11"
+
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Set up Python ${{env.python_version}}
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{env.python_version}}
+    - name: Cache
+      uses: actions/cache@v4
+      with:
+        path: ./installation
+        key: blender-${{ env.blender_version }}-${{ hashFiles('.github/workflows/test-sverchok.yml') }}
+    - name: Install and Cache APT Packages
+      uses: awalsh128/cache-apt-pkgs-action@v1
+      with:
+        packages: libxfixes3
+        version: 1.0
+    - name: Install Blender
+      run: |
+        # echo "starting run"
+        BLENDER_VERSION=${{env.blender_version}}
+        MAJOR_BLENDER_VERSION=${{env.major_blender_version}}
+        BLENDER_URL=https://ftp.nluug.nl/pub/graphics/blender/release/Blender4.5/blender-4.5.10-linux-x64.tar.xz
+        ADDONS_DIR=scripts/addons_core
+        SVERCHOK_DIR=$ADDONS_DIR/sverchok
+        BLENDER_TAR=$(basename $BLENDER_URL)
+        BLENDER_DIR=$(basename $BLENDER_URL .tar.xz)
+        RELEASE=blender4510_LTS
+
+        if [ ! -f installation/blender/blender ]
+        then
+            mkdir -p installation
+            cd installation
+
+            # not verbose, but not quiet.
+            wget -nv $BLENDER_URL
+
+            # unpack this tar to a known name
+            mkdir $RELEASE
+            tar xf $BLENDER_TAR -C $RELEASE --strip-components 1
+
+            rm $BLENDER_TAR
+            mv $RELEASE blender
+
+            pushd blender/
+            PYTHON=${MAJOR_BLENDER_VERSION}/python/bin/python${{env.python_version}}
+            $PYTHON -m ensurepip
+            $PYTHON -m pip install --upgrade pip setuptools wheel
+            $PYTHON -m pip install --upgrade 'numpy<2.3' 'scipy<1.17' 'numba==0.61.2' geomdl scikit-image
+            popd
+
+            cd ..
+        fi
+
+        mkdir -p ${PWD}/installation/blender/${MAJOR_BLENDER_VERSION}/${ADDONS_DIR}
+        ln -s ${PWD} ${PWD}/installation/blender/${MAJOR_BLENDER_VERSION}/${SVERCHOK_DIR}
+        mkdir -p ~/.config/blender/${MAJOR_BLENDER_VERSION}/config/
+        ln -s ${PWD}/tests/references/userpref.blend ~/.config/blender/${MAJOR_BLENDER_VERSION}/config/
+        
+    - name: Focused regression tests
+      env:
+        BLENDER: ./installation/blender/blender-softwaregl
+        NUMBA_NUM_THREADS: '4'
+      run: |
+        mkdir -p benchmark-results
+        bash ./run_tests.sh 'adaptive_polygons*_tests.py' -o adaptive_final_ci.log || { cat tests/adaptive_final_ci.log; exit 1; }
+        cat tests/adaptive_final_ci.log
+        cp tests/adaptive_final_ci.log benchmark-results/
+    - name: Compare original and release candidate
+      env:
+        NUMBA_NUM_THREADS: '4'
+        OPENBLAS_NUM_THREADS: '1'
+        OMP_NUM_THREADS: '4'
+        BASELINE: a5a37993533c635f194a28b90698b04f579ed659
+      run: |
+        set -eu
+        ROOT="$PWD"
+        BLENDER="$ROOT/installation/blender/blender-softwaregl"
+        ADDON="$ROOT/installation/blender/4.5/scripts/addons_core/sverchok"
+        git worktree add --detach "$RUNNER_TEMP/sverchok-original" "$BASELINE"
+        trap 'ln -sfn "$ROOT" "$ADDON"; git worktree remove --force "$RUNNER_TEMP/sverchok-original"' EXIT
+        for revision in baseline optimized; do
+          if [ "$revision" = baseline ]; then
+            ln -sfn "$RUNNER_TEMP/sverchok-original" "$ADDON"
+            label="$BASELINE"
+            output_modes=(lists)
+          else
+            ln -sfn "$ROOT" "$ADDON"
+            label="$GITHUB_SHA"
+            output_modes=(lists arrays)
+          fi
+          for spec in '3 1 QUAD DIRECT joined PROP' '100 1 QUAD DIRECT joined PROP' '100 4 MIXED DIRECT joined PROP' '32 15 QUAD DIRECT joined PROP' '60 4 TRI DIRECT joined AUTO' '40 4 MIXED FRAME joined PROP' '20 4 QUAD DIRECT separate PROP' '20 4 QUAD DIRECT welded PROP'; do
+            read -r grid donor topology transform join_mode scale <<< "$spec"
+            for backend in NumPy Auto; do
+              for output in "${output_modes[@]}"; do
+                flags=(--join)
+                if [ "$join_mode" = separate ]; then flags=(--no-join); fi
+                if [ "$join_mode" = welded ]; then flags+=(--weld); fi
+                if [ "$output" = arrays ]; then flags+=(--output-numpy --output-numpy-topology); fi
+                "$BLENDER" -b --factory-startup --python-exit-code 1 --python "$ROOT/tests/benchmark_adaptive_polygons.py" -- \
+                  --backend "$backend" --grid "$grid" --donor-grid "$donor" --topology "$topology" --transform "$transform" \
+                  --z-scale "$scale" "${flags[@]}" --repeats 5 --label "$label" \
+                  --json "benchmark-results/${revision}_${backend}_${grid}_${donor}_${topology}_${transform}_${join_mode}_${scale}_${output}.json"
+              done
+            done
+          done
+        done
+    - name: Upload final benchmark results
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: adaptive-polygons-final-benchmarks
+        path: benchmark-results/
+        retention-days: 30
