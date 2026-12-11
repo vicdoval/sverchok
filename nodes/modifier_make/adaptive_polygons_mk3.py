@@ -55,7 +55,7 @@ from sverchok.utils.math import np_normalize_vectors
 from numpy import concatenate as np_concatenate, ndarray
 from sverchok.utils.nodes_mixins.sockets_config import ModifierNode
 from sverchok.utils.mesh.adaptive_polygons import triangle_weights, quad_weights, map_patch
-from sverchok.utils.mesh.adaptive_polygons_batch import map_patch_batch
+from sverchok.utils.mesh.adaptive_polygons_batch import map_patch_batch, auto_z_scale_batch
 from sverchok.utils.mesh.adaptive_polygons_topology import join_topology, topology_array
 from sverchok.utils.mesh.adaptive_polygons_recipient import prepare_recipient_faces, prepare_vertex_normals
 from sverchok.utils.mesh.adaptive_polygons_subpatches import subpatch_corners
@@ -212,16 +212,17 @@ class OutputData():
         return self.implementation != 'Mathutils'
 
     def queue_patch(self, weights, corners, heights, z_scale, z_offset,
-                    normals, face_normal, indexed_source=None):
+                    normals, face_normal, indexed_source=None, source_lengths=None):
         # Bound both patch count and generated vertices. The geometry is copied
         # out of BMesh before queuing, and results keep the original output order.
         if self.pending_count and (self.pending_count >= 2048 or
                                    self.pending_vertices + len(weights) > 262144):
             self.flush_patches()
-        key = (id(weights), normals is not None, id(indexed_source))
+        source_key = tuple(source_lengths) if source_lengths is not None else None
+        key = (id(weights), normals is not None, id(indexed_source), source_key)
         group = self.pending_patches.get(key)
         if group is None:
-            group = (weights, heights, [], indexed_source)
+            group = (weights, heights, [], indexed_source, source_key)
             self.pending_patches[key] = group
         index = len(self.verts_out)
         if self.joined_buffer is None:
@@ -233,13 +234,15 @@ class OutputData():
         self.pending_vertices += len(weights)
 
     def flush_patches(self):
-        for weights, heights, patches, indexed_source in self.pending_patches.values():
+        for weights, heights, patches, indexed_source, source_lengths in self.pending_patches.values():
             if len(patches) == 1 and self.compiled_backend is None:
                 index, corners, scale, offset, normals, face_normal = patches[0]
                 if indexed_source is not None:
                     gather = list(corners)
                     corners = indexed_source[0][gather]
                     normals = indexed_source[1][gather] if normals is not None else None
+                if source_lengths is not None:
+                    scale *= auto_z_scale_batch(corners[None, ...], source_lengths)[0]
                 result = map_patch(weights, corners, heights * scale + offset,
                                    normals, face_normal, self.unit_normals)
                 if self.joined_buffer is not None:
@@ -254,6 +257,8 @@ class OutputData():
                 normals = indexed_source[1][gather] if normals[0] is not None else None
             else:
                 normals = normals if normals[0] is not None else None
+            if source_lengths is not None:
+                scales = np_asarray(scales) * auto_z_scale_batch(corners, source_lengths)
             backend = self.compiled_backend or map_patch_batch
             options = {'parallel': self.parallel_backend and len(patches) > 1} if self.compiled_backend else {}
             # A contiguous run of compatible patches can write directly into
@@ -1641,7 +1646,7 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
                 # group is flushed. This avoids small arrays and face objects
                 # on the common direct TRI/QUAD path.
                 if (len(faces_recpt) >= INDEXED_PATCH_MIN_FACES and
-                        map_mode in ('TRI', 'QUAD') and self.z_scale != 'AUTO' and
+                        map_mode in ('TRI', 'QUAD') and
                         output.use_array_backend(map_mode, len(donor.verts_v))):
                     if not isinstance(frame_width, (int, float)):
                         raise Exception(f"Unexpected data type for frame_width: {frame_width}")
@@ -1660,8 +1665,10 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
                         normal_cache.fill_indices(indices)
                     face_normal = tuple(recpt_face_bm.normal) if dense is None else tuple(dense[1][recpt_face_idx])
                     weights = donor.interpolation_weights(map_mode, (X, Y), w_coef)
+                    source_lengths = (self.donor_source_lengths(donor, map_mode, w_coef)
+                                      if self.z_scale == 'AUTO' else None)
                     output.queue_patch(weights, indices, donor.raw_verts_np[:, Z], z_coef, z_offset,
-                                       True if n_mode else None, face_normal, indexed_source)
+                                       True if n_mode else None, face_normal, indexed_source, source_lengths)
                     output.set_topology_data(donor, recpt_face_idx)
                     continue
 
