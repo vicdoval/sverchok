@@ -1074,6 +1074,22 @@ class SvAttractionForce():
             np.add.at(ps.force_resultant, id1, direction * len1)
 
 
+def _align_accumulate_loop(pairs,velocity,denominator,strength,resultant):
+    # The denominator is prepared with NumPy power to retain the original
+    # exponent semantics, including zero and unusual decay values.
+    for endpoint in range(2):
+        for i in range(len(pairs)):
+            target,other=pairs[i,endpoint],pairs[i,1-endpoint]
+            scale=strength[0 if len(strength)==1 else target]/denominator[i]
+            for axis in range(3):
+                resultant[target,axis]+=velocity[other,axis]*scale
+
+
+_align_accumulate_numba=None
+if numba is not None and not numba.config.DISABLE_JIT:
+    _align_accumulate_numba=numba.njit(cache=True,boundscheck=True,error_model="numpy")(_align_accumulate_loop)
+
+
 class SvAlignForce():
     def __init__(self, strength, decay, max_distance, use_kdtree=False, use_spatial=False):
 
@@ -1096,6 +1112,7 @@ class SvAlignForce():
 
     def setup(self, ps):
 
+        self._align_jit_failed=False
         ps.aware = True
         for need in self.needs:
             ps.relations.needed[need] = True
@@ -1106,12 +1123,36 @@ class SvAlignForce():
 
 
 
+    def _try_accumulate(self,ps,pairs,dist2):
+        if (not getattr(ps,'use_numba_integration',False)
+                or _align_accumulate_numba is None or self._align_jit_failed
+                or len(pairs)<1024
+                or pairs.shape!=(len(dist2),2) or pairs.dtype.kind not in "iu"
+                or dist2.dtype!=np.float64 or dist2.ndim!=1
+                or self.f_strength.dtype!=np.float64 or self.f_strength.ndim!=1
+                or len(self.f_strength) not in (1,ps.v_len)
+                or ps.vel.shape!=(ps.v_len,3) or ps.vel.dtype!=np.float64
+                or ps.force_resultant.shape!=ps.vel.shape
+                or ps.force_resultant.dtype!=np.float64 or not ps.force_resultant.flags.writeable
+                or any(np.may_share_memory(ps.force_resultant,a)
+                       for a in (ps.vel,dist2,pairs,self.f_strength))):
+            return False
+        args=(pairs,ps.vel,dist2*ps.v_len,self.f_strength,ps.force_resultant)
+        signature=tuple(numba.typeof(value) for value in args)
+        if signature not in _align_accumulate_numba.signatures and not _compile_numba(_align_accumulate_numba,args):
+            self._align_jit_failed=True
+            return False
+        _align_accumulate_numba(*args)
+        return True
+
     def add_brute_force(self, ps):
         relations = ps.relations
         mask = relations.dist < self.max_distance
         id0 = relations.indexes[mask, 0]
         id1 = relations.indexes[mask, 1]
         dist2 = np.power(relations.dist_cor[mask], self.decay)
+        if self._try_accumulate(ps,relations.indexes[mask],dist2):
+            return
 
 
         if self.uniform_strength:
@@ -1137,6 +1178,8 @@ class SvAlignForce():
             id0 = indexes[:, 0]
             id1 = indexes[:, 1]
             dist2 = np.power(dist_cor, self.decay)
+            if self._try_accumulate(ps,indexes,dist2):
+                return
 
 
             if self.uniform_strength:
