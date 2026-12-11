@@ -6,7 +6,7 @@ from sverchok.utils.testing import EmptyTreeTestCase
 from sverchok.core.socket_data import sv_set_socket
 from sverchok.utils.mesh.mesh_transport import SvMesh
 from sverchok.utils.mesh.mesh_draw_data import domain_colors
-from sverchok.tests.mesh_transport_tests import connect
+from sverchok.tests.mesh_transport_tests import connect, run_node
 
 
 class MeshDrawTests(EmptyTreeTestCase):
@@ -85,3 +85,37 @@ class MeshDrawTests(EmptyTreeTestCase):
         self.assertIsNotNone(geom.points)
         self.assertIsNone(geom.faces)
         self.assertIsNone(geom.lines)
+
+    def test_real_generator_connection_and_data_mismatch(self):
+        plane = self.tree.nodes.new('SvPlaneNodeMk3')
+        plane.mesh_output_mode = 'MESH'
+        plane.numx = plane.numy = 3
+        node = self.tree.nodes.new('SvMeshDrawNode')
+        node.display_mode = 'SCALAR'
+        node.domain = 'FACE'
+        connect(self.tree,plane,'Mesh',node,'Mesh')
+        self.source(node,'Data',[[0,1,2,3]])
+        run_node(plane)
+        # Real Mesh socket transfer, not just direct input cache injection.
+        from sverchok.core.update_system import prepare_input_data
+        prepare_input_data([plane.outputs['Mesh']], [node.inputs['Mesh']])
+        mesh = plane.outputs['Mesh'].sv_get()[0]
+        self.assertIs(node.inputs['Mesh'].sv_get(deepcopy=False)[0],mesh)
+        geom,cfg = node.build_preview()
+        self.assertEqual(len(geom.faces.idx),8)
+        sv_set_socket(node.inputs['Data'],[[0,1]])
+        with self.assertRaisesRegex(ValueError,'expected 1 or 4'):
+            node.build_preview()
+
+    def test_nested_meshes_broadcast(self):
+        node = self.tree.nodes.new('SvMeshDrawNode')
+        node.domain = 'OBJECT'
+        node.display_mode = 'BOOLEAN'
+        node.display_verts = True
+        self.source(node,'Mesh',[[self.mesh],[SvMesh([[3,4,5]])]])
+        self.source(node,'Data',[[True],[False]])
+        geom,cfg = node.build_preview()
+        colors = geom.points.color[::4]
+        np.testing.assert_allclose(colors[:5],np.tile(node.high_color,(5,1)))
+        np.testing.assert_allclose(colors[5],node.low_color)
+        self.assertEqual(len(geom.points.pos),24)

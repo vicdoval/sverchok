@@ -16,7 +16,8 @@ Inputs
   broadcast to all meshes, otherwise supply one group per mesh in
   depth-first order. Within each group, one value broadcasts or the count
   must exactly match the number of domain elements.
-* **Mask**: optional Boolean data with the same matching rules. False
+* **Mask**: optional Boolean data in Scalar, Boolean and Color modes,
+  with the same matching rules. False
   elements use the Masked colour; they are not removed from the mesh.
 * **Matrix**: optional one transform for all meshes or one per mesh.
   This first version does not expand one mesh to multiple instances.
@@ -42,10 +43,9 @@ Smooth shading provide shape cues.
 Example
 -------
 
-Connect a Mesh generator to Mesh Draw and Calculate Normals to an
-appropriate scalar/vector analysis node. For a face scalar example,
-connect one numeric value per polygon to Data, select Face and Scalar,
-and enable F. No attributes are stored in the mesh itself.
+Connect Plane's Mesh output to Mesh Draw. For a face scalar example,
+connect one numeric value per polygon (for example from a separate
+analysis node) to Data, select Face and Scalar, and enable F. No attributes are stored in the mesh itself.
 
 Limitations
 -----------
