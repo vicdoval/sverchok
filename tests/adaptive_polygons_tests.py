@@ -435,3 +435,47 @@ class AdaptivePolygonsTests(SverchokTestCase):
                                        atol=1e-5,rtol=0)
             for name in OUTPUTS[1:]:
                 self.assertEqual(actual[name],expected[name])
+
+    def test_auto_z_scale_cached_lengths_match_uncached(self):
+        from unittest.mock import patch
+        from sverchok.nodes.modifier_make import adaptive_polygons_mk3 as module
+
+        def uncached(node, donor, mode, width):
+            if mode == 'TRI':
+                source = [donor.tri_vert_1/width, donor.tri_vert_2/width,
+                          donor.tri_vert_3/width]
+            else:
+                source = [node.from2d(donor.min_x, donor.min_y),
+                          node.from2d(donor.min_x, donor.max_y),
+                          node.from2d(donor.max_x, donor.max_y),
+                          node.from2d(donor.max_x, donor.min_y)]
+            return [(source[i] - source[(i+1)%len(source)]).length
+                    for i in range(len(source))]
+
+        inputs = {'Vertices Donor': [[(x,y,z+.13*i) for i,(x,y,z) in enumerate(DONOR)]],
+                  'W_Coef': [[.8,1.3,.8]], 'PolyRotation': [[1,2,0]],
+                  'Z_Coef': [[.5,1.1,2.0]]}
+        for mode in (None, 4, 5, 6, 10):
+            settings = dict(implementation='NumPy', output_numpy=True, z_scale='AUTO')
+            if mode is not None:
+                settings['mask_mode'] = 'TRANSFORM'
+                inputs['PolyMask'] = [[mode]]
+            with patch.object(module.SvAdaptivePolygonsNodeMk3, 'donor_source_lengths', uncached):
+                expected = self.run_node(inputs, **settings)
+            actual = self.run_node(inputs, **settings)
+            for x,y in zip(actual['Vertices'],expected['Vertices']):
+                np.testing.assert_array_equal(x,y)
+            for name in OUTPUTS[1:]:
+                self.assertEqual(actual[name],expected[name])
+
+    def test_auto_z_scale_source_cache_is_bounded(self):
+        from mathutils import Vector
+        from sverchok.nodes.modifier_make.adaptive_polygons_mk3 import DonorData
+        node = self.tree.nodes.new('SvAdaptivePolygonsNodeMk3')
+        donor = DonorData()
+        donor.tri_vert_1, donor.tri_vert_2, donor.tri_vert_3 = map(Vector, DONOR[:3])
+        first = node.donor_source_lengths(donor, 'TRI', 1.)
+        self.assertIs(first, node.donor_source_lengths(donor, 'TRI', 1.))
+        for width in range(2, 20):
+            node.donor_source_lengths(donor, 'TRI', float(width))
+        self.assertLessEqual(len(donor.source_lengths), 8)
