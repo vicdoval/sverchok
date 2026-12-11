@@ -10,3 +10,11 @@ stores: verts/edges/polygons/material indices/matrix associated with **one objec
 
 the development thread is a good place to start understanding the node, then the code.
 https://github.com/nortikin/sverchok/issues/1033
+Mesh output
+-----------
+
+Choose Geometry Output in the N-panel to expose Mesh or Both. Mesh
+references the existing captured local-coordinate vertices, edges and
+polygons. MaterialIdx and Matrix remain separate outputs; the object's
+world transform is not applied to the Mesh coordinates. The stored JSON
+geometry format is unchanged.
