@@ -8,6 +8,9 @@
 from math import sqrt
 from types import SimpleNamespace
 from sverchok.utils.pulga_spatial_relations import SpatialPairQuery, VerletPairCache
+from sverchok.utils.pulga_bounded_relations import BoundedRelations
+
+_BOUNDED_RELATION_MIN_PARTICLES = 2048
 import warnings
 
 import numpy as np
@@ -945,6 +948,10 @@ class SvCollisionForce():
         return True
 
     def add_brute_force(self, ps):
+        bounded=getattr(ps,'_bounded_relations',None)
+        if bounded is not None:
+            bounded.collision(ps,self)
+            return
         rel=ps.relations
         if self._try_accumulate(ps,rel.indexes,rel.normal_v,rel.dist,rel.sum_rad,rel.mask,True):
             return
@@ -1061,6 +1068,10 @@ class SvAttractionForce():
         return True
 
     def add_brute_force(self, ps):
+        bounded=getattr(ps,'_bounded_relations',None)
+        if bounded is not None:
+            bounded.attraction(ps,self)
+            return
         relations = ps.relations
         mask = relations.dist < self.max_distance
         if self.stop_on_collide:
@@ -1192,6 +1203,10 @@ class SvAlignForce():
         return True
 
     def add_brute_force(self, ps):
+        bounded=getattr(ps,'_bounded_relations',None)
+        if bounded is not None:
+            bounded.align(ps,self)
+            return
         relations = ps.relations
         mask = relations.dist < self.max_distance
         id0 = relations.indexes[mask, 0]
@@ -1282,6 +1297,9 @@ class SvFitForce():
         touch = self._touch_mask
         touch.fill(False)
         touch[pairs.reshape(-1)] = True
+        self._apply_touch_mask(ps,touch)
+
+    def _apply_touch_mask(self,ps,touch):
         free = ~touch
         grow_un, grow_tou = ((self.f_magnitude, self.f_magnitude)
                              if self.uniform_magnitude
@@ -1295,6 +1313,11 @@ class SvFitForce():
         ps.rads = np.clip(ps.rads, self.min_radius, self.max_radius)
 
     def add_brute_force(self, ps):
+        bounded=getattr(ps,'_bounded_relations',None)
+        if bounded is not None:
+            bounded.contacts(self._touch_mask)
+            self._apply_touch_mask(ps,self._touch_mask)
+            return
         self._apply_contacts(ps, ps.relations.index_inter)
 
     def add_kdt(self, ps):
@@ -1328,6 +1351,10 @@ class SvFitForceMk2(SvFitForce):
         # Relations are prepared before forces run. Later Attraction forces
         # must see the new masses in both Brute Force and Kd-tree modes.
         if 'mass_product' in ps.relations.needed:
+            bounded=getattr(ps,'_bounded_relations',None)
+            if bounded is not None:
+                bounded.mass=ps.mass.copy()
+                return
             first, second = ps.relations.indexes.T
             ps.relations.mass_product = ps.mass[first] * ps.mass[second]
 
@@ -2332,6 +2359,7 @@ class PulgaSystem():
         self.relations = lambda: None
         self.relations.needed = {}
         self._verlet_pairs = VerletPairCache()
+        self._bounded_relations = None
         for force in self.forces:
             if hasattr(force, 'pin_force'):
                 self.pinned = True
@@ -2351,6 +2379,18 @@ class PulgaSystem():
 
 
     def relations_setup(self):
+        # Only known exhaustive force combinations may bypass the shared
+        # quadratic arrays; external/custom and mixed engines keep the reference.
+        supported=(SvCollisionForce,SvFitForce,SvFitForceMk2,SvAlignForce,SvAttractionForce)
+        if (self.v_len>=_BOUNDED_RELATION_MIN_PARTICLES
+                and 'indexes' in self.relations.needed
+                and self.verts.shape==(self.v_len,3) and self.verts.dtype==np.float64
+                and self.rads.shape==(self.v_len,) and self.mass.shape==(self.v_len,)
+                and all(type(force) in supported and not force.use_kdtree
+                        and not force.use_spatial for force in self.forces)):
+            self._bounded_relations=BoundedRelations(self)
+            return
+        self._bounded_relations=None
         if 'indexes' in self.relations.needed:
             self.relations.indexes = cross_indices3(self.v_len)
         if 'cross_matrix' in self.relations.needed:
@@ -2362,6 +2402,9 @@ class PulgaSystem():
                 self.relations.mass_product = self.mass[self.relations.indexes[:, 0]] * self.mass[self.relations.indexes[:, 1]]
 
     def relations_update(self):
+        if self._bounded_relations is not None:
+            self._bounded_relations.snapshot(self)
+            return
         if 'max_radius' in self.relations.needed:
             self.relations.max_radius = np.amax(self.rads)
         if 'kd_tree' in self.relations.needed:
