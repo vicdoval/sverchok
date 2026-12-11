@@ -78,3 +78,25 @@ def map_patch_batch(weights, corners, donor_heights, z_scale=1.0, z_offset=0.0,
         else:
             result += face_normals[begin:end, None, :] * heights[:, :, None]
     return out
+
+
+def auto_z_scale_batch(corners, source_lengths):
+    """Geometric mean of valid cyclic edge ratios for each recipient patch.
+
+    Calculate destination edge lengths in float32, as Mathutils does.
+    Ratios and their product use float64. Ignore edges of length <= 1e-6
+    in either domain, and return zero when no valid edges remain.
+    """
+    corners = np.asarray(corners, dtype=np.float32)
+    source = np.asarray(source_lengths, dtype=np.float64)
+    if corners.ndim != 3 or corners.shape[1:] != (len(source), 3):
+        raise ValueError("Incompatible automatic Z scale inputs")
+    delta = corners - np.roll(corners, -1, axis=1)
+    destination = np.linalg.norm(delta, axis=2).astype(np.float64)
+    valid = (source > 1e-6) & (destination > 1e-6)
+    ratios = np.ones_like(destination)
+    np.divide(destination, source, out=ratios, where=valid)
+    count = valid.sum(axis=1)
+    exponent = np.zeros(len(corners), dtype=np.float64)
+    np.divide(1., count, out=exponent, where=count > 0)
+    return np.where(count > 0, np.prod(ratios, axis=1)**exponent, 0.)
