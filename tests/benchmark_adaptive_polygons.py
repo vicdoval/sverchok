@@ -94,6 +94,8 @@ def parse_args(argv):
     p.add_argument('--join', action=argparse.BooleanOptionalAction, default=True)
     p.add_argument('--weld', action='store_true')
     p.add_argument('--output-numpy', action='store_true')
+    p.add_argument('--output-numpy-topology', action='store_true')
+    p.add_argument('--profile', action='store_true', help='record a separate cProfile evaluation after timings')
     p.add_argument('--outputs', choices=['vertices', 'mesh', 'all'], default='mesh')
     p.add_argument('--vary-width', action='store_true', help='cycle eight width coefficients')
     p.add_argument('--vary-rotation', action='store_true', help='cycle four donor rotations')
@@ -133,6 +135,7 @@ def run(args):
         node.join = args.join
         node.remove_doubles = args.weld
         node.output_numpy = args.output_numpy
+        node.output_numpy_topology = args.output_numpy_topology
         node.normal_mode = args.normal_mode
         node.normal_interp_mode = args.normal_interp
         node.use_shell_factor = args.shell_factor
@@ -185,6 +188,20 @@ def run(args):
                   'median_seconds': statistics.median(timings), 'min_seconds': min(timings),
                   'max_seconds': max(timings), 'peak_rss_before_bytes': rss_before,
                   'peak_rss_after_bytes': rss_after, 'geometry': geometry}
+        if args.profile:
+            import cProfile
+            import pstats
+            profiler = cProfile.Profile()
+            profiler.runcall(node.process)
+            stats = pstats.Stats(profiler)
+            functions = []
+            for (file, line, name), (primitive, calls, own, cumulative, _) in stats.stats.items():
+                functions.append({'file': file, 'line': line, 'name': name,
+                                  'calls': calls, 'primitive_calls': primitive,
+                                  'own_seconds': own, 'cumulative_seconds': cumulative})
+            result['profile'] = {'total_seconds': stats.total_tt,
+                                 'top_own': sorted(functions, key=lambda x: -x['own_seconds'])[:40],
+                                 'top_cumulative': sorted(functions, key=lambda x: -x['cumulative_seconds'])[:40]}
         if args.json:
             args.json.parent.mkdir(parents=True, exist_ok=True)
             args.json.write_text(json.dumps(result, indent=2, allow_nan=False) + '\n', encoding='utf-8')
