@@ -806,6 +806,7 @@
         - color_category: Viz
         - SvViewerDrawMk4
         - SvViewerDrawMk5
+        - SvMeshDrawNode
         - SvCurveViewerDrawNode
         - SvSurfaceViewerDrawNode
         - SvSolidViewerNode
