@@ -1488,13 +1488,11 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
             output = OutputData(self, len(faces_recpt))
 
             face_geometry = bm.faces if bm is not None else range(len(faces_recpt))
-            # Conservative first route: one donor, direct patches only.
-            # Skip/As Is contribute their actual counts, and subpatch modes
-            # continue through the existing bounded queue and concatenate.
+            # Count exact output sizes without consuming any list-match
+            # iterators. Every subpatch transform emits one patch per side,
+            # including both branches of the automatic frame modes.
             if (self.join and self.output_numpy and single_donor and
-                    len(face_geometry) == len(faces_recpt) and
-                    len(verts_donor[0]) and
-                    len(faces_recpt) * len(verts_donor[0]) >= DIRECT_BUFFER_MIN_VERTICES):
+                    len(face_geometry) == len(faces_recpt) and len(verts_donor[0])):
                 donor_count = len(verts_donor[0])
                 total = 0
                 mapped = False
@@ -1504,12 +1502,27 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
                         continue
                     if mode == 'ASIS':
                         total += len(face)
-                    elif mode in ('TRI', 'QUAD') and output.use_array_backend(mode, donor_count):
-                        total += donor_count
-                        mapped = True
+                        continue
+                    if mode in ('TRI', 'QUAD'):
+                        backends = (mode,)
+                        count = 1
+                    elif mode in ('FAN', 'FRAME_TRI', 'SUB_QUADS_TRI'):
+                        backends = ('TRI',)
+                        count = len(face)
+                    elif mode in ('FRAME', 'SUB_QUADS', 'FAN_QUAD', 'FRAME_QUADS'):
+                        backends = ('QUAD',)
+                        count = len(face)
+                    elif mode == 'FRAME_FAN':
+                        backends = ('TRI', 'QUAD')
+                        count = len(face)
                     else:
                         mapped = False
                         break
+                    if not all(output.use_array_backend(kind, donor_count) for kind in backends):
+                        mapped = False
+                        break
+                    total += count * donor_count
+                    mapped = True
                 if mapped and total >= DIRECT_BUFFER_MIN_VERTICES:
                     output.allocate_joined_buffer(total)
             face_data = zip(faces_recpt, face_geometry, frame_widths, verts_donor_m, edges_donor_m, faces_donor_m, face_data_m, z_coefs, z_offsets, z_rotations, w_coefs, face_rots, mask, normal_mode)
