@@ -1,0 +1,120 @@
+name: Adaptive Polygons subpatch dispatch benchmarks
+
+on:
+  pull_request:
+    branches: [ master ]
+    paths:
+      - 'tests/benchmark_adaptive_polygons*.py'
+      - '.github/workflows/adaptive-polygons-subpatch-dispatch.yml'
+      - 'nodes/modifier_make/adaptive_polygons_mk3.py'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'perf/adaptive-polygons-')
+    timeout-minutes: 30
+    env:
+      blender_version: "4.5.10"
+      major_blender_version: "4.5"
+      python_version: "3.11"
+
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Set up Python ${{env.python_version}}
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{env.python_version}}
+    - name: Cache
+      uses: actions/cache@v4
+      with:
+        path: ./installation
+        key: blender-${{ env.blender_version }}-${{ hashFiles('.github/workflows/test-sverchok.yml') }}
+    - name: Install and Cache APT Packages
+      uses: awalsh128/cache-apt-pkgs-action@v1
+      with:
+        packages: libxfixes3
+        version: 1.0
+    - name: Install Blender
+      run: |
+        # echo "starting run"
+        BLENDER_VERSION=${{env.blender_version}}
+        MAJOR_BLENDER_VERSION=${{env.major_blender_version}}
+        BLENDER_URL=https://ftp.nluug.nl/pub/graphics/blender/release/Blender4.5/blender-4.5.10-linux-x64.tar.xz
+        ADDONS_DIR=scripts/addons_core
+        SVERCHOK_DIR=$ADDONS_DIR/sverchok
+        BLENDER_TAR=$(basename $BLENDER_URL)
+        BLENDER_DIR=$(basename $BLENDER_URL .tar.xz)
+        RELEASE=blender4510_LTS
+
+        if [ ! -f installation/blender/blender ]
+        then
+            mkdir -p installation
+            cd installation
+
+            # not verbose, but not quiet.
+            wget -nv $BLENDER_URL
+
+            # unpack this tar to a known name
+            mkdir $RELEASE
+            tar xf $BLENDER_TAR -C $RELEASE --strip-components 1
+
+            rm $BLENDER_TAR
+            mv $RELEASE blender
+
+            pushd blender/
+            PYTHON=${MAJOR_BLENDER_VERSION}/python/bin/python${{env.python_version}}
+            $PYTHON -m ensurepip
+            $PYTHON -m pip install --upgrade pip setuptools wheel
+            $PYTHON -m pip install --upgrade 'numpy<2.3' 'scipy<1.17' 'numba==0.61.2' geomdl scikit-image
+            popd
+
+            cd ..
+        fi
+
+        mkdir -p ${PWD}/installation/blender/${MAJOR_BLENDER_VERSION}/${ADDONS_DIR}
+        ln -s ${PWD} ${PWD}/installation/blender/${MAJOR_BLENDER_VERSION}/${SVERCHOK_DIR}
+        mkdir -p ~/.config/blender/${MAJOR_BLENDER_VERSION}/config/
+        ln -s ${PWD}/tests/references/userpref.blend ~/.config/blender/${MAJOR_BLENDER_VERSION}/config/
+        
+    - name: Compare subpatch preparation before and after vectorization
+      env:
+        NUMBA_NUM_THREADS: '4'
+        OPENBLAS_NUM_THREADS: '1'
+        OMP_NUM_THREADS: '4'
+        BASELINE: 124bae64479c404df43cc77225268e5b3b5e44e0
+      run: |
+        set -eu
+        mkdir -p benchmark-results
+        ROOT="$PWD"
+        BLENDER="$ROOT/installation/blender/blender-softwaregl"
+        ADDON="$ROOT/installation/blender/4.5/scripts/addons_core/sverchok"
+        git worktree add --detach "$RUNNER_TEMP/sverchok-pre-subpatch" "$BASELINE"
+        trap 'ln -sfn "$ROOT" "$ADDON"; git worktree remove --force "$RUNNER_TEMP/sverchok-pre-subpatch"' EXIT
+        for revision in baseline optimized; do
+          if [ "$revision" = baseline ]; then
+            ln -sfn "$RUNNER_TEMP/sverchok-pre-subpatch" "$ADDON"
+            label="$BASELINE"
+          else
+            ln -sfn "$ROOT" "$ADDON"
+            label="$GITHUB_SHA"
+          fi
+          for transform in FAN FRAME SUB_QUADS; do
+            for spec in '50 1 QUAD' '40 4 MIXED'; do
+              read -r grid donor topology <<< "$spec"
+              "$BLENDER" -b --factory-startup --python-exit-code 1 --python "$ROOT/tests/benchmark_adaptive_polygons.py" -- \
+                --backend NumPy --transform "$transform" --grid "$grid" --donor-grid "$donor" --topology "$topology" \
+                --join --output-numpy --output-numpy-topology --repeats 3 --label "$label" \
+                --json "benchmark-results/${revision}_${transform}_${grid}_${donor}_${topology}.json"
+            done
+          done
+        done
+    - name: Upload benchmark results
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: adaptive-polygons-subpatch-benchmarks
+        path: benchmark-results/
+        retention-days: 30
