@@ -51,14 +51,12 @@ from sverchok.ui.sv_icons import custom_icon
 from sverchok.ui.utils import enum_split
 from sverchok.utils.sv_bmesh_utils import bmesh_from_pydata, remove_doubles
 from sverchok.utils.geom import diameter, LineEquation2D, center
-from sverchok.utils.math import np_normalize_vectors
 from numpy import concatenate as np_concatenate, ndarray
 from sverchok.utils.nodes_mixins.sockets_config import ModifierNode
 from sverchok.utils.mesh.adaptive_polygons import triangle_weights, quad_weights, map_patch
 from sverchok.utils.mesh.adaptive_polygons_batch import map_patch_batch, auto_z_scale_batch
 from sverchok.utils.mesh.adaptive_polygons_topology import join_topology, topology_array
 from sverchok.utils.mesh.adaptive_polygons_recipient import prepare_recipient_faces, prepare_vertex_normals
-from sverchok.utils.mesh.adaptive_polygons_subpatches import subpatch_corners
 # "coauthor": "Alessandro Zomparelli (sketchesofcode)"
 
 cos_pi_6 = cos(pi/6)
@@ -72,7 +70,7 @@ def join(vertices, edges, faces, output_numpy=False, numpy_topology=False,
          joined_buffer=None):
     """Join independent topology domains, with dense arrays only on request."""
     counts = [len(v) for v in vertices]
-    joined_edges = join_topology(edges, counts, numpy_topology) if edges else []
+    joined_edges = join_topology(edges, counts, numpy_topology, legacy_edges=True) if edges else []
     joined_faces = join_topology(faces, counts, numpy_topology) if faces else []
     if joined_buffer is not None:
         joined_vertices = joined_buffer
