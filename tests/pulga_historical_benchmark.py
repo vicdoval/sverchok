@@ -19,13 +19,19 @@ def measure():
     import sverchok
     if Path(sverchok.__file__).resolve().parent != checkout:
         raise RuntimeError(f'Wrong Sverchok checkout: {sverchok.__file__}')
-    import addon_utils
-    addon_utils.enable('sverchok',default_set=True)
+    # The numerical fixtures do not use registered Blender nodes. Importing
+    # and subsequently enabling Sverchok triggers a second module reload,
+    # producing unrelated RNA registration warnings. Import the cores only.
     import numpy as np
     from sverchok import dependencies
     if dependencies.numba is None or dependencies.scipy is None:
         raise RuntimeError('Historical comparison requires SciPy and Numba')
     dependencies.numba.set_num_threads(min(4,dependencies.numba.get_num_threads()))
+    from sverchok.utils import pulga_physics_core as lite, pulga_physics_modular_core as core
+    for module in (lite,core):
+        if not Path(module.__file__).resolve().is_relative_to(checkout):
+            raise RuntimeError(f'Mixed checkout: {module.__file__}')
+    print(f'PULGA benchmark checkout={checkout} numpy={np.__version__} scipy={dependencies.scipy.__version__} numba={dependencies.numba.__version__}',flush=True)
     fixtures=runpy.run_path(str(Path(__file__).with_name('pulga_simulation_benchmark_tests.py')))
     cases=[
         ('net-1024',lambda:fixtures['net'](32,True),120),
