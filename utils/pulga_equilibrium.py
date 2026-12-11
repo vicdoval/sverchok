@@ -182,9 +182,9 @@ class _SparseTangent:
         shape = (len(first), 3, 3)
         rows = np.concatenate([np.broadcast_to(i[:, :, None], shape).ravel() for i in (a, b, a, b)])
         cols = np.concatenate([np.broadcast_to(i[:, None, :], shape).ravel() for i in (a, b, b, a)])
-        self.keep = (rows >= 0) & (cols >= 0)
+        keep = (rows >= 0) & (cols >= 0)
         self.size = len(free)
-        rows, cols = rows[self.keep], cols[self.keep]
+        rows, cols = rows[keep], cols[keep]
         # Sort structural entries once, in CSC order. Each original block
         # component maps to exactly one slot; repeated springs and shared
         # endpoints are reduced without sorting on each Newton iteration.
@@ -196,17 +196,24 @@ class _SparseTangent:
             starts[1:] = (sr[1:] != sr[:-1]) | (sc[1:] != sc[:-1])
         self.slots = np.empty(len(order), dtype=np.intp)
         self.slots[order] = np.cumsum(starts, dtype=np.intp) - 1
-        self.indices = sr[starts].copy()
+        # Use the same index width SciPy needs for this matrix. Keep the
+        # bincount slots native-width to avoid an implicit cast each step.
+        index_dtype = np.int32 if max(self.size, int(np.count_nonzero(starts))) <= np.iinfo(np.int32).max else np.int64
+        self.indices = sr[starts].astype(index_dtype,copy=False)
         counts = np.bincount(sc[starts], minlength=self.size)
-        self.indptr = np.r_[0, np.cumsum(counts, dtype=np.intp)]
+        self.indptr = np.r_[0, np.cumsum(counts, dtype=np.intp)].astype(index_dtype,copy=False)
         # Avoid storing the four complete signed copies of all edge blocks.
-        raw = np.flatnonzero(self.keep)
+        raw = np.flatnonzero(keep)
         block_size = len(first)*9
-        self.source = raw % block_size if block_size else raw
-        self.sign = np.where(raw < 2*block_size, 1., -1.)
+        source_dtype = np.int32 if block_size <= np.iinfo(np.int32).max else np.int64
+        self.source = (raw % block_size if block_size else raw).astype(source_dtype,copy=False)
+        # raw is ordered: all positive diagonal blocks precede the negative
+        # off-diagonal blocks. Store one split instead of an array of signs.
+        self.positive_count = int(np.searchsorted(raw,2*block_size))
 
     def assemble(self, blocks):
-        values = blocks.ravel()[self.source] * self.sign
+        values = blocks.ravel()[self.source].astype(np.float64,copy=False)
+        values[self.positive_count:] *= -1.
         data = np.bincount(self.slots, weights=values, minlength=len(self.indices))
         # eliminate_zeros mutates the sparse structure: copy the template
         # indices so a slack spring or cancellation cannot corrupt future steps.
