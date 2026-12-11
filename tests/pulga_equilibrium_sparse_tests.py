@@ -84,3 +84,47 @@ class EquilibriumSparseTests(unittest.TestCase):
                     t=perf_counter();run();samples.append(perf_counter()-t)
                 times.append(float(np.median(samples)))
             print(f'PULGA equilibrium CSC vertices={count} edges={len(first)} setup={setup:.6f}s coo={times[0]:.6f}s csc={times[1]:.6f}s speedup={times[0]/times[1]:.3f}x')
+
+
+    def test_compact_mapping_memory_and_assembly(self):
+        rng=np.random.default_rng(44)
+        for n in (32,100):
+            count=n*n
+            first=np.arange(count-1,dtype=np.intp)
+            second=first+1
+            first=np.r_[first,np.arange(count-n)]
+            second=np.r_[second,np.arange(count-n)+n]
+            free=np.arange(3,3*count)
+            tangent=eq._SparseTangent(count,free,first,second)
+            arrays=(tangent.source,tangent.slots,tangent.indices,tangent.indptr)
+            actual_bytes=sum(a.nbytes for a in arrays)
+            legacy_bytes=(len(first)*36 + 8*(3*len(tangent.source)
+                           +len(tangent.indices)+len(tangent.indptr)))
+            self.assertLess(actual_bytes,legacy_bytes*.7)
+            self.assertEqual(tangent.indices.dtype,np.int32)
+            self.assertEqual(tangent.indptr.dtype,np.int32)
+            self.assertEqual(tangent.source.dtype,np.int32)
+            blocks=rng.normal(size=(len(first),3,3))
+            original=blocks.copy()
+            sign=np.ones(len(tangent.source))
+            sign[tangent.positive_count:]=-1.
+            from scipy.sparse import csc_matrix
+            source=tangent.source.astype(np.intp)
+            indices=tangent.indices.astype(np.intp)
+            indptr=tangent.indptr.astype(np.intp)
+            def old():
+                data=np.bincount(tangent.slots,weights=blocks.ravel()[source]*sign,
+                                 minlength=len(indices))
+                return csc_matrix((data,indices.copy(),indptr.copy()),
+                                  shape=(tangent.size,tangent.size))
+            def new():
+                return tangent.assemble(blocks)
+            np.testing.assert_array_equal(old().data,new().data)
+            np.testing.assert_array_equal(blocks,original)
+            timings=[]
+            for run in (old,new):
+                samples=[]
+                for _ in range(7):
+                    t=perf_counter();run();samples.append(perf_counter()-t)
+                timings.append(float(np.median(samples)))
+            print(f'PULGA equilibrium compact vertices={count} old_bytes={legacy_bytes} new_bytes={actual_bytes} old={timings[0]:.6f}s new={timings[1]:.6f}s speedup={timings[0]/timings[1]:.3f}x')
