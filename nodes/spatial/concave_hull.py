@@ -8,12 +8,13 @@
 import bpy
 from bpy.props import FloatProperty, StringProperty, BoolProperty, EnumProperty, IntProperty
 
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_output_mode_property
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode, ensure_nesting_level, zip_long_repeat, get_data_nesting_level
 from sverchok.utils.alpha_shape import alpha_shape
 
 
-class SvConcaveHullNode(SverchCustomTreeNode, bpy.types.Node):
+class SvConcaveHullNode(SvMeshTransportMixin, SverchCustomTreeNode, bpy.types.Node):
     """
     Triggers: Concave Hull / Alpha Shape
     Tooltip: Calculate concave hull of a set of points by use of Alpha Shape algorithm
@@ -47,6 +48,9 @@ class SvConcaveHullNode(SverchCustomTreeNode, bpy.types.Node):
     def draw_buttons(self, context, layout):
         layout.prop(self, "normals")
 
+    mesh_component_outputs = ('Vertices', 'Edges', 'Faces')
+    mesh_output_mode: mesh_output_mode_property()
+
     def sv_init(self, context):
         self.inputs.new('SvVerticesSocket', "Vertices")
         self.inputs.new('SvStringsSocket', "Alpha").prop_name = 'alpha'
@@ -54,6 +58,10 @@ class SvConcaveHullNode(SverchCustomTreeNode, bpy.types.Node):
         self.outputs.new('SvVerticesSocket', "Vertices")
         self.outputs.new('SvStringsSocket', "Edges")
         self.outputs.new('SvStringsSocket', "Faces")
+        self.init_mesh_output()
+
+    def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
 
     def process(self):
         if not any(socket.is_linked for socket in self.outputs):
@@ -93,9 +101,7 @@ class SvConcaveHullNode(SverchCustomTreeNode, bpy.types.Node):
                 edges_out.extend(edges_item)
                 faces_out.extend(faces_item)
 
-        self.outputs['Vertices'].sv_set(verts_out)
-        self.outputs['Edges'].sv_set(edges_out)
-        self.outputs['Faces'].sv_set(faces_out)
+        self.publish_geometry(verts_out, edges_out, faces_out)
 
 
 def register():

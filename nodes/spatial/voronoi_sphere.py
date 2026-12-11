@@ -5,6 +5,7 @@ import bpy
 from bpy.props import FloatProperty
 import bmesh
 
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_output_mode_property
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode, zip_long_repeat
 from sverchok.utils.math import project_to_sphere
@@ -15,7 +16,7 @@ if scipy is not None:
     from scipy.spatial import SphericalVoronoi
 
 
-class SvExVoronoiSphereNode(SverchCustomTreeNode, bpy.types.Node):
+class SvExVoronoiSphereNode(SvMeshTransportMixin, SverchCustomTreeNode, bpy.types.Node):
     """
     Triggers: Voronoi Sphere
     Tooltip: Generate Voronoi diagram on the surface of the sphere
@@ -28,6 +29,9 @@ class SvExVoronoiSphereNode(SverchCustomTreeNode, bpy.types.Node):
 
     radius: FloatProperty(name="Radius", default=1.0, min=0.0, description="The sphere radius", update=updateNode)
 
+    mesh_component_outputs = ('Vertices', 'Edges', 'Faces')
+    mesh_output_mode: mesh_output_mode_property()
+
     def sv_init(self, context):
         self.inputs.new('SvVerticesSocket', "Vertices")
         d = self.inputs.new('SvVerticesSocket', "Center")
@@ -38,6 +42,10 @@ class SvExVoronoiSphereNode(SverchCustomTreeNode, bpy.types.Node):
         self.outputs.new('SvVerticesSocket', "Vertices")
         self.outputs.new('SvStringsSocket', "Edges")
         self.outputs.new('SvStringsSocket', "Faces")
+        self.init_mesh_output()
+
+    def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
 
     def process(self):
         if not any(socket.is_linked for socket in self.outputs):
@@ -73,9 +81,7 @@ class SvExVoronoiSphereNode(SverchCustomTreeNode, bpy.types.Node):
             edges_out.append(new_edges)
             faces_out.append(new_faces)
 
-        self.outputs['Vertices'].sv_set(verts_out)
-        self.outputs['Edges'].sv_set(edges_out)
-        self.outputs['Faces'].sv_set(faces_out)
+        self.publish_geometry(verts_out, edges_out, faces_out)
 
 
 def register():
