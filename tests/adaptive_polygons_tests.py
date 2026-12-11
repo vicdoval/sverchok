@@ -218,3 +218,20 @@ class AdaptivePolygonsTests(SverchokTestCase):
         self.assertIsInstance(result['Edges'][0], np.ndarray)
         self.assertIsInstance(result['Polygons'][0], list)
         self.assertEqual([len(f) for f in result['Polygons'][0]], [4,3,4])
+
+    def test_auto_batches_many_small_donors(self):
+        from unittest.mock import patch
+        from sverchok.nodes.modifier_make import adaptive_polygons_mk3 as module
+        verts, faces = [], []
+        for i in range(100):
+            base = len(verts)
+            verts.extend([(i*2,0,0),(i*2+1,0,0),(i*2+1,1,0),(i*2,1,0)])
+            faces.append([base,base+1,base+2,base+3])
+        inputs = {'Vertices Recipient': [verts], 'Polygons Recipient': [faces]}
+        with patch.object(module, 'map_patch_batch', wraps=module.map_patch_batch) as batch:
+            result = self.run_node(inputs, implementation='Auto', output_numpy=True)
+            self.assertTrue(batch.called)
+        expected = self.run_node(inputs, implementation='NumPy', output_numpy=True)
+        for a,b in zip(result['Vertices'],expected['Vertices']):
+            np.testing.assert_allclose(a,b)
+        self.assertEqual(result['FaceRecptIdx'], expected['FaceRecptIdx'])
