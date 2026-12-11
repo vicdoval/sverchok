@@ -58,6 +58,7 @@ from sverchok.utils.mesh.adaptive_polygons import triangle_weights, quad_weights
 from sverchok.utils.mesh.adaptive_polygons_batch import map_patch_batch
 from sverchok.utils.mesh.adaptive_polygons_topology import join_topology, topology_array
 from sverchok.utils.mesh.adaptive_polygons_recipient import prepare_dense_faces
+from sverchok.utils.mesh.adaptive_polygons_subpatches import subpatch_corners
 # "coauthor": "Alessandro Zomparelli (sketchesofcode)"
 
 cos_pi_6 = cos(pi/6)
@@ -1180,7 +1181,40 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
             donor.tri_vert_2 = self.from2d(1, 0)
             donor.tri_vert_3 = self.from2d(0, 1)
 
+    def queue_subpatches(self, mode, sub_map_mode, output, face, donor,
+                         z_coef, z_offset, w_coef, face_rot):
+        # Automatic Z scaling still uses per-subpatch Mathutils lengths.
+        if self.z_scale == 'AUTO' or not output.use_array_backend(sub_map_mode, len(donor.verts_v)):
+            return False
+        if sub_map_mode == 'TRI' and donor.tri_vert_1 is None:
+            donor.tri_vert_1, donor.tri_vert_2, donor.tri_vert_3 = self.bounding_triangle(donor.verts_v)
+        corners = subpatch_corners(face.vertices_co, face.center, mode, face.frame_width)
+        normals = None
+        if face.normal_mode:
+            vertex_normals = np_array(face.vertices_normal, dtype=np_float64)
+            if (mode == 'FRAME') != self.use_shell_factor:
+                normal_center = vertex_normals.mean(axis=0)
+            else:
+                normal_center = face.normal
+            normals = subpatch_corners(vertex_normals, normal_center, mode, face.frame_width)
+        indexes = rotate_list(self.tri_vert_idxs if sub_map_mode == 'TRI' else self.quad_vert_idxs,
+                              face_rot)
+        corners = corners[:, indexes]
+        if normals is not None:
+            normals = normals[:, indexes]
+        weights = donor.interpolation_weights(sub_map_mode, self.get_other_axes(), w_coef)
+        heights = donor.raw_verts_np[:, self.normal_axis_idx()]
+        face_normal = tuple(face.normal)
+        for i, patch in enumerate(corners):
+            output.queue_patch(weights, patch, heights, z_coef, z_offset,
+                               None if normals is None else normals[i], face_normal)
+            output.set_topology_data(donor, face.index)
+        return True
+
     def process_as_fan(self, sub_map_mode, output, recpt_face_data, donor, z_coef, z_offset, angle, w_coef, face_rot):
+        if self.queue_subpatches('FAN', sub_map_mode, output, recpt_face_data, donor,
+                                  z_coef, z_offset, w_coef, face_rot):
+            return
         n = len(recpt_face_data.vertices_co)
         tri_faces = [(recpt_face_data.vertices_co[i],
                       recpt_face_data.vertices_co[i+1],
@@ -1208,6 +1242,9 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
             self._process_face(sub_map_mode, output, sub_recpt, donor, z_coef, z_offset, angle, w_coef, face_rot)
 
     def process_as_sub_quads(self, sub_map_mode, output, recpt_face_data, donor, z_coef, z_offset, angle, w_coef, face_rot):
+        if self.queue_subpatches('SUB_QUADS', sub_map_mode, output, recpt_face_data, donor,
+                                  z_coef, z_offset, w_coef, face_rot):
+            return
         n = len(recpt_face_data.vertices_co)
         quad_faces = [(recpt_face_data.vertices_co[i],
                       (recpt_face_data.vertices_co[(i+1)%n] + recpt_face_data.vertices_co[i])/2,
@@ -1233,6 +1270,9 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
             self._process_face(sub_map_mode, output, sub_recpt, donor, z_coef, z_offset, angle, w_coef, face_rot)
 
     def process_as_frame_quads(self, sub_map_mode, output, recpt_face_data, donor, z_coef, z_offset, angle, w_coef, face_rot):
+        if self.queue_subpatches('FRAME', sub_map_mode, output, recpt_face_data, donor,
+                                  z_coef, z_offset, w_coef, face_rot):
+            return
         sides_n = len(recpt_face_data.vertices_co)
         inner_verts = [vert.lerp(recpt_face_data.center, recpt_face_data.frame_width)
                        for vert in recpt_face_data.vertices_co]
