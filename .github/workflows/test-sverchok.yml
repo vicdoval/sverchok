@@ -89,6 +89,37 @@ jobs:
           ./installation/blender/blender-softwaregl
         PULGA_REQUIRE_NUMBA: '1'
 
+    - name: Pulga historical benchmark (fixed pre-integration baseline)
+      if: github.event.pull_request.head.ref == 'test/pulga-historical-benchmark' || github.event.pull_request.head.ref == 'integration/pulga-physics'
+      env:
+        PULGA_BASE_SHA: a5a37993533c635f194a28b90698b04f579ed659
+        OPENBLAS_NUM_THREADS: '1'
+        OMP_NUM_THREADS: '4'
+      run: |
+        set -euo pipefail
+        git fetch --depth=1 origin "$PULGA_BASE_SHA"
+        BASE_DIR="$RUNNER_TEMP/pulga-baseline/sverchok"
+        mkdir -p "$(dirname "$BASE_DIR")"
+        git worktree add --detach "$BASE_DIR" "$PULGA_BASE_SHA"
+        SCRIPT="$PWD/tests/pulga_historical_benchmark.py"
+        BLENDER="$PWD/installation/blender/blender-softwaregl"
+        PULGA_CHECKOUT="$BASE_DIR" PULGA_BASELINE=1 PULGA_BENCH_OUT="$RUNNER_TEMP/pulga-old.json" \
+          "$BLENDER" -b --factory-startup --python-exit-code 1 --python "$SCRIPT"
+        PULGA_CHECKOUT="$PWD" PULGA_BASELINE=0 PULGA_BENCH_OUT="$RUNNER_TEMP/pulga-new.json" \
+          "$BLENDER" -b --factory-startup --python-exit-code 1 --python "$SCRIPT"
+        ./installation/blender/4.5/python/bin/python3.11 "$SCRIPT" "$RUNNER_TEMP/pulga-old.json" "$RUNNER_TEMP/pulga-new.json"
+        git worktree remove --force "$BASE_DIR"
+
+    - name: Save historical benchmark
+      if: always() && (github.event.pull_request.head.ref == 'test/pulga-historical-benchmark' || github.event.pull_request.head.ref == 'integration/pulga-physics')
+      uses: actions/upload-artifact@v4
+      with:
+        name: pulga-historical-benchmark
+        path: |
+          ${{ runner.temp }}/pulga-old.json
+          ${{ runner.temp }}/pulga-new.json
+        if-no-files-found: ignore
+
     - name: Save logs
       uses: actions/upload-artifact@v4
       if: failure()
