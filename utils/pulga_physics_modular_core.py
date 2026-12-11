@@ -871,6 +871,28 @@ class SvRandomForce():
         ps.force_resultant += self.random_v
 
 
+def _collision_accumulate_loop(pairs,delta,dist,sum_rad,mask,magnitude,resultant,normalized):
+    """Preserve both ordered endpoint scatter passes of the NumPy reference."""
+    for endpoint in range(2):
+        for i in range(len(pairs)):
+            if not mask[i]:
+                continue
+            target=pairs[i,endpoint]
+            other=pairs[i,1-endpoint]
+            strength=magnitude[0 if len(magnitude)==1 else other]
+            extension=dist[i]-sum_rad[i]
+            denominator=np.minimum(1e4,np.maximum(1e-6,dist[i]))
+            for axis in range(3):
+                normal=delta[i,axis] if normalized else delta[i,axis]/denominator
+                value=(-normal if endpoint==0 else normal)*extension*strength
+                resultant[target,axis]+=value
+
+
+_collision_accumulate_numba=None
+if numba is not None and not numba.config.DISABLE_JIT:
+    _collision_accumulate_numba=numba.njit(cache=True,boundscheck=True,error_model="numpy")(_collision_accumulate_loop)
+
+
 class SvCollisionForce():
     def __init__(self, magnitude, use_kdtree=False, use_spatial=False):
 
@@ -889,6 +911,7 @@ class SvCollisionForce():
 
 
     def setup(self, ps):
+        self._collision_jit_failed=False
         ps.aware = True
         for need in self.needs:
             ps.relations.needed[need] = True
@@ -897,7 +920,34 @@ class SvCollisionForce():
         else:
             self.f_magnitude = numpy_fit_long_repeat([self.magnitude], ps.v_len)[0]
 
+    def _try_accumulate(self,ps,pairs,delta,dist,sum_rad,mask,normalized):
+        if (not getattr(ps,'use_numba_integration',False)
+                or _collision_accumulate_numba is None or self._collision_jit_failed
+                or len(pairs)<2048
+                or pairs.shape!=(len(mask),2) or pairs.dtype.kind not in "iu"
+                or delta.shape!=(len(pairs),3) or delta.dtype!=np.float64
+                or dist.shape!=(len(pairs),) or dist.dtype!=np.float64
+                or sum_rad.shape!=dist.shape or sum_rad.dtype!=np.float64
+                or mask.dtype!=np.bool_ or mask.ndim!=1
+                or self.f_magnitude.ndim!=1 or self.f_magnitude.size not in (1,ps.v_len)
+                or self.f_magnitude.dtype!=np.float64
+                or ps.force_resultant.shape!=(ps.v_len,3)
+                or ps.force_resultant.dtype!=np.float64 or not ps.force_resultant.flags.writeable
+                or any(np.may_share_memory(ps.force_resultant,a)
+                       for a in (delta,dist,sum_rad,mask,pairs,self.f_magnitude))):
+            return False
+        args=(pairs,delta,dist,sum_rad,mask,self.f_magnitude,ps.force_resultant,normalized)
+        signature=tuple(numba.typeof(value) for value in args)
+        if signature not in _collision_accumulate_numba.signatures and not _compile_numba(_collision_accumulate_numba,args):
+            self._collision_jit_failed=True
+            return False
+        _collision_accumulate_numba(*args)
+        return True
+
     def add_brute_force(self, ps):
+        rel=ps.relations
+        if self._try_accumulate(ps,rel.indexes,rel.normal_v,rel.dist,rel.sum_rad,rel.mask,True):
+            return
 
         id0 = ps.relations.index_inter[:, 0]
         id1 = ps.relations.index_inter[:, 1]
@@ -913,6 +963,9 @@ class SvCollisionForce():
     def add_kdt(self, ps):
         relations = ps.relations.spatial if self.use_spatial else ps.relations
         if len(relations.kd_indexes) > 0:
+            if self._try_accumulate(ps,relations.kd_indexes,relations.kd_dif_v,
+                                    relations.kd_dist,relations.kd_sum_rad,relations.kd_mask,False):
+                return
 
             id0 = relations.kd_indexes[:, 0]
             id1 = relations.kd_indexes[:, 1]
