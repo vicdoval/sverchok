@@ -21,6 +21,8 @@ import random
 import bpy
 from bpy.props import FloatProperty, IntProperty, BoolProperty
 
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_input_mode_property, mesh_output_mode_property
+from sverchok.utils.mesh.mesh_transport import iter_meshes
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode, match_long_repeat
 
@@ -37,7 +39,7 @@ def randomize(vertices, random_x, random_y, random_z, seed, output_numpy=False):
 
     return (np_verts + x_r) if output_numpy else (np_verts + x_r).tolist()
 
-class SvRandomizeVerticesNode(SverchCustomTreeNode, bpy.types.Node):
+class SvRandomizeVerticesNode(SvMeshTransportMixin, SverchCustomTreeNode, bpy.types.Node):
     """
     Triggers: Random Displacement
     Tooltip: Randomize input vertices locations.
@@ -69,6 +71,11 @@ class SvRandomizeVerticesNode(SverchCustomTreeNode, bpy.types.Node):
         description='Output NumPy arrays',
         default=False, update=updateNode)
 
+    mesh_component_inputs = ('Vertices', None, None)
+    mesh_component_outputs = ('Vertices', None, None)
+    mesh_input_mode: mesh_input_mode_property()
+    mesh_output_mode: mesh_output_mode_property()
+
     def sv_init(self, context):
         self.inputs.new('SvVerticesSocket', "Vertices")
         self.inputs.new('SvStringsSocket', "RandomX").prop_name = "random_x_"
@@ -77,27 +84,45 @@ class SvRandomizeVerticesNode(SverchCustomTreeNode, bpy.types.Node):
         self.inputs.new('SvStringsSocket', "Seed").prop_name = "random_seed_"
 
         self.outputs.new('SvVerticesSocket', "Vertices")
+        self.init_mesh_input()
+        self.init_mesh_output()
+
+    def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
+        layout.prop(self, "output_numpy")
+
     def rclick_menu(self, context, layout):
         layout.prop(self, "output_numpy", toggle=True)
 
     def process(self):
         # inputs
-        if not (self.inputs['Vertices'].is_linked and self.outputs['Vertices'].is_linked):
+        native = self.uses_mesh_input()
+        if not ((native or self.inputs['Vertices'].is_linked) and
+                (self.mesh_output_linked() or self.outputs['Vertices'].is_linked)):
             return
 
-        vertices = self.inputs['Vertices'].sv_get(deepcopy=False)
+        meshes = list(iter_meshes(self.inputs['Mesh'].sv_get(default=[], deepcopy=False))) if native else None
+        if native and not meshes:
+            self.publish_geometry([], None, None)
+            return
+        vertices = [mesh.vertices for mesh in meshes] if native else self.inputs['Vertices'].sv_get(deepcopy=False)
         random_x = self.inputs['RandomX'].sv_get(deepcopy=False)[0]
         random_y = self.inputs['RandomY'].sv_get(deepcopy=False)[0]
         random_z = self.inputs['RandomZ'].sv_get(deepcopy=False)[0]
         seed = self.inputs['Seed'].sv_get()[0]
 
-        if self.outputs['Vertices'].is_linked:
-
-            parameters = match_long_repeat([vertices, random_x, random_y, random_z, seed])
-
-            result = [randomize(vs, rx, ry, rz, se, output_numpy=self.output_numpy) for vs, rx, ry, rz, se in zip(*parameters)]
-
-            self.outputs['Vertices'].sv_set(result)
+        parameters = match_long_repeat([meshes if native else vertices, random_x, random_y, random_z, seed])
+        if native:
+            result = [mesh.with_vertices(randomize(mesh.vertices, rx, ry, rz, se, output_numpy=self.output_numpy))
+                      for mesh, rx, ry, rz, se in zip(*parameters)]
+            if self.mesh_output_linked():
+                self.outputs['Mesh'].sv_set(result)
+            if self.outputs['Vertices'].is_linked:
+                self.outputs['Vertices'].sv_set([mesh.vertices for mesh in result])
+        else:
+            result = [randomize(vs, rx, ry, rz, se, output_numpy=self.output_numpy)
+                      for vs, rx, ry, rz, se in zip(*parameters)]
+            self.publish_geometry(result, None, None)
 
 def register():
     bpy.utils.register_class(SvRandomizeVerticesNode)
