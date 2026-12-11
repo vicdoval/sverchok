@@ -140,11 +140,17 @@ def run(args):
         node.join = args.join
         node.remove_doubles = args.weld
         node.output_numpy = args.output_numpy
-        node.output_numpy_topology = args.output_numpy_topology
+        if hasattr(node, 'output_numpy_topology'):
+            node.output_numpy_topology = args.output_numpy_topology
+        elif args.output_numpy_topology:
+            raise RuntimeError('This revision does not support NumPy topology')
         node.normal_mode = args.normal_mode
         node.normal_interp_mode = args.normal_interp
         node.use_shell_factor = args.shell_factor
-        node.experimental_dense_recipient = args.dense_recipient
+        if hasattr(node, 'experimental_dense_recipient'):
+            node.experimental_dense_recipient = args.dense_recipient
+        elif args.dense_recipient:
+            raise RuntimeError('This revision does not support independent recipient preparation')
         node.z_scale = args.z_scale
         node.tris_as = 'TRI'
         node.quads_as = 'QUAD'
