@@ -278,3 +278,16 @@ class AdaptivePolygonsTests(SverchokTestCase):
                     np.testing.assert_allclose(x,y,atol=2e-6)
                 for name in OUTPUTS[1:]:
                     self.assertEqual(a[name],b[name])
+
+    def test_join_deferred_list_conversion(self):
+        for mask in ([[1]], [[1,0,1]]):
+            for weld in (False,True):
+                inputs = {'PolyMask': mask}
+                settings = dict(join=True, remove_doubles=weld, mask_mode='ASIS',
+                                implementation='NumPy')
+                plain = self.run_node(inputs, output_numpy=False, **settings)
+                dense = self.run_node(inputs, output_numpy=True, **settings)
+                self.assertIsInstance(plain['Vertices'][0], list)
+                np.testing.assert_allclose(plain['Vertices'][0], dense['Vertices'][0])
+                for name in OUTPUTS[1:]:
+                    self.assertEqual(plain[name],dense[name])

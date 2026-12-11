@@ -21,6 +21,7 @@ from functools import reduce
 from itertools import cycle, chain
 from collections import OrderedDict
 from numpy import (array as np_array,
+                   asarray as np_asarray,
                    newaxis as np_newaxis,
                    cross as np_cross,
                    zeros as np_zeros,
@@ -71,7 +72,9 @@ def join(vertices, edges, faces, output_numpy=False, numpy_topology=False):
     joined_edges = join_topology(edges, counts, numpy_topology) if edges else []
     joined_faces = join_topology(faces, counts, numpy_topology) if faces else []
     if output_numpy:
-        joined_vertices = np_concatenate([np_array(v).reshape(-1, 3) for v in vertices], axis=0)
+        joined_vertices = np_concatenate([np_asarray(v).reshape(-1, 3) for v in vertices], axis=0)
+    elif all(isinstance(v, ndarray) for v in vertices):
+        joined_vertices = np_concatenate([v.reshape(-1, 3) for v in vertices], axis=0).tolist()
     else:
         joined_vertices = list(chain.from_iterable(
             v.tolist() if isinstance(v, ndarray) else v for v in vertices))
@@ -139,6 +142,7 @@ class OutputData():
         self.pending_vertices = 0
         self.pending_count = 0
         self.output_numpy = node.output_numpy
+        self.keep_patch_arrays = node.output_numpy or node.join
         self.numpy_topology = node.output_numpy_topology
         self.unit_normals = node.normal_interp_mode == 'SMOOTH'
         self.compiled_backend = None
@@ -200,7 +204,7 @@ class OutputData():
                 index, corners, scale, offset, normals, face_normal = patches[0]
                 result = map_patch(weights, corners, heights * scale + offset,
                                    normals, face_normal, self.unit_normals)
-                self.verts_out[index] = result if self.output_numpy else result.tolist()
+                self.verts_out[index] = result if self.keep_patch_arrays else result.tolist()
                 continue
             indices, corners, scales, offsets, normals, face_normals = zip(*patches)
             backend = self.compiled_backend or map_patch_batch
@@ -209,7 +213,7 @@ class OutputData():
                              normals if normals[0] is not None else None,
                              face_normals, self.unit_normals, **options)
             for index, vertices in zip(indices, result):
-                self.verts_out[index] = vertices if self.output_numpy else vertices.tolist()
+                self.verts_out[index] = vertices if self.keep_patch_arrays else vertices.tolist()
         self.pending_patches.clear()
         self.pending_count = self.pending_vertices = 0
 
@@ -221,11 +225,11 @@ class OutputData():
         if self.get_face_data:
             self.face_data_add(donor.face_data_i)
         if self.get_vert_recpt_idx:
-            self.vert_idx_add([idx for i in donor.verts_v])
+            self.vert_idx_add([idx] * len(donor.verts_v))
         if self.get_edge_recpt_idx:
-            self.edge_idx_add([idx for i in donor.edges_i])
+            self.edge_idx_add([idx] * len(donor.edges_i))
         if self.get_face_recpt_idx:
-            self.face_idx_add([idx for i in donor.faces_i])
+            self.face_idx_add([idx] * len(donor.faces_i))
 
     def add_sigle_face(self, verts, sides_n, recpt_face_idx):
         self.verts_add(verts)
@@ -236,9 +240,9 @@ class OutputData():
         if self.get_face_data:
             self.face_data_add([recpt_face_idx])
         if self.get_vert_recpt_idx:
-            self.vert_idx_add([recpt_face_idx for i in verts])
+            self.vert_idx_add([recpt_face_idx] * len(verts))
         if self.get_edge_recpt_idx:
-            self.edge_idx_add([recpt_face_idx for i in range(sides_n)])
+            self.edge_idx_add([recpt_face_idx] * sides_n)
         if self.get_face_recpt_idx:
             self.face_idx_add([recpt_face_idx])
 
