@@ -452,6 +452,7 @@ class DonorData():
         self.input_refs = None
         self.z_size = 0.0
         self.weights = OrderedDict()
+        self.source_lengths = OrderedDict()
         self.faces_i = []
         self.edges_i = []
         self.face_data_i = []
@@ -1101,16 +1102,35 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
         result = [(rot @ (vert - c)) + c for vert in verts]
         return result
 
-    def calc_z_scale(self, dst_verts, src_verts):
-        src_lens = []
-        for v1, v2 in zip(src_verts, src_verts[1:]):
-            src_lens.append((v1 - v2).length)
-        src_lens.append((src_verts[-1] - src_verts[0]).length)
+    @staticmethod
+    def cyclic_lengths(verts):
+        return [(v - verts[(i+1) % len(verts)]).length for i, v in enumerate(verts)]
 
-        dst_lens = []
-        for v1, v2 in zip(dst_verts, dst_verts[1:]):
-            dst_lens.append((v1 - v2).length)
-        dst_lens.append((dst_verts[-1] - dst_verts[0]).length)
+    def donor_source_lengths(self, donor, mode, width):
+        # Triangle source coordinates depend on width; the existing quad
+        # scale convention depends only on the unscaled donor bounds.
+        key = (mode, width if mode == 'TRI' else None)
+        if key in donor.source_lengths:
+            donor.source_lengths.move_to_end(key)
+            return donor.source_lengths[key]
+        if mode == 'TRI':
+            source = [donor.tri_vert_1/width, donor.tri_vert_2/width,
+                      donor.tri_vert_3/width]
+        else:
+            source = [self.from2d(donor.min_x, donor.min_y),
+                      self.from2d(donor.min_x, donor.max_y),
+                      self.from2d(donor.max_x, donor.max_y),
+                      self.from2d(donor.max_x, donor.min_y)]
+        lengths = self.cyclic_lengths(source)
+        donor.source_lengths[key] = lengths
+        if len(donor.source_lengths) > 8:
+            donor.source_lengths.popitem(last=False)
+        return lengths
+
+    def calc_z_scale(self, dst_verts, src_verts=None, *, src_lens=None):
+        if src_lens is None:
+            src_lens = self.cyclic_lengths(src_verts)
+        dst_lens = self.cyclic_lengths(dst_verts)
 
         scales = [dst_len / src_len for src_len, dst_len in zip(src_lens, dst_lens) if abs(src_len) > 1e-6 and abs(dst_len) > 1e-6]
         n = len(scales)
@@ -1328,9 +1348,7 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
                 z_coef = self.calc_z_scale([recpt_face_data.vertices_co[i0],
                                             recpt_face_data.vertices_co[i1],
                                             recpt_face_data.vertices_co[i2]],
-                                           [donor.tri_vert_1/w_coef,
-                                            donor.tri_vert_2/w_coef,
-                                            donor.tri_vert_3/w_coef]
+                                           src_lens=self.donor_source_lengths(donor, 'TRI', w_coef)
                                            ) * z_coef
 
             if output.use_array_backend('TRI', len(donor.verts_v)):
@@ -1359,16 +1377,11 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
 
             i0, i1, i2, i3 = rotate_list(self.quad_vert_idxs, face_rot)
             if self.z_scale == 'AUTO':
-                corner1 = self.from2d(donor.min_x, donor.min_y)
-                corner2 = self.from2d(donor.min_x, donor.max_y)
-                corner3 = self.from2d(donor.max_x, donor.max_y)
-                corner4 = self.from2d(donor.max_x, donor.min_y)
-
                 z_coef = self.calc_z_scale([recpt_face_data.vertices_co[i0],
                                             recpt_face_data.vertices_co[i1],
                                             recpt_face_data.vertices_co[i2],
                                             recpt_face_data.vertices_co[i3]],
-                                           [corner1, corner2, corner3, corner4]
+                                           src_lens=self.donor_source_lengths(donor, 'QUAD', w_coef)
                                            ) * z_coef
 
             if output.use_array_backend('QUAD', len(donor.verts_v)):
