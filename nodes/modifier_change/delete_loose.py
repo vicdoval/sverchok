@@ -19,17 +19,34 @@
 from itertools import chain
 
 import bpy
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_input_mode_property, mesh_output_mode_property
+from sverchok.utils.mesh.mesh_transport import SvMesh, iter_meshes
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import zip_long_repeat
 from sverchok.utils.nodes_mixins.sockets_config import ModifierLiteNode
 
 
-class SvDeleteLooseNode(ModifierLiteNode, SverchCustomTreeNode, bpy.types.Node):
+def delete_loose_components(ve, *topology):
+    """Original Delete Loose reindexing, shared by both socket layouts."""
+    indx = set(chain.from_iterable(chain.from_iterable(topology)))
+    verts = [v for i, v in enumerate(ve) if i in indx]
+    mask = [i in indx for i, v in enumerate(ve)]
+    v_index = dict((j, i) for i, j in enumerate(sorted(indx)))
+    return verts, mask, [[list(map(lambda n: v_index[n], p)) for p in pe]
+                         for pe in topology]
+
+
+class SvDeleteLooseNode(SvMeshTransportMixin, ModifierLiteNode, SverchCustomTreeNode, bpy.types.Node):
     '''Delete vertices not used in face or edge'''
 
     bl_idname = 'SvDeleteLooseNode'
     bl_label = 'Delete Loose'
     sv_icon = 'SV_DELETE_LOOSE'
+
+    mesh_component_inputs = ('Vertices', 'PolyEdge', None)
+    mesh_component_outputs = ('Vertices', 'PolyEdge', None)
+    mesh_input_mode: mesh_input_mode_property()
+    mesh_output_mode: mesh_output_mode_property()
 
     def sv_init(self, context):
         self.inputs.new('SvVerticesSocket', 'Vertices')
@@ -38,6 +55,11 @@ class SvDeleteLooseNode(ModifierLiteNode, SverchCustomTreeNode, bpy.types.Node):
         self.outputs.new('SvVerticesSocket', 'Vertices')
         self.outputs.new('SvStringsSocket', 'PolyEdge')
         self.outputs.new('SvStringsSocket', 'VertsMask')
+        self.init_mesh_input()
+        self.init_mesh_output()
+
+    def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
 
     def process(self):
         
@@ -45,7 +67,12 @@ class SvDeleteLooseNode(ModifierLiteNode, SverchCustomTreeNode, bpy.types.Node):
         if not self.outputs.get('VertsMask'):
             self.outputs.new('SvStringsSocket', 'VertsMask')
         
-        if not (all([s.is_linked for s in self.inputs]) and any([s.is_linked for s in self.outputs])):
+        if not any(s.is_linked for s in self.outputs):
+            return
+        if self.uses_mesh_input():
+            self.process_mesh()
+            return
+        if not all(self.inputs[name].is_linked for name in ('Vertices', 'PolyEdge')):
             return
         verts = self.inputs['Vertices'].sv_get(deepcopy=False)
         poly_edge = self.inputs['PolyEdge'].sv_get(deepcopy=False)
@@ -58,12 +85,15 @@ class SvDeleteLooseNode(ModifierLiteNode, SverchCustomTreeNode, bpy.types.Node):
             self.outputs['PolyEdge'].label = "Polygons"
 
         for ve, pe in zip_long_repeat(verts, poly_edge):
+            new_v, mask, (new_pe,) = delete_loose_components(ve, pe)
+            verts_out.append(new_v)
+            verts_mask_out.append(mask)
+            poly_edge_out.append(new_pe)
 
-            indx = set(chain.from_iterable(pe))
-            verts_out.append([v for i, v in enumerate(ve) if i in indx])
-            verts_mask_out.append([True if i in indx else False for i, v in enumerate(ve)])
-            v_index = dict([(j, i) for i, j in enumerate(sorted(indx))])
-            poly_edge_out.append([list(map(lambda n:v_index[n], p)) for p in pe])
+        if self.mesh_output_linked():
+            self.outputs['Mesh'].sv_set([SvMesh(v, [p for p in pe if len(p) == 2],
+                                                  [p for p in pe if len(p) != 2])
+                                         for v, pe in zip(verts_out, poly_edge_out)])
 
         if self.outputs['Vertices'].is_linked:
             self.outputs['Vertices'].sv_set(verts_out)
@@ -71,6 +101,34 @@ class SvDeleteLooseNode(ModifierLiteNode, SverchCustomTreeNode, bpy.types.Node):
             self.outputs['PolyEdge'].sv_set(poly_edge_out)
         if self.outputs['VertsMask'].is_linked:
             self.outputs['VertsMask'].sv_set(verts_mask_out)
+
+    def process_mesh(self):
+        # The Mesh input has separate edge and face collections. A vertex
+        # is loose only if neither collection references it.
+        meshes, verts, topology, masks = [], [], [], []
+        want_mesh = self.mesh_output_linked()
+        want_topology = self.outputs['PolyEdge'].is_linked
+        has_edges, has_faces = False, False
+        for mesh in iter_meshes(self.inputs['Mesh'].sv_get(default=[], deepcopy=False)):
+            v, mask, (e, f) = delete_loose_components(mesh.vertices, mesh.edges, mesh.faces)
+            if want_mesh:
+                meshes.append(SvMesh(v,e,f))
+            verts.append(v)
+            masks.append(mask)
+            if want_topology:
+                topology.append(e + f)
+            has_edges |= bool(e)
+            has_faces |= bool(f)
+        self.outputs['PolyEdge'].label = ('PolyEdge' if has_edges and has_faces else
+                                          'Edges' if has_edges else 'Polygons')
+        if want_mesh:
+            self.outputs['Mesh'].sv_set(meshes)
+        if self.outputs['Vertices'].is_linked:
+            self.outputs['Vertices'].sv_set(verts)
+        if want_topology:
+            self.outputs['PolyEdge'].sv_set(topology)
+        if self.outputs['VertsMask'].is_linked:
+            self.outputs['VertsMask'].sv_set(masks)
 
 
 def register():

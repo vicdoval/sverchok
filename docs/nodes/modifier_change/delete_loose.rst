@@ -35,3 +35,13 @@ Simple:
 * Scene-> :doc:`Get Objects Data </nodes/scene/get_objects_data>`
 * Viz-> :doc:`Viewer Draw </nodes/viz/viewer_draw_mk4>`
 * Text-> :doc:`Stethoscope </nodes/text/stethoscope_v28>`
+Mesh input and output
+---------------------
+
+The Mesh input removes only vertices referenced by neither edges nor faces.
+Both topology collections are reindexed using the original Delete Loose
+algorithm. The Mesh output preserves separate edges and faces. When the
+traditional PolyEdge output is also connected, it contains edges followed
+by polygons (labelled PolyEdge when both kinds are present). The traditional
+input/output route is unchanged. Choose Geometry Input and Geometry Output
+in the N-panel.
