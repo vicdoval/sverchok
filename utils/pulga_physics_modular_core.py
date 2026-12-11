@@ -36,6 +36,44 @@ def _compile_numba(kernel, arguments):
         return False
     return True
 
+def _relation_geometry_loop(verts, pairs):
+    """Gather differences and lengths in a single pass in input pair order."""
+    delta=np.empty((len(pairs),3),dtype=np.float64)
+    distance=np.empty(len(pairs),dtype=np.float64)
+    for i in range(len(pairs)):
+        a,b=pairs[i,0],pairs[i,1]
+        x=verts[a,0]-verts[b,0]
+        y=verts[a,1]-verts[b,1]
+        z=verts[a,2]-verts[b,2]
+        delta[i,0]=x
+        delta[i,1]=y
+        delta[i,2]=z
+        distance[i]=sqrt(x*x+y*y+z*z)
+    return delta,distance
+
+
+_relation_geometry_numba=None
+if numba is not None and not numba.config.DISABLE_JIT:
+    _relation_geometry_numba=numba.njit(cache=True,boundscheck=True)(_relation_geometry_loop)
+
+
+def _relation_geometry(ps,pairs):
+    if (getattr(ps,'use_numba_integration',False)
+            and _relation_geometry_numba is not None
+            and not getattr(ps,'_relation_jit_failed',False)
+            and len(pairs)>=2048 and ps.verts.dtype==np.float64
+            and ps.verts.ndim==2 and ps.verts.shape[1]==3
+            and pairs.ndim==2 and pairs.shape[1]==2 and pairs.dtype.kind in "iu"):
+        try:
+            return _relation_geometry_numba(ps.verts,pairs)
+        except numba.core.errors.NumbaError as error:
+            ps._relation_jit_failed=True
+            warnings.warn(f"Pulga relation geometry JIT failed; using NumPy: {error}",
+                          RuntimeWarning,stacklevel=2)
+    delta=ps.verts[pairs[:,0],:]-ps.verts[pairs[:,1],:]
+    return delta,np.linalg.norm(delta,axis=1)
+
+
 def np_dot(u, v, axis=1):
     return np.sum(u * v, axis=axis)
 
@@ -963,9 +1001,7 @@ class SvAttractionForce():
 
             id0 = indexes[:, 0]
             id1 = indexes[:, 1]
-            dif_v = ps.verts[id0, :] - ps.verts[id1, :]
-
-            dist = np.linalg.norm(dif_v, axis=1)
+            dif_v, dist = _relation_geometry(ps,indexes)
             active = (dist > 0) & (dist < self.max_distance)
             if self.stop_on_collide:
                 active &= dist >= ps.rads[id0] + ps.rads[id1]
@@ -1041,8 +1077,7 @@ class SvAlignForce():
         relations = ps.relations.spatial if self.use_spatial else ps.relations
         indexes = relations.kd_tree.query_pairs(r=self.max_distance, output_type='ndarray')
         if len(indexes) > 0:
-            dif_v = ps.verts[indexes[:, 0], :] - ps.verts[indexes[:, 1], :]
-            dist = np.linalg.norm(dif_v, axis=1)
+            dif_v, dist = _relation_geometry(ps,indexes)
             active = dist < self.max_distance
             indexes = indexes[active]
             dist_cor = np.clip(dist[active], 1e-6, 1e4)
@@ -2197,17 +2232,15 @@ class PulgaSystem():
             indexes = spatial.kd_tree.query_pairs(r=self.relations.max_radius*2)
             spatial.kd_indexes = indexes
             if len(indexes) > 0:
-                spatial.kd_dif_v = self.verts[indexes[:, 0], :] - self.verts[indexes[:, 1], :]
+                spatial.kd_dif_v, spatial.kd_dist = _relation_geometry(self,indexes)
                 spatial.kd_sum_rad = self.rads[indexes[:, 0]] + self.rads[indexes[:, 1]]
-                spatial.kd_dist = np.linalg.norm(spatial.kd_dif_v, axis=1)
                 spatial.kd_mask = spatial.kd_dist < spatial.kd_sum_rad
         if 'kd_collisions' in self.relations.needed:
             indexes = self.relations.kd_tree.query_pairs(r=self.relations.max_radius*2, output_type='ndarray')
             self.relations.kd_indexes = indexes
             if len(indexes) > 0:
-                self.relations.kd_dif_v = self.verts[indexes[:, 0], :] - self.verts[indexes[:, 1], :]
+                self.relations.kd_dif_v, self.relations.kd_dist = _relation_geometry(self,indexes)
                 self.relations.kd_sum_rad = self.rads[indexes[:, 0]] + self.rads[indexes[:, 1]]
-                self.relations.kd_dist = np.linalg.norm(self.relations.kd_dif_v, axis=1)
                 self.relations.kd_mask = self.relations.kd_dist < self.relations.kd_sum_rad
         if self.size_change:
             if 'sum_rad' in self.relations.needed:
@@ -2216,10 +2249,13 @@ class PulgaSystem():
                 self.relations.mass_product = self.mass[self.relations.indexes[:, 0]] * self.mass[self.relations.indexes[:, 1]]
 
 
-        if 'dif_v' in self.relations.needed:
-            self.relations.dif_v = self.verts[self.relations.indexes[:, 0], :] - self.verts[self.relations.indexes[:, 1], :]
-        if 'dist' in self.relations.needed:
-            self.relations.dist = np.linalg.norm(self.relations.dif_v, axis=1)
+        if 'dif_v' in self.relations.needed and 'dist' in self.relations.needed:
+            self.relations.dif_v, self.relations.dist = _relation_geometry(self,self.relations.indexes)
+        else:
+            if 'dif_v' in self.relations.needed:
+                self.relations.dif_v = self.verts[self.relations.indexes[:, 0], :] - self.verts[self.relations.indexes[:, 1], :]
+            if 'dist' in self.relations.needed:
+                self.relations.dist = np.linalg.norm(self.relations.dif_v, axis=1)
         if 'collide' in self.relations.needed or 'attract_mask' in self.relations.needed:
             self.relations.mask = self.relations.sum_rad > self.relations.dist
             self.relations.index_inter = self.relations.indexes[self.relations.mask]
