@@ -259,9 +259,9 @@ class SeparateLooseNodeTests(EmptyTreeTestCase):
                     self.assertTrue(node.inputs['Vertices'].is_linked)
                     self.assertTrue(node.inputs['Edges'].is_linked)
 
-    def test_shipped_mk2_examples_evaluate_with_scheduler(self):
+    def test_mk2_regression_fixtures_evaluate_with_scheduler(self):
         self.tree.sv_process = False
-        root = Path(sverchok.__file__).resolve().parent / 'json_examples' / 'Separate Loose Parts'
+        root = Path(__file__).resolve().parent / 'references' / 'separate_loose_mk2'
         examples = (('01 Mixed geometry.json', 3, [0, 0, 0, 1, 1, 2]),
                     ('02 Shared edges.json', 2, [-2, 0, 0, 1, 1]))
         texts_before = set(bpy.data.texts.keys())

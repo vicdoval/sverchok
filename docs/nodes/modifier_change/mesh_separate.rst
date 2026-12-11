@@ -122,15 +122,43 @@ provided because the old socket may contain edges, faces or both.
 Examples
 --------
 
-Two editable node trees are included in the **Separate Loose Parts** category
-of the Sverchok examples menu:
+Separate Loose by Shared Edges
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-* **01 Mixed geometry** separates a triangle, a disconnected edge, and an
-  isolated vertex. Part Count is 3. Disable Include Isolated Vertices to
-  obtain 2 parts.
-* **02 Shared edges** separates two triangles touching at one vertex.
-  Part Count is 2 in Shared Edges mode and 1 in Shared Vertices mode.
-  The shared vertex has Vertex Component ID -2 in Shared Edges mode.
+In this example, selected faces of an IcoSphere are separated into
+surface islands and displayed in different colors.
+
+.. image:: https://github.com/user-attachments/assets/d653c71b-6ee3-4147-abf7-fb7895a8e2eb
+  :target: https://github.com/user-attachments/assets/d653c71b-6ee3-4147-abf7-fb7895a8e2eb
+  :alt: IcoSphere face selection using noise and separation into colored surface islands
+
+The IcoSphere provides the base mesh. Component Analyzer in Center mode
+calculates the center of each face. Vector Math scales these centers by
+1.1 and Vector Noise samples a scalar noise field (Seed 7). Logic
+Functions compares the noise values with a threshold of 0.53, and
+List Mask (Out) uses the resulting mask to select faces.
+
+The original vertices and selected polygons are connected to Separate
+Loose Parts in Shared Edges mode. Faces that only share a vertex remain
+in separate islands. Include Isolated Vertices is disabled so that
+vertices belonging only to unselected faces do not appear in the result.
+Viewer Draw+ displays each island using random colors.
+
+Try changing the noise seed, the scale of the face centers or the
+threshold to obtain different patterns. Switch to Shared Vertices to
+compare how islands that meet at a single vertex are grouped.
+
+* Generator-> :doc:`IcoSphere </nodes/generator/icosphere>`
+* Analyzers-> :doc:`Component Analyzer </nodes/analyzer/component_analyzer>`
+* Vector-> :doc:`Vector Math </nodes/vector/math_mk3>`
+* Vector-> :doc:`Vector Noise </nodes/vector/noise_mk3>`
+* Logic-> :doc:`Logic Functions </nodes/logic/logic_node>`
+* List-> :doc:`List Mask (Out) </nodes/list_masks/mask>`
+* Viz-> :doc:`Viewer Draw+ </nodes/viz/viewer_draw_mk5>`
+
+`Download the example (JSON) <https://raw.githubusercontent.com/vicdoval/sverchok-examples/main/json_examples/Examples%20Node%20Studies/Separate%20Loose%20by%20Shared%20Edges.json>`_ — `Sverchok Examples catalogue <https://vicdoval.github.io/sverchok-examples/?q=Separate%20Loose%20by%20Shared%20Edges&origin=library>`_.
+
+---------
 
 The following legacy screenshots illustrate the same operation. In the new
 node, connect edges and polygons to their respective sockets.
