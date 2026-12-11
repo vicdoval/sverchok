@@ -328,3 +328,37 @@ class AdaptivePolygonsTests(SverchokTestCase):
                               side_effect=AssertionError('unexpected preallocation')):
                 self.run_node({'PolyMask': [[4]]}, mask_mode='TRANSFORM',
                               implementation='NumPy', join=True, output_numpy=True)
+
+    def test_vectorized_subpatches_match_previous_array_route(self):
+        from unittest.mock import patch
+        from sverchok.nodes.modifier_make import adaptive_polygons_mk3 as module
+        vertices = [(0,0,0),(2,0,.2),(2,1,0),(0,1,.3),(3,0,.4),(3,1,-.1)]
+        faces = [[0,1,2,3],[1,4,5,2]]
+        donor = [(x,y,z+.13*i) for i,(x,y,z) in enumerate(DONOR)]
+        inputs = {'Vertices Recipient': [vertices], 'Polygons Recipient': [faces],
+                  'Vertices Donor': [donor], 'Z_Offset': [[.4,-.2]],
+                  'W_Coef': [[.9,1.3]], 'PolyRotation': [[1,2]],
+                  'Normal Mode': [[1,0]]}
+        for mode in range(4,12):
+            for shell in (False,True):
+                inputs['PolyMask'] = [[mode]]
+                inputs['FrameWidth'] = [[.3,1.0]]
+                settings = dict(implementation='NumPy', output_numpy=True,
+                                mask_mode='TRANSFORM', use_shell_factor=shell)
+                with patch.object(module.SvAdaptivePolygonsNodeMk3, 'queue_subpatches',
+                                  return_value=False):
+                    expected = self.run_node(inputs, **settings)
+                actual = self.run_node(inputs, **settings)
+                self.assertEqual(len(actual['Vertices']), len(expected['Vertices']))
+                for a,b in zip(actual['Vertices'],expected['Vertices']):
+                    np.testing.assert_allclose(a,b,atol=2e-6,rtol=2e-6)
+                for name in OUTPUTS[1:]:
+                    self.assertEqual(actual[name],expected[name])
+
+    def test_subpatch_auto_z_scaling_falls_back(self):
+        from unittest.mock import patch
+        from sverchok.nodes.modifier_make import adaptive_polygons_mk3 as module
+        with patch.object(module, 'subpatch_corners',
+                          side_effect=AssertionError('unexpected vectorized preparation')):
+            self.run_node({'PolyMask': [[4]]}, mask_mode='TRANSFORM',
+                          z_scale='AUTO', implementation='NumPy')
