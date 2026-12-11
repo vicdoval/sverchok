@@ -333,6 +333,10 @@ class AdaptivePolygonsTests(SverchokTestCase):
             with patch.object(module, 'DIRECT_BUFFER_MIN_VERTICES', 1):
                 with patch.object(module, 'map_patch_batch', wraps=module.map_patch_batch) as batch:
                     actual = self.run_node(inputs, **settings)
+                    self.assertTrue(batch.called)
+                # With no intervening As Is face, a group can write directly.
+                with patch.object(module, 'map_patch_batch', wraps=module.map_patch_batch) as batch:
+                    self.run_node({'PolyMask': [[mode]], 'FrameWidth': [[.3]]}, **settings)
                     self.assertTrue(any(c.kwargs.get('out') is not None
                                         for c in batch.call_args_list))
             np.testing.assert_allclose(actual['Vertices'][0], expected['Vertices'][0])
