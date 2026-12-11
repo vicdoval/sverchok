@@ -1580,6 +1580,11 @@ class SvSpringsForce():
 
         self._numba_parameters = None
         self._numba_ready = False
+        self._serial_ready = False
+        self._parallel_ready = None
+        self._spring_adjacency = None
+        self._spring_vertex_count = None
+        self._parallel_steps = 0
         if self.use_numba and _accumulate_spring_forces_numba is not None:
             parameters = [np.asarray(value) for value in
                           (self.dist_rest, self.spring_k, self.clamp_distance)]
@@ -1607,12 +1612,37 @@ class SvSpringsForce():
                 ps.verts, id0, id1, rest, stiffness, limits,
                 self.use_clamp, ps.force_resultant, self._spring_contributions,
                 self.tension_only)
-            if not self._numba_ready:
-                self._numba_ready = _compile_numba(_accumulate_spring_forces_numba, arguments)
-                if not self._numba_ready:
+            threads = numba.get_num_threads()
+            # Adjacency setup costs roughly 25-35 warm iterations in CI.
+            # Delay it until a sustained simulation has demonstrated reuse.
+            if (self._parallel_ready is not False and 2 <= threads <= 8
+                    and len(id0) >= max(4096,1024*threads)
+                    and ps.verts.shape == ps.force_resultant.shape
+                    and ps.force_resultant.dtype == np.float64
+                    and ps.force_resultant.flags.c_contiguous
+                    and ps.force_resultant.flags.writeable
+                    and not np.may_share_memory(ps.verts,ps.force_resultant)
+                    and len(ps.verts) <= 2*len(id0)):
+                self._parallel_steps += 1
+                if self._parallel_steps >= 32:
+                    if self._spring_vertex_count != len(ps.verts):
+                        self._spring_adjacency = _spring_vertex_adjacency(id0,id1,len(ps.verts))
+                        self._spring_vertex_count = len(ps.verts)
+                    parallel_args=(*arguments[:7],self.tension_only,*self._spring_adjacency,
+                                   ps.force_resultant,self._spring_contributions)
+                    if self._parallel_ready is None:
+                        self._parallel_ready = _compile_numba(_springs_parallel,parallel_args)
+                    if self._parallel_ready:
+                        _springs_parallel(*parallel_args)
+                        self._numba_ready = True
+                        return
+            if not self._serial_ready:
+                self._serial_ready = _compile_numba(_accumulate_spring_forces_numba, arguments)
+                if not self._serial_ready:
                     self._numba_parameters = None
-            if self._numba_ready:
+            if self._serial_ready:
                 _accumulate_spring_forces_numba(*arguments)
+                self._numba_ready = True
                 return
 
         dif_v = ps.verts[id0, :] - ps.verts[id1, :]
