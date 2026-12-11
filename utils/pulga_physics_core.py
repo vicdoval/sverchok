@@ -654,26 +654,26 @@ def spring_force(spring_params):
 
 
 def inflate_setup(ps, dicti, forces_composite):
-    '''prepare data to inflate'''
+    '''Prepare pressure force using the same kernels as modular Inflate.'''
     local_func, use_inflate, local_params = dicti
-    if use_inflate:
-        pols, inflate = local_params
-        np_pols = np.array(pols)
-        p_len = len(pols)
-        if np_pols.dtype == np.object:
-            np_len = np.vectorize(len)
-            pols_sides = np_len(np_pols)
-            pol_side_max = np.amax(pols_sides)
-            np_pols = expand_pols_numpy(np_pols, pol_side_max)
-            p_regular = False
-        else:
-            p_regular = True
-            pols_sides = np.array(p_len)
-            pol_side_max = len(pols[0])
-
-        inflate_params = [ps, np_pols, pol_side_max, pols_sides, inflate, p_regular]
-        forces_composite[0].append(local_func)
-        forces_composite[1].append(inflate_params)
+    if not use_inflate:
+        return
+    pols, inflate = local_params
+    if not len(pols):
+        return
+    # Reuse the tested polygon representation and dispatch rather than
+    # duplicating the serial/parallel kernels in Lite. A private scratch
+    # resultant preserves Lite's historical separate-force summation.
+    from types import SimpleNamespace
+    from sverchok.utils.pulga_physics_modular_core import SvInflateForce
+    if any(np.asarray(p).ndim!=1 or np.asarray(p).dtype.kind not in "iu" for p in pols):
+        raise IndexError("Inflate Force requires integer polygon indices")
+    force=SvInflateForce(pols,inflate,use_numba=ps.use_numba and len(pols)>=256)
+    state=SimpleNamespace(verts=ps.verts,v_len=ps.v_len,
+                          force_resultant=np.zeros((ps.v_len,3),dtype=np.float64))
+    force.setup(state)
+    forces_composite[0].append(local_func)
+    forces_composite[1].append([ps,force,state])
 
 
 def pols_normals(pol_v, mag):
@@ -687,6 +687,14 @@ def pols_normals(pol_v, mag):
 
 def inflate_force(inflate_params):
     '''apply force based on normals'''
+    if len(inflate_params)==3:
+        ps,force,state=inflate_params
+        state.verts=ps.verts
+        state.force_resultant.fill(0.)
+        force.add(state)
+        ps.r+=state.force_resultant
+        return
+    # Retain the old prepared-parameter route for callers of this utility.
     ps, np_pols, pol_side_max, pols_sides, inflate, p_regular = inflate_params
 
     pol_v = ps.verts[np_pols, :]
