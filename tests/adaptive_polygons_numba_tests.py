@@ -42,6 +42,10 @@ class AdaptivePolygonsNumbaTests(unittest.TestCase):
                         self.assertIs(actual,out)
                         np.testing.assert_allclose(actual,expected,rtol=1e-12,atol=1e-12)
 
+    def test_standalone_import_does_not_write_production_cache(self):
+        import adaptive_polygons_numba as portable
+        self.assertFalse(portable._CACHE)
+
     def test_empty_batch(self):
         out = map_patch_batch_numba(np.eye(3),np.empty((0,3,3)),[0,0,0],
                                    face_normals=np.empty((0,3)))
