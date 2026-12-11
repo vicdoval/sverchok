@@ -259,3 +259,16 @@ class AdaptivePolygonsTests(SverchokTestCase):
         with patch.object(module, 'bmesh_from_pydata', wraps=module.bmesh_from_pydata) as bmesh:
             self.run_node({'Normal Mode': [[1]]}, experimental_dense_recipient=True)
             self.assertTrue(bmesh.called)
+
+    def test_join_deferred_list_conversion(self):
+        for mask in ([[1]], [[1,0,1]]):
+            for weld in (False,True):
+                inputs = {'PolyMask': mask}
+                settings = dict(join=True, remove_doubles=weld, mask_mode='ASIS',
+                                implementation='NumPy')
+                plain = self.run_node(inputs, output_numpy=False, **settings)
+                dense = self.run_node(inputs, output_numpy=True, **settings)
+                self.assertIsInstance(plain['Vertices'][0], list)
+                np.testing.assert_allclose(plain['Vertices'][0], dense['Vertices'][0])
+                for name in OUTPUTS[1:]:
+                    self.assertEqual(plain[name],dense[name])
