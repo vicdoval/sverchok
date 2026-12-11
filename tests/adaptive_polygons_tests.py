@@ -320,14 +320,39 @@ class AdaptivePolygonsTests(SverchokTestCase):
             for name in ('FaceData','VertRecptIdx','EdgeRecptIdx','FaceRecptIdx'):
                 self.assertEqual(actual[name], expected[name])
 
-    def test_direct_join_buffer_falls_back_for_subpatches(self):
+    def test_direct_join_buffer_subpatches(self):
+        from unittest.mock import patch
+        from sverchok.nodes.modifier_make import adaptive_polygons_mk3 as module
+        settings = dict(implementation='NumPy', join=True, output_numpy=True,
+                        output_numpy_topology=True, mask_mode='TRANSFORM')
+        for mode in range(4, 12):
+            inputs = {'PolyMask': [[mode, 1, mode]],
+                      'FrameWidth': [[.3, .7, 1.0]]}
+            with patch.object(module, 'DIRECT_BUFFER_MIN_VERTICES', 1000000):
+                expected = self.run_node(inputs, **settings)
+            with patch.object(module, 'DIRECT_BUFFER_MIN_VERTICES', 1):
+                with patch.object(module, 'map_patch_batch', wraps=module.map_patch_batch) as batch:
+                    actual = self.run_node(inputs, **settings)
+                    self.assertTrue(any(c.kwargs.get('out') is not None
+                                        for c in batch.call_args_list))
+            np.testing.assert_allclose(actual['Vertices'][0], expected['Vertices'][0])
+            self.assertEqual(len(actual['Vertices'][0]), 35)
+            for name in ('Edges', 'Polygons'):
+                if isinstance(actual[name][0], np.ndarray):
+                    np.testing.assert_array_equal(actual[name][0], expected[name][0])
+                else:
+                    self.assertEqual(actual[name], expected[name])
+            for name in ('FaceData','VertRecptIdx','EdgeRecptIdx','FaceRecptIdx'):
+                self.assertEqual(actual[name], expected[name])
+
+    def test_direct_join_buffer_legacy_fallback(self):
         from unittest.mock import patch
         from sverchok.nodes.modifier_make import adaptive_polygons_mk3 as module
         with patch.object(module, 'DIRECT_BUFFER_MIN_VERTICES', 1):
             with patch.object(module.OutputData, 'allocate_joined_buffer',
                               side_effect=AssertionError('unexpected preallocation')):
                 self.run_node({'PolyMask': [[4]]}, mask_mode='TRANSFORM',
-                              implementation='NumPy', join=True, output_numpy=True)
+                              implementation='Mathutils', join=True, output_numpy=True)
 
     def test_vectorized_subpatches_match_previous_array_route(self):
         from unittest.mock import patch
