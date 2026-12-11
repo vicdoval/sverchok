@@ -56,7 +56,7 @@ from sverchok.utils.nodes_mixins.sockets_config import ModifierNode
 from sverchok.utils.mesh.adaptive_polygons import triangle_weights, quad_weights, map_patch
 from sverchok.utils.mesh.adaptive_polygons_batch import map_patch_batch
 from sverchok.utils.mesh.adaptive_polygons_topology import join_topology, topology_array
-from sverchok.utils.mesh.adaptive_polygons_recipient import prepare_dense_faces
+from sverchok.utils.mesh.adaptive_polygons_recipient import prepare_dense_faces, prepare_vertex_normals
 # "coauthor": "Alessandro Zomparelli (sketchesofcode)"
 
 cos_pi_6 = cos(pi/6)
@@ -684,7 +684,7 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
 
     experimental_dense_recipient: BoolProperty(
         name="Experimental NumPy Recipient",
-        description="Avoid BMesh preparation for regular triangles or quads using face normals only; otherwise use BMesh",
+        description="Avoid BMesh preparation for regular triangles or quads without custom normals or shell factor; otherwise use BMesh",
         default=False,
         update=updateNode)
 
@@ -1346,10 +1346,16 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
                  normal_mode, custom_normals, face_normals_only=False):
 
         dense = None
-        if (self.experimental_dense_recipient and face_normals_only and
+        dense_vertex_normals = None
+        if (self.experimental_dense_recipient and
                 self.custom_normal == 'NONE' and not self.use_shell_factor and
                 self.implementation != 'Mathutils'):
             dense = prepare_dense_faces(verts_recpt, faces_recpt)
+            if dense is not None and not face_normals_only:
+                dense_vertex_normals = prepare_vertex_normals(len(verts_recpt), faces_recpt,
+                                                              dense[0], dense[1])
+                if dense_vertex_normals is None:
+                    dense = None
         bm = None if dense is not None else bmesh_from_pydata(
             verts_recpt, [], faces_recpt, normal_update=True,
             markup_face_data=self.custom_normal == 'FACE')
@@ -1480,9 +1486,13 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
                     recpt_face_data.normal = Vector(normals[recpt_face_idx])
                     if array_direct:
                         recpt_face_data.vertices_co = corners[recpt_face_idx]
+                        if n_mode:
+                            recpt_face_data.vertices_normal = dense_vertex_normals[list(recpt_face)]
                     else:
                         recpt_face_data.vertices_co = [Vector(v) for v in corners[recpt_face_idx]]
-                        recpt_face_data.vertices_normal = [recpt_face_data.normal] * sides_n
+                        recpt_face_data.vertices_normal = ([Vector(v) for v in dense_vertex_normals[list(recpt_face)]]
+                                                            if dense_vertex_normals is not None else
+                                                            [recpt_face_data.normal] * sides_n)
                         if not direct:
                             recpt_face_data.center = Vector(centers[recpt_face_idx])
                 recpt_face_data.vertices_idxs = recpt_face[:]
