@@ -176,7 +176,8 @@ class SvRecursiveNode():
             params.append(p)
 
         mesh_outputs = getattr(self, 'recursive_mesh_outputs', ())
-        outputs = [s for s in self.outputs if not (mesh_outputs and s.name == 'Mesh')]
+        outputs = ([s for s in self.outputs if s.name != 'Mesh']
+                   if mesh_outputs else self.outputs)
         one_output = len(outputs) == 1
 
         if self.build_bmesh:

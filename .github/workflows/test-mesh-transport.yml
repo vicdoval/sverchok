@@ -74,23 +74,8 @@ jobs:
         mkdir -p ~/.config/blender/${MAJOR_BLENDER_VERSION}/config/
         ln -s ${PWD}/tests/references/userpref.blend ~/.config/blender/${MAJOR_BLENDER_VERSION}/config/
         
-    - name: Mesh transport focused tests
-      run: bash ./run_tests.sh mesh_transport_tests.py
-      env:
-        BLENDER: ./installation/blender/blender-softwaregl
-
-    - name: Mesh transport compatibility tests
-      run: bash ./run_tests.sh mesh_transport_compatibility_tests.py
-      env:
-        BLENDER: ./installation/blender/blender-softwaregl
-
-    - name: Mesh transport deformer tests
-      run: bash ./run_tests.sh mesh_transport_deformer_tests.py
-      env:
-        BLENDER: ./installation/blender/blender-softwaregl
-
-    - name: Mesh transport basic generator tests
-      run: bash ./run_tests.sh mesh_transport_basic_generator_tests.py
+    - name: All Mesh transport regression tests
+      run: bash ./run_tests.sh 'mesh_transport*_tests.py' -o mesh_transport_tests.log
       env:
         BLENDER: ./installation/blender/blender-softwaregl
 
@@ -102,11 +87,22 @@ jobs:
             ./installation/blender/blender-softwaregl -b --addons sverchok --python-exit-code 1 --python tests/benchmark_mesh_transport.py -- "$mode" "$n"
           done
         done
+    - name: Paired Mesh transport benchmarks
+      run: |
+        rm -f mesh_transport_paired.csv
+        for n in 16 64 128; do
+          for format in lists numpy; do
+            ./installation/blender/blender-softwaregl -b --addons sverchok --python-exit-code 1 --python tests/benchmark_mesh_transport_paired.py -- "$format" "$n"
+          done
+        done
+
     - name: Upload benchmark CSV
       uses: actions/upload-artifact@v4
       with:
         name: mesh-transport-benchmark
-        path: mesh_transport_benchmark.csv
+        path: |
+          mesh_transport_benchmark.csv
+          mesh_transport_paired.csv
 
     - name: Pulga optional dependency routes (fresh Blender processes)
       run: |
@@ -122,22 +118,26 @@ jobs:
           ./installation/blender/blender-softwaregl
         PULGA_REQUIRE_NUMBA: '1'
 
-    - name: Print failed test summaries
-      if: failure()
+    - name: Print test summaries
+      if: always()
       run: |
         for log in tests/sverchok_tests.log tests/mesh_transport_tests.log; do
           if [ -f "$log" ]; then
             echo "--- $log ---"
-            tail -n 180 "$log"
+            tail -n 12 "$log"
+            if grep -qE "^FAILED|^FAIL:|^ERROR:" "$log"; then
+              tail -n 180 "$log"
+            fi
           fi
         done
 
     - name: Save logs
       uses: actions/upload-artifact@v4
-      if: failure()
+      if: always()
       with:
         name: log_files
         retention-days: 5
         path: |
           ./tests/sverchok_tests.log
+          ./tests/mesh_transport_tests.log
           ./tests/log_files/
