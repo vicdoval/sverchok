@@ -105,6 +105,23 @@ This node has some number of parameters, and most of them are accessible only in
   (nearly) the same position, will be merged together. Merging threshold is
   controlled by **Threshold** input / parameter. This parameter is only visible
   if **Join** parameter is checked. Unchecked by default.
+- **Merge Doubles Implementation**. Visible in the N panel when Join and
+  Remove doubles are enabled.
+
+  - **BMesh (Legacy)** (default): preserve the previous welding behavior,
+    including Blender's choice of survivors and element ordering.
+  - **GRID**: use the same portable kernel as the Merge by Distance node.
+    Welds the joined mesh directly from numerical buffers, then converts
+    to the requested output types. The survivor selection and ordering
+    can differ from BMesh, particularly for nearly coincident vertices
+    and collapsed or duplicate polygons. GRID retains the first source
+    data for each merged element. Edges generated only from polygon
+    boundaries have no explicit donor edge origin and their EdgeRecptIdx
+    is None. Face and vertex provenance refer to the original recipient
+    faces, not to the joined mesh indices.
+
+  The choice is independent of the interpolation backend. Keep the
+  legacy option for saved trees that rely on BMesh's exact ordering.
 - **Matching mode**. This defines how the list of donor objects is matched with list of recipient objects. Available values are:
 
   - **Match longest**. Each pair of recipient and donor objects will be
@@ -301,7 +318,7 @@ This node has some number of parameters, and most of them are accessible only in
   normals, shell factor and the Mathutils backend use BMesh instead.
   Normal directions may differ slightly from Blender's floating-point
   calculations. This is not a switch to an entirely Blender-free node:
-  welding and some other operations still use Blender utilities.
+  legacy welding and some other operations still use Blender utilities.
 
 Performance considerations
 --------------------------
@@ -318,8 +335,9 @@ modifying them in place.
 Join is performed separately for each matched recipient/donor object.
 With Join disabled, each generated donor copy or subpatch remains a separate
 mesh block; Skip faces generate no blocks and As Is faces preserve the
-recipient face. Remove doubles may add a substantial cost and still relies
-on Blender's mesh operations.
+recipient face. Remove doubles may add a substantial cost with either welding backend. GRID avoids BMesh in the weld itself, but
+its optional provenance calculation can add overhead. Compare warmed
+runs with the outputs actually used by your graph.
 
 Auto does not select Numba automatically. Compare warmed evaluations on
 your own geometry before choosing an experimental backend. The independent
