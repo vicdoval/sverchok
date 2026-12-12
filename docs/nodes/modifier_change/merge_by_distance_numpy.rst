@@ -204,3 +204,14 @@ names and ordering are those documented above**.
 
 .. image:: https://user-images.githubusercontent.com/14288520/199122167-9458221d-5946-443b-9801-095806253764.gif
    :target: https://user-images.githubusercontent.com/14288520/199122167-9458221d-5946-443b-9801-095806253764.gif
+
+Mesh socket
+-----------
+
+Choose Geometry Input and Geometry Output in the N-panel to enable Mesh
+or Both as appropriate. Mesh input requires GRID, because the legacy
+BMesh backend has a single PolyEdge input and cannot preserve separate
+edge/face provenance. All data, mask, distance and initial-index sockets
+remain independent. Mesh output always requests all three geometry
+components, retaining the selected list/NumPy output formats and the
+existing mesh grouping. No attributes are stored inside the Mesh itself.

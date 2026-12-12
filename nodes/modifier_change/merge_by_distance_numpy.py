@@ -11,6 +11,8 @@ import numpy as np
 
 from sverchok.data_structure import updateNode, numpy_list_match_modes
 from sverchok.node_tree import SverchCustomTreeNode
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_input_mode_property, mesh_output_mode_property
+from sverchok.utils.mesh.mesh_transport import compose_meshes
 from sverchok.utils.mesh.merge_numpy import merge_by_distance
 from sverchok.utils.mesh.sv_mesh_core.buffers import RaggedArray
 from sverchok.utils.mesh.sv_mesh_core.data_nesting import map_mesh_tree_data
@@ -104,7 +106,7 @@ class SV_MT_MergeByDistanceNumpyOutputs(bpy.types.Menu):
             self.layout.prop(node, name, text=label)
 
 
-class SvMergeByDistanceNumpyNode(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
+class SvMergeByDistanceNumpyNode(SvMeshTransportMixin, ModifierNode, SverchCustomTreeNode, bpy.types.Node):
     """
     Triggers: Weld, Doubled Verts
     Tooltip: Merge vertices by distance with optional data provenance.
@@ -115,6 +117,11 @@ class SvMergeByDistanceNumpyNode(ModifierNode, SverchCustomTreeNode, bpy.types.N
     bl_label = 'Merge by Distance'
     bl_icon = 'AUTOMERGE_ON'
     sv_icon = 'SV_REMOVE_DOUBLES'
+
+    mesh_component_inputs = ('Vertices', 'Edges', 'Polygons')
+    mesh_component_outputs = mesh_component_inputs
+    mesh_input_mode: mesh_input_mode_property()
+    mesh_output_mode: mesh_output_mode_property()
 
     distance: FloatProperty(name='Distance', default=0.001, min=0,
                             update=updateNode)
@@ -151,7 +158,10 @@ class SvMergeByDistanceNumpyNode(ModifierNode, SverchCustomTreeNode, bpy.types.N
                  ('Polygons', 'Polygons'), ('Verts Mask', 'Mask'),
                  ('VertData', 'VertData'), ('EdgeData', 'EdgeData'),
                  ('FaceData', 'FaceData')]
-        return [(self.inputs[a], self.outputs[b]) for a, b in pairs]
+        links = [(self.inputs[a], self.outputs[b]) for a, b in pairs]
+        if 'Mesh' in self.inputs and 'Mesh' in self.outputs:
+            links.append((self.inputs['Mesh'], self.outputs['Mesh']))
+        return links
 
     def sv_init(self, context):
         # Geometry and mask first; arbitrary attributes last.
@@ -183,6 +193,7 @@ class SvMergeByDistanceNumpyNode(ModifierNode, SverchCustomTreeNode, bpy.types.N
         layout.prop(self, 'mesh_data', text='Mesh Data')
 
     def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
         layout.prop(self, 'mode')
         layout.prop(self, 'list_match')
         layout.prop(self, 'mesh_data')
@@ -198,16 +209,30 @@ class SvMergeByDistanceNumpyNode(ModifierNode, SverchCustomTreeNode, bpy.types.N
         layout.menu(SV_MT_MergeByDistanceNumpyOutputs.bl_idname, text='NumPy outputs')
 
     def process(self):
-        if not self.inputs['Vertices'].is_linked or not any(s.is_linked for s in self.outputs):
+        native = self.uses_mesh_input()
+        if not (native or self.inputs['Vertices'].is_linked) or not any(s.is_linked for s in self.outputs):
             return
         linked = {socket.name for socket in self.outputs if socket.is_linked}
+        want_mesh = self.mesh_output_linked()
+        if want_mesh:
+            linked.update(self.mesh_component_outputs)
         numpy_flags = (self.numpy_vertices, self.numpy_edges, False,
                        self.numpy_doubles, self.numpy_mask,
                        self.numpy_vert_data, self.numpy_edge_data,
                        self.numpy_face_data, False, False, False)
-        vertices = self.inputs['Vertices'].sv_get(default=[[]], deepcopy=False)
-        polygons = (self.inputs['Polygons'].sv_get(default=[[]], deepcopy=False)
-                    if self.inputs['Polygons'].is_linked else [])
+        if native:
+            vertices, edges, polygons = self.read_geometry()
+            if not len(vertices):
+                for socket in self.outputs:
+                    if socket.is_linked:
+                        socket.sv_set([])
+                return
+        else:
+            vertices = self.inputs['Vertices'].sv_get(default=[[]], deepcopy=False)
+            polygons = (self.inputs['Polygons'].sv_get(default=[[]], deepcopy=False)
+                        if self.inputs['Polygons'].is_linked else [])
+            edges = (self.inputs['Edges'].sv_get(default=[[]], deepcopy=False)
+                     if self.inputs['Edges'].is_linked else [])
         face_data = (self.inputs['FaceData'].sv_get(default=[[]], deepcopy=False)
                      if self.inputs['FaceData'].is_linked else [])
         mask = (self.inputs['Verts Mask'].sv_get(default=[[]], deepcopy=False)
@@ -215,8 +240,6 @@ class SvMergeByDistanceNumpyNode(ModifierNode, SverchCustomTreeNode, bpy.types.N
         distance_values = (_distance_socket_data(
             self.inputs['Distance'].sv_get(default=[[self.distance]], deepcopy=False))
             if self.inputs['Distance'].is_linked else self.distance)
-        edges = (self.inputs['Edges'].sv_get(default=[[]], deepcopy=False)
-                 if self.inputs['Edges'].is_linked else [])
         vert_data = (self.inputs['VertData'].sv_get(default=[[]], deepcopy=False)
                      if self.inputs['VertData'].is_linked else [])
         edge_data = (self.inputs['EdgeData'].sv_get(default=[[]], deepcopy=False)
@@ -230,7 +253,9 @@ class SvMergeByDistanceNumpyNode(ModifierNode, SverchCustomTreeNode, bpy.types.N
         metadata_names = {'VertData', 'EdgeData', 'Vert Init Index',
                           'Edge Init Index', 'Face Init Index'}
         wants_metadata = bool(metadata_names & linked)
-        extra_edges_linked = self.inputs['Edges'].is_linked
+        extra_edges_linked = native or self.inputs['Edges'].is_linked
+        if reference and native:
+            raise NotImplementedError('Mesh input requires GRID; BMesh (Legacy) uses a single PolyEdge input.')
         if reference and (wants_metadata or extra_edges_linked):
             # No fabricated provenance for the legacy backend.
             raise NotImplementedError(
@@ -275,7 +300,10 @@ class SvMergeByDistanceNumpyNode(ModifierNode, SverchCustomTreeNode, bpy.types.N
                          for i, value in enumerate(ordered))
 
         out = map_mesh_tree_data(*source, evaluate, matching=self.list_match)
-        for socket, data in zip(self.outputs, out):
+        if want_mesh:
+            self.outputs['Mesh'].sv_set(compose_meshes(*out[:3]))
+        for name, data in zip(OUTPUT_NAMES, out):
+            socket = self.outputs[name]
             if socket.is_linked:
                 socket.sv_set(data)
 
