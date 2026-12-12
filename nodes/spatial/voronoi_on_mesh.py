@@ -35,6 +35,8 @@ import bpy
 from bpy.props import FloatProperty, EnumProperty, BoolProperty, IntProperty
 import bmesh
 
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_input_mode_property, mesh_output_mode_property
+from sverchok.utils.mesh.mesh_transport import compose_meshes
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode, zip_long_repeat, ensure_nesting_level, get_data_nesting_level, ensure_min_nesting
 from sverchok.ui.sv_icons import custom_icon
@@ -758,7 +760,7 @@ class SV_PT_ViewportDisplayInformationVoronoiOnMeshMK5(bpy.types.Panel):
         pass
 
 
-class SvVoronoiOnMeshNodeMK5(SverchCustomTreeNode, bpy.types.Node):
+class SvVoronoiOnMeshNodeMK5(SvMeshTransportMixin, SverchCustomTreeNode, bpy.types.Node):
     """
     Triggers: Voronoi Mesh
     Tooltip: Generate Voronoi diagram on the surface of a mesh object
@@ -944,6 +946,18 @@ class SvVoronoiOnMeshNodeMK5(SverchCustomTreeNode, bpy.types.Node):
         col3.prop(self, "mask_mode", expand=True)
 
 
+    mesh_component_inputs = ('vertices', None, 'polygons')
+    mesh_component_outputs = ('vertices', 'edges', 'polygons')
+    mesh_input_mode: mesh_input_mode_property()
+    mesh_output_mode: mesh_output_mode_property()
+
+    def sv_update(self):
+        super().sv_update()
+        if 'Mesh' in self.inputs:
+            self.inputs['Mesh'].custom_draw = 'draw_vertices_in_socket'
+        if 'Mesh' in self.outputs:
+            self.outputs['Mesh'].custom_draw = 'draw_vertices_out_socket'
+
     def sv_init(self, context):
         self.width = 250
         self.inputs.new('SvVerticesSocket', 'vertices'          ).label     = 'Vertices'
@@ -1019,6 +1033,10 @@ class SvVoronoiOnMeshNodeMK5(SverchCustomTreeNode, bpy.types.Node):
         self.outputs["polygonsOuterMasks"]      .hide = True
         self.outputs["polygonsInnerMasks"]      .hide = True
 
+        self.init_mesh_input()
+        self.init_mesh_output()
+        self.inputs['Mesh'].custom_draw = 'draw_vertices_in_socket'
+        self.outputs['Mesh'].custom_draw = 'draw_vertices_out_socket'
         self.update_sockets(context)
 
     def draw_buttons(self, context, layout):
@@ -1070,6 +1088,7 @@ class SvVoronoiOnMeshNodeMK5(SverchCustomTreeNode, bpy.types.Node):
         pass
 
     def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
         grid = layout.grid_flow(row_major=True, columns=2, align=True)
 
         row21 = grid.row()
@@ -1121,14 +1140,23 @@ class SvVoronoiOnMeshNodeMK5(SverchCustomTreeNode, bpy.types.Node):
         if not any(socket.is_linked for socket in self.outputs):
             return
         
-        if self.inputs["vertices"].is_linked:
-            if self.inputs["polygons"].is_linked==False:
-                raise Exception(f'socket Polygons are not connected')
-            if self.inputs["voronoi_sites"].is_linked==False:
-                raise Exception(f'socket "Voronoi Sites" are not connected')
+        native = self.uses_mesh_input()
+        if native or self.inputs["vertices"].is_linked:
+            if not native and not self.inputs["polygons"].is_linked:
+                raise Exception('socket Polygons are not connected')
+            if not self.inputs["voronoi_sites"].is_linked:
+                raise Exception('socket "Voronoi Sites" are not connected')
 
-        verts_in    = self.inputs['vertices']      .sv_get(deepcopy=False)
-        faces_in    = self.inputs['polygons']      .sv_get(deepcopy=False)
+        if native:
+            verts_in, _, faces_in = self.read_geometry(flatten=True)
+            if not verts_in:
+                for socket in self.outputs:
+                    if socket.is_linked:
+                        socket.sv_set([])
+                return
+        else:
+            verts_in = self.inputs['vertices'].sv_get(deepcopy=False)
+            faces_in = self.inputs['polygons'].sv_get(deepcopy=False)
         _Matrices   = self.inputs['matrices'].sv_get(default=[[Matrix()]], deepcopy=False)
         Matrices2   = ensure_nesting_level(_Matrices, 2)
         sites_in    = self.inputs['voronoi_sites'] .sv_get(deepcopy=False)
@@ -1572,6 +1600,8 @@ class SvVoronoiOnMeshNodeMK5(SverchCustomTreeNode, bpy.types.Node):
 
             pass
 
+        if self.mesh_output_linked():
+            self.outputs['Mesh'].sv_set(compose_meshes(verts_out, edges_out, faces_out))
         self.outputs['vertices'             ].sv_set(verts_out)
         self.outputs['verticesOuter'        ].sv_set(vertsOuter_out)
         self.outputs['verticesInner'        ].sv_set(vertsInner_out)
