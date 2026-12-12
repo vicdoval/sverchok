@@ -1867,18 +1867,18 @@ def _accumulate_edge_angles(verts, targets, pairs, rest, stiffness, resultant):
         resultant[center, 2] += (z+w)*scale
 
 
-def _accumulate_polygon_angles(verts, polygons, adjacent, edges, rest, stiffness, resultant):
-    # As in pols_normals, use the first three vertices even for quads/n-gons.
-    normals = np.empty((len(polygons), 3), dtype=np.float64)
-    for i in range(len(polygons)):
+def _polygon_angle_normals(verts,polygons,normals,first,last):
+    for i in range(first,last):
         a,b,c = polygons[i,0],polygons[i,1],polygons[i,2]
         x,y,z = verts[b,0]-verts[a,0],verts[b,1]-verts[a,1],verts[b,2]-verts[a,2]
         u,v,w = verts[c,0]-verts[a,0],verts[c,1]-verts[a,1],verts[c,2]-verts[a,2]
         nx,ny,nz = y*w-z*v,z*u-x*w,x*v-y*u
         length = sqrt(nx*nx+ny*ny+nz*nz)
         normals[i,0],normals[i,1],normals[i,2] = nx/length,ny/length,nz/length
-    contributions = np.empty((len(edges), 3), dtype=np.float64)
-    for i in range(len(edges)):
+
+
+def _polygon_angle_contributions(normals,adjacent,rest,stiffness,contributions,first,last):
+    for i in range(first,last):
         a,b = adjacent[i,0],adjacent[i,1]
         x,y,z = normals[a,0],normals[a,1],normals[a,2]
         u,v,w = normals[b,0],normals[b,1],normals[b,2]
@@ -1887,6 +1887,14 @@ def _accumulate_polygon_angles(verts, polygons, adjacent, edges, rest, stiffness
         contributions[i,0] = (x+u)*scale
         contributions[i,1] = (y+v)*scale
         contributions[i,2] = (z+w)*scale
+
+
+def _accumulate_polygon_angles(verts, polygons, adjacent, edges, rest, stiffness, resultant):
+    # As in pols_normals, use the first three vertices even for quads/n-gons.
+    normals=np.empty((len(polygons),3),dtype=np.float64)
+    _polygon_angle_normals(verts,polygons,normals,0,len(polygons))
+    contributions=np.empty((len(edges),3),dtype=np.float64)
+    _polygon_angle_contributions(normals,adjacent,rest,stiffness,contributions,0,len(edges))
     # Match the two separate np.add.at calls in the reference implementation.
     for endpoint in range(2):
         for i in range(len(edges)):
@@ -1898,8 +1906,31 @@ def _accumulate_polygon_angles(verts, polygons, adjacent, edges, rest, stiffness
 _edge_angles_numba = _polygon_angles_numba = None
 if numba is not None and not numba.config.DISABLE_JIT:
     _edge_angles_numba = numba.njit(cache=True, boundscheck=True, error_model="numpy")(_accumulate_edge_angles)
+    _polygon_angle_normals = numba.extending.register_jitable(_polygon_angle_normals)
+    _polygon_angle_contributions = numba.extending.register_jitable(_polygon_angle_contributions)
     _polygon_angles_numba = numba.njit(cache=True, boundscheck=True, error_model="numpy")(_accumulate_polygon_angles)
 HAS_NUMBA_ANGLES = _edge_angles_numba is not None
+
+_polygon_angles_parallel=None
+if HAS_NUMBA_ANGLES:
+    @numba.njit(cache=True,parallel=True,boundscheck=True,error_model="numpy")
+    def _polygon_angles_parallel(verts,polygons,adjacent,rest,stiffness,offsets,incidences,resultant):
+        normals=np.empty((len(polygons),3),dtype=np.float64)
+        contributions=np.empty((len(adjacent),3),dtype=np.float64)
+        block_size=128
+        for block in numba.prange((len(normals)+block_size-1)//block_size):
+            first=block*block_size
+            _polygon_angle_normals(verts,polygons,normals,first,min(first+block_size,len(normals)))
+        for block in numba.prange((len(contributions)+block_size-1)//block_size):
+            first=block*block_size
+            _polygon_angle_contributions(normals,adjacent,rest,stiffness,contributions,
+                                         first,min(first+block_size,len(contributions)))
+        for vertex in numba.prange(len(resultant)):
+            for j in range(offsets[vertex],offsets[vertex+1]):
+                edge=incidences[j]%len(contributions)
+                for axis in range(3):
+                    resultant[vertex,axis]+=contributions[edge,axis]
+
 
 
 class _AngleAcceleration:
