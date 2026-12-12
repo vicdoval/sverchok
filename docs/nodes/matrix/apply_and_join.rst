@@ -104,3 +104,13 @@ Examples
 * Matrix-> :doc:`Matrix In </nodes/matrix/matrix_in_mk4>`
 * Viz-> :doc:`Mesh Viewer </nodes/viz/mesh_viewer>`
 * Text-> :doc:`Stethoscope </nodes/text/stethoscope_v28>`
+Mesh input and output
+---------------------
+
+Choose Geometry Input and Geometry Output in the N-panel. Mesh objects
+are matched atomically to matrices, preserving empty edge and face
+collections. A single matrix shares the source topology; replicated or
+joined geometry uses the existing index-offset kernel. When requesting
+Mesh output from traditional inputs, connected topology must have the
+same object/group structure as vertices; omit a missing topology socket.
+Legacy Components-only operation retains its existing vectorization.
