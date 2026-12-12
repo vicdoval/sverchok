@@ -22,7 +22,7 @@ from bpy.props import (
 from sverchok.ui.nodeview_space_menu import get_add_node_menu
 from sverchok.utils.sv_link_search import (
     SearchEntry, configure_node, describe_socket, find_socket, operation_variants,
-    ranked_entries, socket_available,
+    ranked_entries, socket_available, is_mesh_variant,
 )
 
 
@@ -140,7 +140,8 @@ def collect_node_type(node_type, variants=None):
                 remember_ports(node, settings)
                 for sockets in (node.inputs, node.outputs):
                     for index, socket in enumerate(sockets):
-                        if socket_available(socket):
+                        if socket_available(socket) and (
+                                not is_mesh_variant(settings) or socket.bl_idname == 'SvMeshSocket'):
                             result.append(SearchEntry(
                                 node_type, node.bl_label, operation, settings,
                                 describe_socket(socket, index)))

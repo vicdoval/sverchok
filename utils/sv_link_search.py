@@ -227,6 +227,10 @@ def connection_score(source, destination):
                 return 0
             return 15 if 'generic' in {a, b} else 10
         return 0
+    # Mesh values cross representation boundaries explicitly through Compose
+    # and Decompose. Do not suggest incompatible generic socket conversions.
+    if 'SvMeshSocket' in (out_type, in_type):
+        return None
     # Adaptive list data outputs can eventually carry the requested type when
     # their upstream input is connected. This is distinct from numeric Strings
     # outputs: Length, Index, masks and statistics remain excluded.
@@ -269,7 +273,7 @@ def enum_options(node, property_name):
     return [(item.identifier, item.name) for item in prop.enum_items if item.identifier]
 
 
-def operation_variants(node):
+def _component_operation_variants(node):
     """Read the node's existing RNA enums; no duplicate list of operations."""
     if node.bl_idname == 'SvComponentAnalyzerNode':
         for component, label in enum_options(node, 'mode'):
@@ -286,6 +290,24 @@ def operation_variants(node):
             yield (((prop_name, value),), label)
     else:
         yield ((), '')
+
+
+def operation_variants(node):
+    """Retain the original catalogue and add opt-in native Mesh variants."""
+    mesh_settings = []
+    for name in ('mesh_input_mode','mesh_output_mode'):
+        if hasattr(node,name) and name in node.bl_rna.properties:
+            if any(value == 'MESH' for value,_ in enum_options(node,name)):
+                mesh_settings.append((name,'MESH'))
+    for settings,label in _component_operation_variants(node):
+        yield settings,label
+        if mesh_settings:
+            yield settings + tuple(mesh_settings), (label + ' > ' if label else '') + 'Mesh'
+
+
+def is_mesh_variant(settings):
+    return any(name in ('mesh_input_mode','mesh_output_mode') and value == 'MESH'
+               for name,value in settings)
 
 
 def configure_node(node, settings):
