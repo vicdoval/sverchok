@@ -84,9 +84,9 @@ jobs:
         NUMBA_NUM_THREADS: '4'
       run: |
         mkdir -p benchmark-results
-        bash ./run_tests.sh 'adaptive_polygons*_tests.py' -o adaptive_grid_weld_ci.log || { cat tests/adaptive_final_ci.log; exit 1; }
-        cat tests/adaptive_final_ci.log
-        cp tests/adaptive_final_ci.log benchmark-results/
+        bash ./run_tests.sh 'adaptive_polygons*_tests.py' -o adaptive_grid_weld_ci.log || { cat tests/adaptive_grid_weld_ci.log; exit 1; }
+        cat tests/adaptive_grid_weld_ci.log
+        cp tests/adaptive_grid_weld_ci.log benchmark-results/
     - name: Compare BMesh and GRID with matched output settings
       env:
         NUMBA_NUM_THREADS: '4'
