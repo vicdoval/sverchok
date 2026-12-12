@@ -50,8 +50,8 @@ def apply_matrices(
     _apply_matrices = matrix_apply_np if isinstance(vertices, np.ndarray) else apply_matrix_to_vertices_py
 
     sub_vertices = []
-    sub_edges = [edges] * len(matrices) if edges else None
-    sub_polygons = [polygons] * len(matrices) if polygons else None
+    sub_edges = [edges] * len(matrices) if edges is not None and len(edges) else None
+    sub_polygons = [polygons] * len(matrices) if polygons is not None and len(polygons) else None
     for matrix in matrices:
         sub_vertices.append(_apply_matrices(vertices, matrix))
 
@@ -98,22 +98,22 @@ def join_meshes(*, vertices: List[SvVerts], edges: List[SvEdges], polygons: List
     if edges:
         vertexes_number = 0
         for i, es in enumerate(edges):
-            if es:
+            if es is not None and len(es):
                 if isinstance(es, np.ndarray):
                     joined_edges.extend((es + vertexes_number).tolist())
                 else:
                     joined_edges.extend([(e[0] + vertexes_number, e[1] + vertexes_number) for e in es])
-                vertexes_number += len(vertices[i])
+            vertexes_number += len(vertices[i])
 
     if polygons:
         vertexes_number = 0
         for i, ps in enumerate(polygons):
-            if ps:
+            if ps is not None and len(ps):
                 if isinstance(ps, np.ndarray):
                     joined_polygons.extend((ps + vertexes_number).tolist())
                 else:
                     joined_polygons.extend([[i + vertexes_number for i in p] for p in ps])
-                vertexes_number += len(vertices[i])
+            vertexes_number += len(vertices[i])
 
     return joined_vertices, joined_edges, joined_polygons
 
