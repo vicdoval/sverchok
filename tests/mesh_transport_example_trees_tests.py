@@ -143,6 +143,17 @@ class MeshTransportExampleTreesTests(EmptyTreeTestCase):
                 evaluate(restored)
                 (self.verify_bevel if i==0 else self.verify_hybrid)(restored)
 
+    def test_catalogue_examples(self):
+        import sverchok
+        folder = Path(sverchok.__file__).parent / 'json_examples' / 'Introduction'
+        for i,name in enumerate(EXAMPLES):
+            with self.temporary_node_tree('Catalogue Mesh example '+str(i)) as tree:
+                importer = JSONImporter.init_from_path(str(folder/(name+'.json')))
+                importer.import_into_tree(tree,print_log=False)
+                self.assertFalse(importer.has_fails,importer.fail_massage)
+                evaluate(tree)
+                (self.verify_bevel if i==0 else self.verify_hybrid)(tree)
+
     def test_real_muted_native_branch(self):
         bevel_example(self.tree)
         evaluate(self.tree)

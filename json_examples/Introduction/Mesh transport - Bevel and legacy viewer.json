@@ -1,0 +1,457 @@
+{
+  "export_version": "1.0",
+  "main_tree": {
+    "nodes": {
+      "Source box": {
+        "attributes": {
+          "location": [
+            0,
+            0
+          ],
+          "width": 180,
+          "label": "Source box",
+          "color": [
+            0,
+            0.5,
+            0.5
+          ],
+          "use_custom_color": true
+        },
+        "properties": {
+          "mesh_output_mode": "BOTH"
+        },
+        "inputs": {
+          "Size": {
+            "bl_idname": "SvStringsSocket",
+            "name": "Size",
+            "properties": {
+              "prop_name": "Size"
+            }
+          },
+          "Divx": {
+            "bl_idname": "SvStringsSocket",
+            "name": "Divx",
+            "properties": {
+              "prop_name": "Divx"
+            }
+          },
+          "Divy": {
+            "bl_idname": "SvStringsSocket",
+            "name": "Divy",
+            "properties": {
+              "prop_name": "Divy"
+            }
+          },
+          "Divz": {
+            "bl_idname": "SvStringsSocket",
+            "name": "Divz",
+            "properties": {
+              "prop_name": "Divz"
+            }
+          },
+          "Matrix": {
+            "bl_idname": "SvMatrixSocket",
+            "name": "Matrix"
+          }
+        },
+        "outputs": {
+          "Vers": {
+            "bl_idname": "SvVerticesSocket",
+            "name": "Vers"
+          },
+          "Edgs": {
+            "bl_idname": "SvStringsSocket",
+            "name": "Edgs"
+          },
+          "Pols": {
+            "bl_idname": "SvStringsSocket",
+            "name": "Pols"
+          },
+          "Mesh": {
+            "bl_idname": "SvMeshSocket",
+            "name": "Mesh"
+          }
+        },
+        "bl_idname": "SvBoxNodeMk2"
+      },
+      "Translate without copying topology": {
+        "attributes": {
+          "location": [
+            240,
+            0
+          ],
+          "width": 180,
+          "label": "Translate without copying topology"
+        },
+        "properties": {
+          "mesh_input_mode": "MESH",
+          "mesh_output_mode": "MESH",
+          "movement_vectors": [
+            2.5,
+            0,
+            0
+          ]
+        },
+        "inputs": {
+          "Vertices": {
+            "bl_idname": "SvVerticesSocket",
+            "name": "Vertices",
+            "attributes": {
+              "hide": true
+            }
+          },
+          "Movement Vectors": {
+            "bl_idname": "SvVerticesSocket",
+            "name": "Movement Vectors",
+            "properties": {
+              "prop_name": "movement_vectors"
+            }
+          },
+          "Strength": {
+            "bl_idname": "SvStringsSocket",
+            "name": "Strength",
+            "properties": {
+              "prop_name": "strength"
+            }
+          },
+          "Mesh": {
+            "bl_idname": "SvMeshSocket",
+            "name": "Mesh"
+          }
+        },
+        "outputs": {
+          "Vertices": {
+            "bl_idname": "SvVerticesSocket",
+            "name": "Vertices",
+            "attributes": {
+              "hide": true
+            }
+          },
+          "Mesh": {
+            "bl_idname": "SvMeshSocket",
+            "name": "Mesh"
+          }
+        },
+        "bl_idname": "SvMoveNodeMk3"
+      },
+      "Bevel moved box": {
+        "attributes": {
+          "location": [
+            490,
+            0
+          ],
+          "width": 180,
+          "label": "Bevel moved box"
+        },
+        "properties": {
+          "mesh_input_mode": "MESH",
+          "mesh_output_mode": "MESH",
+          "offset_amounts": 0.10000000149011612
+        },
+        "inputs": {
+          "vertices": {
+            "bl_idname": "SvVerticesSocket",
+            "name": "vertices",
+            "attributes": {
+              "hide": true
+            },
+            "properties": {
+              "label": "Vertices"
+            }
+          },
+          "edges": {
+            "bl_idname": "SvStringsSocket",
+            "name": "edges",
+            "attributes": {
+              "hide": true
+            },
+            "properties": {
+              "label": "Edges"
+            }
+          },
+          "polygons": {
+            "bl_idname": "SvStringsSocket",
+            "name": "polygons",
+            "attributes": {
+              "hide": true
+            },
+            "properties": {
+              "label": "Polygons"
+            }
+          },
+          "FaceData": {
+            "bl_idname": "SvStringsSocket",
+            "name": "FaceData"
+          },
+          "BevelFaceData": {
+            "bl_idname": "SvStringsSocket",
+            "name": "BevelFaceData"
+          },
+          "sub_elements_selected": {
+            "bl_idname": "SvStringsSocket",
+            "name": "sub_elements_selected",
+            "properties": {
+              "label": "Edges selected",
+              "custom_draw": "draw_sub_elements_selected_in_socket"
+            }
+          },
+          "offset_amounts": {
+            "bl_idname": "SvStringsSocket",
+            "name": "offset_amounts",
+            "properties": {
+              "prop_name": "offset_amounts",
+              "label": "Amounts",
+              "custom_draw": "draw_amounts_in_socket"
+            }
+          },
+          "bevel_segments": {
+            "bl_idname": "SvStringsSocket",
+            "name": "bevel_segments",
+            "properties": {
+              "prop_name": "bevel_segments",
+              "label": "Segments"
+            }
+          },
+          "bevel_profiles": {
+            "bl_idname": "SvStringsSocket",
+            "name": "bevel_profiles",
+            "properties": {
+              "prop_name": "bevel_profiles",
+              "label": "Profiles"
+            }
+          },
+          "spread": {
+            "bl_idname": "SvStringsSocket",
+            "name": "spread",
+            "attributes": {
+              "hide": true
+            },
+            "properties": {
+              "prop_name": "spread",
+              "label": "Spread"
+            }
+          },
+          "Mesh": {
+            "bl_idname": "SvMeshSocket",
+            "name": "Mesh"
+          }
+        },
+        "outputs": {
+          "vertices": {
+            "bl_idname": "SvVerticesSocket",
+            "name": "vertices",
+            "attributes": {
+              "hide": true
+            },
+            "properties": {
+              "label": "Vertices"
+            }
+          },
+          "edges": {
+            "bl_idname": "SvStringsSocket",
+            "name": "edges",
+            "attributes": {
+              "hide": true
+            },
+            "properties": {
+              "label": "Edges"
+            }
+          },
+          "polygons": {
+            "bl_idname": "SvStringsSocket",
+            "name": "polygons",
+            "attributes": {
+              "hide": true
+            },
+            "properties": {
+              "label": "Polygons"
+            }
+          },
+          "FaceData": {
+            "bl_idname": "SvStringsSocket",
+            "name": "FaceData"
+          },
+          "NewPolys": {
+            "bl_idname": "SvStringsSocket",
+            "name": "NewPolys"
+          },
+          "Mesh": {
+            "bl_idname": "SvMeshSocket",
+            "name": "Mesh"
+          }
+        },
+        "bl_idname": "SvBevelNodeMK2"
+      },
+      "Bevel result": {
+        "attributes": {
+          "location": [
+            740,
+            0
+          ],
+          "width": 180,
+          "label": "Bevel result",
+          "color": [
+            1,
+            0.5889999866485596,
+            0.21400000154972076
+          ],
+          "use_custom_color": true
+        },
+        "properties": {
+          "mesh_input_mode": "MESH",
+          "fast_mesh_update": false,
+          "show_wireframe": true
+        },
+        "inputs": {
+          "vertices": {
+            "bl_idname": "SvVerticesSocket",
+            "name": "vertices",
+            "attributes": {
+              "hide": true
+            }
+          },
+          "edges": {
+            "bl_idname": "SvStringsSocket",
+            "name": "edges",
+            "attributes": {
+              "hide": true
+            },
+            "properties": {
+              "custom_draw": "draw_edges_props"
+            }
+          },
+          "faces": {
+            "bl_idname": "SvStringsSocket",
+            "name": "faces",
+            "attributes": {
+              "hide": true
+            }
+          },
+          "material_idx": {
+            "bl_idname": "SvStringsSocket",
+            "name": "material_idx"
+          },
+          "matrix": {
+            "bl_idname": "SvMatrixSocket",
+            "name": "matrix",
+            "properties": {
+              "custom_draw": "draw_matrix_props"
+            }
+          },
+          "Mesh": {
+            "bl_idname": "SvMeshSocket",
+            "name": "Mesh"
+          }
+        },
+        "outputs": {
+          "Objects": {
+            "bl_idname": "SvObjectSocket",
+            "name": "Objects"
+          }
+        },
+        "bl_idname": "SvMeshViewer"
+      },
+      "Original components": {
+        "attributes": {
+          "location": [
+            490,
+            -330
+          ],
+          "width": 180,
+          "label": "Original components",
+          "color": [
+            1,
+            0.5889999866485596,
+            0.21400000154972076
+          ],
+          "use_custom_color": true
+        },
+        "properties": {
+          "base_data_name": "Beta",
+          "fast_mesh_update": false,
+          "show_wireframe": true
+        },
+        "inputs": {
+          "vertices": {
+            "bl_idname": "SvVerticesSocket",
+            "name": "vertices"
+          },
+          "edges": {
+            "bl_idname": "SvStringsSocket",
+            "name": "edges",
+            "properties": {
+              "custom_draw": "draw_edges_props"
+            }
+          },
+          "faces": {
+            "bl_idname": "SvStringsSocket",
+            "name": "faces"
+          },
+          "material_idx": {
+            "bl_idname": "SvStringsSocket",
+            "name": "material_idx"
+          },
+          "matrix": {
+            "bl_idname": "SvMatrixSocket",
+            "name": "matrix",
+            "properties": {
+              "custom_draw": "draw_matrix_props"
+            }
+          },
+          "Mesh": {
+            "bl_idname": "SvMeshSocket",
+            "name": "Mesh",
+            "attributes": {
+              "hide": true
+            }
+          }
+        },
+        "outputs": {
+          "Objects": {
+            "bl_idname": "SvObjectSocket",
+            "name": "Objects"
+          }
+        },
+        "bl_idname": "SvMeshViewer"
+      }
+    },
+    "links": [
+      {
+        "from_node": "Source box",
+        "from_socket": "Mesh",
+        "to_node": "Translate without copying topology",
+        "to_socket": "Mesh"
+      },
+      {
+        "from_node": "Translate without copying topology",
+        "from_socket": "Mesh",
+        "to_node": "Bevel moved box",
+        "to_socket": "Mesh"
+      },
+      {
+        "from_node": "Bevel moved box",
+        "from_socket": "Mesh",
+        "to_node": "Bevel result",
+        "to_socket": "Mesh"
+      },
+      {
+        "from_node": "Source box",
+        "from_socket": "Vers",
+        "to_node": "Original components",
+        "to_socket": "vertices"
+      },
+      {
+        "from_node": "Source box",
+        "from_socket": "Edgs",
+        "to_node": "Original components",
+        "to_socket": "edges"
+      },
+      {
+        "from_node": "Source box",
+        "from_socket": "Pols",
+        "to_node": "Original components",
+        "to_socket": "faces"
+      }
+    ]
+  }
+}
