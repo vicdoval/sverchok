@@ -19,12 +19,14 @@
 import bpy
 from bpy.props import FloatProperty, EnumProperty, BoolProperty, IntProperty
 
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_output_mode_property
+from sverchok.utils.mesh.mesh_transport import compose_meshes
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode, zip_long_repeat
 from sverchok.utils.voronoi import voronoi_bounded
 
 
-class Voronoi2DNode(SverchCustomTreeNode, bpy.types.Node):
+class Voronoi2DNode(SvMeshTransportMixin, SverchCustomTreeNode, bpy.types.Node):
     """
     Triggers: Voronoi vr
     Tooltip: Generate 2D Voronoi diagram for a set of vertices.
@@ -62,9 +64,14 @@ class Voronoi2DNode(SverchCustomTreeNode, bpy.types.Node):
         default = True,
         update = updateNode)
 
+    def sv_update(self):
+        super().sv_update()
+        if 'Faces' in self.outputs and not self.outputs['Faces'].is_linked:
+            self.outputs['Faces'].hide_safe = not self.make_faces or self.mesh_output_mode == 'MESH'
+
     def update_sockets(self, context):
         if 'Faces' in self.outputs:
-            self.outputs['Faces'].hide_safe = not self.make_faces
+            self.outputs['Faces'].hide_safe = not self.make_faces or self.mesh_output_mode == 'MESH'
         if 'MaxSides' in self.inputs:
             self.inputs['MaxSides'].hide_safe = not self.make_faces
         updateNode(self, context)
@@ -88,12 +95,16 @@ class Voronoi2DNode(SverchCustomTreeNode, bpy.types.Node):
         min=3,
         update=updateNode)
 
+    mesh_component_outputs = ('Vertices', 'Edges', 'Faces')
+    mesh_output_mode: mesh_output_mode_property()
+
     def sv_init(self, context):
         self.inputs.new('SvVerticesSocket', "Vertices")
         self.inputs.new('SvStringsSocket', 'MaxSides').prop_name = 'max_sides'
         self.outputs.new('SvVerticesSocket', "Vertices")
         self.outputs.new('SvStringsSocket', "Edges")
         self.outputs.new('SvStringsSocket', "Faces")
+        self.init_mesh_output()
         self.update_sockets(context)
 
     def draw_buttons(self, context, layout):
@@ -106,6 +117,7 @@ class Voronoi2DNode(SverchCustomTreeNode, bpy.types.Node):
         layout.prop(self, "make_faces")
 
     def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
         self.draw_buttons(context, layout)
         if self.make_faces:
             layout.prop(self, 'ordered_faces')
@@ -115,7 +127,7 @@ class Voronoi2DNode(SverchCustomTreeNode, bpy.types.Node):
         if not self.inputs['Vertices'].is_linked:
             return
 
-        if not self.outputs['Vertices'].is_linked:
+        if not (self.outputs['Vertices'].is_linked or self.mesh_output_linked()):
             return
 
         points_in = self.inputs['Vertices'].sv_get()
@@ -146,6 +158,8 @@ class Voronoi2DNode(SverchCustomTreeNode, bpy.types.Node):
             #edges_out.append(finite_edges)
 
         # outputs
+        if self.mesh_output_linked():
+            self.outputs['Mesh'].sv_set(compose_meshes(pts_out, edges_out, faces_out if self.make_faces else None))
         self.outputs['Vertices'].sv_set(pts_out)
         self.outputs['Edges'].sv_set(edges_out)
         if 'Faces' in self.outputs and self.make_faces:
