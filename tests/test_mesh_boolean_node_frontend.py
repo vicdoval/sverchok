@@ -18,8 +18,9 @@ class FakeSocket:
         self.data=data if data is not None else [[]]
         self.is_linked=linked
         self.hide_safe=False
+        self.hide=False
         self.output=None
-    def sv_get(self,default=None):
+    def sv_get(self,default=None,deepcopy=True):
         return self.data if self.data is not None else default
     def sv_set(self,v):
         self.output=v
@@ -34,6 +35,8 @@ class FakeSockets(list):
     def __contains__(self,key):
         if isinstance(key,str):return any(s.name==key for s in self)
         return super().__contains__(key)
+    def get(self,name,default=None):
+        return self[name] if name in self else default
     def new(self,kind,name):
         socket=FakeSocket(name,linked=False)
         self.append(socket)
@@ -63,7 +66,7 @@ class FrontendTests(TestCase):
         def module(name):
             m=ModuleType(name);m.__path__=[];sys.modules[name]=m;return m
         for name in ('sverchok','sverchok.nodes','sverchok.nodes.modifier_make',
-                     'sverchok.utils','sverchok.utils.mesh'):
+                     'sverchok.utils','sverchok.utils.mesh','sverchok.utils.nodes_mixins'):
             module(name)
         tree=module('sverchok.node_tree')
         class CustomTree:
@@ -76,6 +79,14 @@ class FrontendTests(TestCase):
             if any(not len(g) for g in groups):return iter(())
             return zip(*[list(g)+[g[-1]]*(maxlen-len(g)) for g in groups])
         ds.zip_long_repeat=zip_long_repeat
+        it=module('sverchok.utils.sv_itertools')
+        it.recurse_f_level_control=lambda *args:None
+        for modname,relative in (
+                ('sverchok.utils.mesh.mesh_transport','utils/mesh/mesh_transport.py'),
+                ('sverchok.utils.nodes_mixins.mesh_transport','utils/nodes_mixins/mesh_transport.py'),
+                ('sverchok.utils.nodes_mixins.boolean_mesh_transport','utils/nodes_mixins/boolean_mesh_transport.py')):
+            spec=importlib.util.spec_from_file_location(modname,ROOT/relative)
+            mod=importlib.util.module_from_spec(spec);sys.modules[modname]=mod;spec.loader.exec_module(mod)
         engine=module('sverchok.utils.mesh.mesh_boolean')
         engine.mesh_boolean=mock.Mock(return_value=fake_result())
         engine.accumulate_mesh_boolean=mock.Mock(return_value=[fake_result()])
@@ -102,6 +113,8 @@ class FrontendTests(TestCase):
         self.node=self.cls()
         self.node.inputs=FakeSockets()
         self.node.outputs=FakeSockets()
+        self.node.mesh_input_mode='COMPONENTS'
+        self.node.mesh_output_mode='COMPONENTS'
         self.node.nest_objs=False
         self.node.out_last=True
         self.node.operation='UNION'
@@ -159,6 +172,23 @@ class FrontendTests(TestCase):
         self.node.nest_objs=True;self.node.out_last=True
         self.node.process()
         self.assertTrue(self.acc.call_args.kwargs['only_final'])
+
+    def test_native_mixed_operands_and_mesh_only(self):
+        from sverchok.utils.mesh.mesh_transport import SvMesh
+        self.node.mesh_input_mode='MESH'
+        self.node.sync_boolean_inputs()
+        self.node.mesh_output_mode='MESH'
+        self.node._sync_geometry(self.node.outputs,self.node.mesh_component_outputs,'MESH')
+        mesh=SvMesh([[0,0,0]],[],[[0,0,0]])
+        self.node.inputs['Mesh A'].data=[mesh]
+        self.node.inputs['Mesh A'].is_linked=True
+        for o in self.node.outputs:
+            o.is_linked=o.name=='Mesh'
+        self.node.process()
+        self.solver.assert_called_once()
+        self.assertIs(self.solver.call_args.args[0],mesh.vertices)
+        self.assertIs(self.solver.call_args.args[1],mesh.faces)
+        self.assertEqual(self.node.outputs['Mesh'].output[0].faces,[[0,1,1]])
 
     def test_unlinked_skip(self):
         for o in self.node.outputs:o.is_linked=False
