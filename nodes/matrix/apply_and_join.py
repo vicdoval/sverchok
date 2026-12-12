@@ -25,6 +25,8 @@ from bpy.props import BoolProperty, EnumProperty
 from mathutils import Matrix
 
 from sverchok.node_tree import SverchCustomTreeNode
+from sverchok.utils.mesh.mesh_transport import SvMesh, compose_meshes, component_tree, iter_meshes
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_input_mode_property, mesh_output_mode_property
 from sverchok.data_structure import updateNode
 from sverchok.utils.mesh_functions import apply_matrix_to_vertices_py
 from sverchok.utils.vectorize import vectorize, devectorize, SvVerts, SvEdges, SvPolys
@@ -50,8 +52,8 @@ def apply_matrices(
     _apply_matrices = matrix_apply_np if isinstance(vertices, np.ndarray) else apply_matrix_to_vertices_py
 
     sub_vertices = []
-    sub_edges = [edges] * len(matrices) if edges else None
-    sub_polygons = [polygons] * len(matrices) if polygons else None
+    sub_edges = [edges] * len(matrices) if edges is not None and len(edges) else None
+    sub_polygons = [polygons] * len(matrices) if polygons is not None and len(polygons) else None
     for matrix in matrices:
         sub_vertices.append(_apply_matrices(vertices, matrix))
 
@@ -98,27 +100,73 @@ def join_meshes(*, vertices: List[SvVerts], edges: List[SvEdges], polygons: List
     if edges:
         vertexes_number = 0
         for i, es in enumerate(edges):
-            if es:
+            if es is not None and len(es):
                 if isinstance(es, np.ndarray):
                     joined_edges.extend((es + vertexes_number).tolist())
                 else:
                     joined_edges.extend([(e[0] + vertexes_number, e[1] + vertexes_number) for e in es])
-                vertexes_number += len(vertices[i])
+            vertexes_number += len(vertices[i])
 
     if polygons:
         vertexes_number = 0
         for i, ps in enumerate(polygons):
-            if ps:
+            if ps is not None and len(ps):
                 if isinstance(ps, np.ndarray):
                     joined_polygons.extend((ps + vertexes_number).tolist())
                 else:
                     joined_polygons.extend([[i + vertexes_number for i in p] for p in ps])
-                vertexes_number += len(vertices[i])
+            vertexes_number += len(vertices[i])
 
     return joined_vertices, joined_edges, joined_polygons
 
 
-class SvMatrixApplyJoinNode(SverchCustomTreeNode, bpy.types.Node):
+def transform_meshes(meshes, matrices, implementation, do_join):
+    """Match atomic mesh leaves with the existing vectorizer.
+
+    Empty edge/face collections stay associated with their vertices.
+    The existing coordinate and join kernels do the geometric work.
+    """
+    def single(*, mesh, matrix: Matrix):
+        if not isinstance(mesh, SvMesh):
+            return []
+        v, _, _ = apply_matrix(vertices=mesh.vertices, edges=None,
+                               polygons=None, matrix=matrix,
+                               implementation=implementation)
+        return mesh.with_vertices(v)
+
+    def multiple(*, mesh, matrices: List[Matrix]):
+        if not isinstance(mesh, SvMesh):
+            return []
+        if not matrices:
+            return mesh
+        if len(matrices) == 1:
+            return single(mesh=mesh, matrix=matrices[0])
+        v,e,f = apply_matrices(vertices=mesh.vertices, edges=mesh.edges,
+                              polygons=mesh.faces, matrices=matrices,
+                              implementation=implementation)
+        return SvMesh(v,e,f)
+
+    if not meshes:
+        return []
+    if matrices:
+        if isinstance(matrices[0], (list, tuple)):
+            result = vectorize(multiple, match_mode='REPEAT')(mesh=meshes, matrices=matrices)
+        else:
+            result = vectorize(single, match_mode='REPEAT')(mesh=meshes, matrix=matrices)
+    else:
+        result = meshes
+    if do_join:
+        flat = [mesh for mesh in iter_meshes(result) if len(mesh.vertices)]
+        if not flat:
+            return []
+        v,e,f = join_meshes(vertices=[m.vertices for m in flat],
+                            edges=[m.edges for m in flat],
+                            polygons=[m.faces for m in flat])
+        return [SvMesh(v,e,f)]
+    return result
+
+
+class SvMatrixApplyJoinNode(SvMeshTransportMixin, SverchCustomTreeNode, bpy.types.Node):
     """
     Triggers: matrix mesh join
     Tooltip: Multiply vectors on matrices with several objects in output, processes edges & faces too. It can also join the output meshes in to a single one\n\t-\n\tIn: Verts, Edges, Faces, Matrices\n\tParam: Join On/[Off]\n\tOut:Verts, Edges, Faces
@@ -140,6 +188,11 @@ class SvMatrixApplyJoinNode(SverchCustomTreeNode, bpy.types.Node):
         description='Choose calculation method (See Documentation)',
         default="Python", update=updateNode)
 
+    mesh_component_inputs = ('Vertices', 'Edges', 'Faces')
+    mesh_component_outputs = mesh_component_inputs
+    mesh_input_mode: mesh_input_mode_property()
+    mesh_output_mode: mesh_output_mode_property()
+
     def sv_init(self, context):
         self.inputs.new('SvVerticesSocket', "Vertices")
         self.inputs.new('SvStringsSocket', "Edges")
@@ -149,19 +202,25 @@ class SvMatrixApplyJoinNode(SverchCustomTreeNode, bpy.types.Node):
         self.outputs.new('SvVerticesSocket', "Vertices")
         self.outputs.new('SvStringsSocket', "Edges")
         self.outputs.new('SvStringsSocket', "Faces")
+        self.init_mesh_input()
+        self.init_mesh_output()
 
     @property
     def sv_internal_links(self):
-        return [
+        links = [
             (self.inputs[0], self.outputs[0]),
             (self.inputs[1], self.outputs[1]),
             (self.inputs[2], self.outputs[2]),
         ]
+        if 'Mesh' in self.inputs and 'Mesh' in self.outputs:
+            links.append((self.inputs['Mesh'],self.outputs['Mesh']))
+        return links
 
     def draw_buttons(self, context, layout):
         layout.prop(self, "do_join")
 
     def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
         layout.prop(self, "do_join")
 
         layout.label(text="Implementation:")
@@ -172,10 +231,28 @@ class SvMatrixApplyJoinNode(SverchCustomTreeNode, bpy.types.Node):
         layout.prop_menu_enum(self, "implementation", text="Implementation")
 
     def process(self):
+        matrices = self.inputs['Matrices'].sv_get(default=[], deepcopy=False)
+        native = self.uses_mesh_input()
+        if native or self.mesh_output_linked():
+            if native:
+                meshes = self.inputs['Mesh'].sv_get(default=[], deepcopy=False)
+            else:
+                vertices, edges, faces = self.read_geometry()
+                # Explicit Mesh output requires aligned component objects.
+                # Never repeat missing topology from a neighbouring mesh.
+                meshes = compose_meshes(vertices, edges if len(edges) else None,
+                                        faces if len(faces) else None)
+            result = transform_meshes(meshes, matrices, self.implementation, self.do_join)
+            if self.mesh_output_linked():
+                self.outputs['Mesh'].sv_set(result)
+            for name,role in zip(self.mesh_component_outputs,('vertices','edges','faces')):
+                if self.outputs[name].is_linked:
+                    self.outputs[name].sv_set(component_tree(result,role))
+            return
+
         vertices = self.inputs['Vertices'].sv_get(default=[], deepcopy=False)
         edges = self.inputs['Edges'].sv_get(default=[], deepcopy=False)
         faces = self.inputs['Faces'].sv_get(default=[], deepcopy=False)
-        matrices = self.inputs['Matrices'].sv_get(default=[], deepcopy=False)
 
         # fixing matrices nesting level if necessary, this is for back capability, can be removed later on
         if matrices:
