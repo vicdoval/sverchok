@@ -79,6 +79,9 @@ jobs:
       env:
         BLENDER: ./installation/blender/blender-softwaregl
 
+    - name: Borrowed Mesh mutation audit
+      run: ./installation/blender/blender-softwaregl -b --addons sverchok --python-exit-code 1 --python tests/audit_mesh_transport_borrowing.py
+
     - name: Mesh transport benchmarks
       run: |
         rm -f mesh_transport_benchmark.csv
