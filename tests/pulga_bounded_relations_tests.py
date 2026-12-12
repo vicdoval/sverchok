@@ -45,7 +45,8 @@ class BoundedRelationsTests(unittest.TestCase):
                         forces += [core.SvAlignForce(magnitude,[.5],[1.]),
                                    core.SvAttractionForce(magnitude,[2.],[1.],stop),
                                    core.SvCollisionForce([.0002])]
-                        with patch.object(core,'_BOUNDED_RELATION_MIN_PARTICLES',threshold):
+                        with patch.multiple(core,_BOUNDED_RELATION_MIN_PARTICLES=threshold,
+                                            _BOUNDED_RELATION_NUMPY_MIN_PARTICLES=threshold):
                             ps=system(verts.copy(),forces,use_numba=jit,
                                       velocity=vel.copy(),radii=radii.copy(),
                                       density=density.copy(),limit=[.005])
@@ -65,8 +66,9 @@ class BoundedRelationsTests(unittest.TestCase):
     def test_mixed_or_unknown_forces_keep_reference(self):
         verts=np.zeros((8,3))
         for extra in (core.SvCollisionForce([.001],use_spatial=True),
-                      core.SvWorldForceMk2([[0,0,-1]],[.001],False)):
-            with patch.object(core,'_BOUNDED_RELATION_MIN_PARTICLES',1):
+                      core.SvTimedForce(core.SvWorldForceMk2([[0,0,-1]],[.001],False),0,10)):
+            with patch.multiple(core,_BOUNDED_RELATION_MIN_PARTICLES=1,
+                                _BOUNDED_RELATION_NUMPY_MIN_PARTICLES=1):
                 ps=system(verts,[core.SvCollisionForce([.001]),extra])
             self.assertIsNone(ps._bounded_relations)
             self.assertTrue(hasattr(ps.relations,'indexes'))
@@ -84,7 +86,8 @@ class BoundedRelationsTests(unittest.TestCase):
                         core.SvFitForceMk2([.0001],[.05],[.6],'Absolute'),
                         core.SvAlignForce([.001],[.5],[1.]),
                         core.SvAttractionForce([.0001],[1.],[1.],True)]
-                with patch.object(core,'_BOUNDED_RELATION_MIN_PARTICLES',threshold):
+                with patch.multiple(core,_BOUNDED_RELATION_MIN_PARTICLES=threshold,
+                                            _BOUNDED_RELATION_NUMPY_MIN_PARTICLES=threshold):
                     return system(verts.copy(),forces,use_numba=False,radii=radii.copy(),limit=[.005])
             tracemalloc.start()
             try:
@@ -122,7 +125,8 @@ class BoundedRelationsTests(unittest.TestCase):
                     core.SvFitForceMk2([.0001],[.05],[.6],'Absolute'),
                     core.SvAlignForce([.001],[.5],[1.]),
                     core.SvAttractionForce([.0001],[1.],[1.],True)]
-            with patch.object(core,'_BOUNDED_RELATION_MIN_PARTICLES',threshold):
+            with patch.multiple(core,_BOUNDED_RELATION_MIN_PARTICLES=threshold,
+                                            _BOUNDED_RELATION_NUMPY_MIN_PARTICLES=threshold):
                 ps=system(verts.copy(),forces,use_numba=True,radii=radii.copy(),
                           velocity=vel.copy(),limit=[.005])
             ps.iterate()
@@ -139,3 +143,35 @@ class BoundedRelationsTests(unittest.TestCase):
         for x,y in zip(*states):
             np.testing.assert_allclose(x,y,rtol=2e-10,atol=2e-10)
         print(f'PULGA bounded JIT n={n} dense={timings[0]:.6f}s bounded={timings[1]:.6f}s speedup={timings[0]/timings[1]:.3f}x')
+
+
+    def test_local_forces_and_moving_pins(self):
+        rng=np.random.default_rng(45)
+        n=100
+        verts=rng.uniform(0,3,size=(n,3))
+        vel=rng.normal(size=(n,3))*.001
+        radii=rng.uniform(.15,.35,n)
+        for jit in (False,True):
+            states=[]
+            for threshold in (n+1,n):
+                forces=[core.SvCollisionForce([.001]),
+                        core.SvWorldForceMk2([[0,0,-1]],[.00001],False),
+                        core.SvPinForce([0],['XYZ'],[verts[0]+.1],True),
+                        core.SvSpringsForce([(i,i+1) for i in range(n-1)],
+                                            [.0001],[0.],[0.],False,use_numba=jit),
+                        core.SvFitForceMk2([.0001],[.05],[.6],'Absolute'),
+                        core.SvAlignForce([.001],[.5],[1.]),
+                        core.SvAttractionForce([.0001],[1.],[1.],True)]
+                with patch.multiple(core,_BOUNDED_RELATION_MIN_PARTICLES=threshold,
+                                    _BOUNDED_RELATION_NUMPY_MIN_PARTICLES=threshold):
+                    ps=system(verts.copy(),forces,use_numba=jit,radii=radii.copy(),
+                              velocity=vel.copy(),limit=[.005])
+                self.assertEqual(ps._bounded_relations is not None,threshold==n)
+                for _ in range(20):
+                    ps.iterate()
+                states.append(ps)
+            for attr in ('verts','vel','rads','mass'):
+                np.testing.assert_allclose(getattr(states[0],attr),getattr(states[1],attr),
+                                           rtol=2e-10,atol=2e-10)
+            np.testing.assert_allclose(states[0].params['Pins Reactions'],
+                                       states[1].params['Pins Reactions'],rtol=2e-10,atol=2e-10)
