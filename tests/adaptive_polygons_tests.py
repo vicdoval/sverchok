@@ -731,3 +731,38 @@ class AdaptivePolygonsTests(SverchokTestCase):
                 np.testing.assert_array_equal(result[name][0], result[name][1])
             else:
                 self.assertEqual(result[name][0], result[name][1])
+
+
+    def test_grid_weld_vertices_only_skips_topology(self):
+        from unittest.mock import patch
+        from sverchok.utils.mesh import merge_numpy
+        with patch.object(merge_numpy, 'merge_by_distance',
+                          wraps=merge_numpy.merge_by_distance) as weld:
+            result = self.run_node(join=True, remove_doubles=True, weld_backend='GRID',
+                                   output_names=('Vertices',))
+            self.assertEqual(weld.call_count, 1)
+            call = weld.call_args
+            self.assertFalse(call.kwargs['output_edges'])
+            self.assertFalse(call.kwargs['output_polygons'])
+            self.assertEqual(len(call.args[1]), 0)
+            self.assertEqual(len(call.kwargs['edges']), 0)
+        self.assertGreater(len(result['Vertices'][0]), 0)
+
+    def test_grid_weld_bmesh_geometric_parity_on_planar_boundary(self):
+        inputs = {
+            'Vertices Recipient': [[(0,0,0),(1,0,0),(2,0,0),(0,1,0),(1,1,0),(2,1,0)]],
+            'Polygons Recipient': [[[0,1,4,3],[1,2,5,4]]],
+        }
+        def canonical(result):
+            vertices = [tuple(round(float(x),6) for x in v)
+                        for v in result['Vertices'][0]]
+            return (sorted(vertices),
+                    sorted(tuple(sorted(vertices[i] for i in e))
+                           for e in result['Edges'][0]),
+                    sorted(tuple(sorted(vertices[i] for i in f))
+                           for f in result['Polygons'][0]))
+        settings = dict(join=True, remove_doubles=True, normal_mode='FACE')
+        expected = self.run_node(inputs, weld_backend='BMESH', **settings)
+        actual = self.run_node(inputs, weld_backend='GRID', **settings)
+        self.assertEqual(canonical(actual),canonical(expected))
+        self.assertEqual(len(actual['Vertices'][0]),6)
