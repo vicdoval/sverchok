@@ -92,13 +92,24 @@ def join_topology(blocks, vertex_counts, output_numpy=False,
         begin = end
     if output_numpy:
         return result
-    rows = result.tolist()
-    if legacy_edges:
-        # Match the original mesh_functions.join_meshes contract:
-        # array donors yield list rows, Python donors yield tuple rows.
-        for block, first, last in zip(blocks, row_offsets, row_offsets[1:]):
-            if not isinstance(block, np.ndarray):
-                rows[first:last] = map(tuple, rows[first:last])
+    if not legacy_edges or width != 2:
+        return result.tolist()
+    # Do not first allocate a Python list for every edge only to replace
+    # it with a tuple. Convert columns directly and zip contiguous runs
+    # of Python donors; retain list rows for ndarray donors.
+    rows = []
+    begin = 0
+    while begin < len(blocks):
+        array_rows = isinstance(blocks[begin], np.ndarray)
+        end = begin + 1
+        while end < len(blocks) and isinstance(blocks[end], np.ndarray) == array_rows:
+            end += 1
+        view = result[row_offsets[begin]:row_offsets[end]]
+        if array_rows:
+            rows.extend(view.tolist())
+        else:
+            rows.extend(zip(view[:, 0].tolist(), view[:, 1].tolist()))
+        begin = end
     return rows
 
 
