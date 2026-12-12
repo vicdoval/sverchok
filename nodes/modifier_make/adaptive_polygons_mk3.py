@@ -171,8 +171,11 @@ class OutputData():
         self.face_recpt_idx_out = []
 
         weld = node.join and node.remove_doubles
-        self.get_edges = node.outputs['Edges'].is_linked or weld or node.outputs['EdgeRecptIdx'].is_linked
-        self.get_faces = node.outputs['Polygons'].is_linked or weld or node.outputs['FaceRecptIdx'].is_linked or node.outputs['FaceData'].is_linked
+        legacy_weld = weld and self.weld_backend == 'BMESH'
+        self.get_edges = node.outputs['Edges'].is_linked or legacy_weld or node.outputs['EdgeRecptIdx'].is_linked
+        self.get_faces = (node.outputs['Polygons'].is_linked or legacy_weld or
+                          node.outputs['FaceRecptIdx'].is_linked or node.outputs['FaceData'].is_linked or
+                          (weld and self.get_edges))
         self.get_face_data = node.outputs['FaceData'].is_linked
         self.get_vert_recpt_idx = node.outputs['VertRecptIdx'].is_linked
         self.get_edge_recpt_idx = node.outputs['EdgeRecptIdx'].is_linked
@@ -348,6 +351,7 @@ class OutputData():
             edge_data=self.edge_recpt_idx_out if self.get_edge_recpt_idx else (),
             backend='AUTO', reference_version='4.3' if bpy.app.version[:2] == (4, 3) else '5.1',
             output_numpy=True, output_doubles=False, output_mask=False,
+            output_edges=self.get_edges, output_polygons=self.get_faces,
             output_face_data=self.get_face_data, output_mesh_data=need_origins)
         vertices, edges, faces, face_data = result[:4]
         self.verts_out = [vertices.astype(np_float64, copy=False) if self.output_numpy
