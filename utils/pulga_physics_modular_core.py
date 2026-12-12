@@ -2055,8 +2055,44 @@ class SvEdgesAngleForce(_AngleAcceleration):
                 ps.verts[self.rel_idx[:, 0]] - centers,
                 ps.verts[self.rel_idx[:, 1]] - centers)
         self._prepare_angle_kernel(self.rest_ang,len(self.target_v))
+        self._edge_parallel_ready=None
+        self._edge_adjacency=None
+        self._edge_parallel_count=None
+        self._edge_parallel_steps=0
+
+    def _try_parallel(self,ps):
+        if (self._angle_parameters is None or _edge_angles_parallel is None
+                or self._edge_parallel_ready is False
+                or ps.verts.shape!=(ps.v_len,3) or ps.verts.dtype!=np.float64
+                or ps.force_resultant.shape!=ps.verts.shape
+                or ps.force_resultant.dtype!=np.float64
+                or not ps.force_resultant.flags.c_contiguous
+                or not ps.force_resultant.flags.writeable
+                or np.may_share_memory(ps.verts,ps.force_resultant)):
+            return False
+        threads=numba.get_num_threads()
+        if not (2<=threads<=8 and len(self.target_v)>=max(4096,1024*threads)
+                and ps.v_len<=2*len(self.target_v)):
+            return False
+        self._edge_parallel_steps+=1
+        if self._edge_parallel_steps<8:
+            return False
+        if self._edge_parallel_count!=ps.v_len:
+            self._edge_adjacency=_edge_angle_adjacency(self.target_v,ps.v_len)
+            self._edge_parallel_count=ps.v_len
+        args=(ps.verts,self.rel_idx,*self._angle_parameters,
+              *self._edge_adjacency,ps.force_resultant)
+        if self._edge_parallel_ready is None:
+            self._edge_parallel_ready=_compile_numba(_edge_angles_parallel,args)
+        if self._edge_parallel_ready:
+            _edge_angles_parallel(*args)
+            # _numba_ready tracks serial compilation in the parent class.
+            return True
+        return False
 
     def add(self, ps):
+        if self._try_parallel(ps):
+            return
         if self._add_angle_kernel(ps,_edge_angles_numba,(self.target_v,self.rel_idx)):
             return
 
