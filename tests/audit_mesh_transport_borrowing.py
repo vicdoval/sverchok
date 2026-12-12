@@ -5,6 +5,7 @@ Run the transport regression suite with snapshots of every borrowed
 component. No instrumentation is installed in normal node evaluation.
 """
 import copy
+import os
 from collections import Counter
 import unittest
 from unittest.mock import patch
@@ -81,13 +82,16 @@ def main():
             audit.begin(test)
 
     old_nodes.register_all()
-    suite = unittest.TestLoader().discover(get_tests_path(),pattern='mesh_transport*_tests.py')
+    suite = unittest.TestLoader().discover(get_tests_path(),pattern=os.environ.get('MESH_TRANSPORT_AUDIT_PATTERN','mesh_transport*_tests.py'))
     with patch.object(SvMeshSocket,'sv_get',audited):
         result = unittest.TextTestRunner(verbosity=2,resultclass=Result).run(suite)
     for label,count in sorted(audit.reads.items()):
         print('MESH_BORROW_AUDIT',label,count,flush=True)
     print('MESH_BORROW_AUDIT_SUMMARY',dict(tests=result.testsRun,
           consumers=len(audit.reads),reads=sum(audit.reads.values())),flush=True)
+    if os.environ.get('MESH_TRANSPORT_REQUIRE_MANIFOLD') == '1':
+        if not any(label.startswith('SvManifoldBooleanNode.') for label in audit.reads):
+            raise RuntimeError('No borrowed reads from the installed Manifold backend')
     if not result.wasSuccessful() or not audit.reads:
         raise RuntimeError('Borrow audit failed or did not observe Mesh reads')
 
