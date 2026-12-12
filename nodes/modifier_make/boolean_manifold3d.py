@@ -53,6 +53,9 @@ from mathutils import Vector
 from mathutils.geometry import tessellate_polygon as tessellate
 
 from sverchok.node_tree import SverchCustomTreeNode
+from sverchok.utils.nodes_mixins.boolean_mesh_transport import SvBooleanMeshTransportMixin, boolean_input_mode_property
+from sverchok.utils.nodes_mixins.mesh_transport import mesh_output_mode_property
+from sverchok.utils.mesh.mesh_transport import compose_meshes
 from sverchok.data_structure import updateNode, match_long_cycle as mlr
 from sverchok.utils.nodes_mixins.sockets_config import ModifierLiteNode
 from sverchok.utils.sv_bmesh_utils import bmesh_from_pydata, pydata_from_bmesh
@@ -320,7 +323,7 @@ def boolean_manifold(VA, PA, VB, PB, operation,
 # Node
 # ---------------------------------------------------------------------------
 
-class SvManifoldBooleanNode(ModifierLiteNode, SverchCustomTreeNode, bpy.types.Node):
+class SvManifoldBooleanNode(SvBooleanMeshTransportMixin, ModifierLiteNode, SverchCustomTreeNode, bpy.types.Node):
     """Boolean node powered by the manifold3d library"""
     bl_idname = "SvManifoldBooleanNode"
     bl_label = "Manifold Boolean"
@@ -364,12 +367,15 @@ class SvManifoldBooleanNode(ModifierLiteNode, SverchCustomTreeNode, bpy.types.No
     )
 
     def update_mode(self, context):
-        self.inputs["Verts A"].hide_safe = self.nest_objs
-        self.inputs["Polys A"].hide_safe = self.nest_objs
-        self.inputs["Verts B"].hide_safe = self.nest_objs
-        self.inputs["Polys B"].hide_safe = self.nest_objs
-        self.inputs["Verts Nested"].hide_safe = not self.nest_objs
-        self.inputs["Polys Nested"].hide_safe = not self.nest_objs
+        if self.mesh_input_mode == 'MESH' or 'Mesh A' in self.inputs:
+            self.sync_boolean_inputs()
+        else:
+            self.inputs["Verts A"].hide_safe = self.nest_objs
+            self.inputs["Polys A"].hide_safe = self.nest_objs
+            self.inputs["Verts B"].hide_safe = self.nest_objs
+            self.inputs["Polys B"].hide_safe = self.nest_objs
+            self.inputs["Verts Nested"].hide_safe = not self.nest_objs
+            self.inputs["Polys Nested"].hide_safe = not self.nest_objs
         updateNode(self, context)
 
     nest_objs: BoolProperty(
@@ -385,6 +391,10 @@ class SvManifoldBooleanNode(ModifierLiteNode, SverchCustomTreeNode, bpy.types.No
         default=True,
         update=update_mode,
     )
+
+    mesh_component_outputs = ('Vertices', None, 'Polygons')
+    mesh_input_mode: boolean_input_mode_property()
+    mesh_output_mode: mesh_output_mode_property()
 
     def sv_init(self, context):
         self.inputs.new("SvVerticesSocket", "Verts A")
@@ -402,11 +412,15 @@ class SvManifoldBooleanNode(ModifierLiteNode, SverchCustomTreeNode, bpy.types.No
     @property
     def sv_internal_links(self):
         if self.nest_objs:
-            return [
+            return self.nested_mesh_links([
                 (self.inputs["Verts Nested"], self.outputs[0]),
                 (self.inputs["Polys Nested"], self.outputs[1]),
-            ]
+            ])
         return super().sv_internal_links
+
+    def draw_buttons_ext(self, context, layout):
+        self.draw_boolean_modes(layout)
+        self.draw_buttons(context, layout)
 
     def draw_buttons(self, context, layout):
         if not MANIFOLD_AVAILABLE:
@@ -436,10 +450,12 @@ class SvManifoldBooleanNode(ModifierLiteNode, SverchCustomTreeNode, bpy.types.No
         OutOrig = self.outputs["Face Origins"]
         OutCut = self.outputs["Cut Edges"]
 
-        if not OutV.is_linked:
+        if not (OutV.is_linked or self.mesh_output_linked()):
             return
 
         if not MANIFOLD_AVAILABLE:
+            if self.mesh_output_linked():
+                self.outputs['Mesh'].sv_set([])
             OutV.sv_set([])
             if OutP.is_linked:
                 OutP.sv_set([])
@@ -449,7 +465,6 @@ class SvManifoldBooleanNode(ModifierLiteNode, SverchCustomTreeNode, bpy.types.No
                 OutCut.sv_set([])
             return
 
-        VertA, PolA, VertB, PolB, VertN, PolN = self.inputs
         SMode = self.selected_mode
         allow_ngons = self.allow_ngons
         angle_limit = self.angle_limit
@@ -462,10 +477,8 @@ class SvManifoldBooleanNode(ModifierLiteNode, SverchCustomTreeNode, bpy.types.No
         try:
             if not self.nest_objs:
                 for v1, p1, v2, p2 in zip(*mlr([
-                    VertA.sv_get(default=[[]]),
-                    PolA.sv_get(default=[[]]),
-                    VertB.sv_get(default=[[]]),
-                    PolB.sv_get(default=[[]]),
+                    *self.read_operand('A', default=[[]]),
+                    *self.read_operand('B', default=[[]]),
                 ])):
                     out.append(boolean_manifold(
                         v1, p1, v2, p2, SMode,
@@ -474,9 +487,10 @@ class SvManifoldBooleanNode(ModifierLiteNode, SverchCustomTreeNode, bpy.types.No
                         track_origins=track,
                     ))
             else:
-                vnest = VertN.sv_get(default=[[]])
-                pnest = PolN.sv_get(default=[[]])
+                vnest, pnest = self.read_operand('Nested', default=[[]])
                 if len(vnest) < 2:
+                    if self.mesh_output_linked():
+                        self.outputs['Mesh'].sv_set([])
                     OutV.sv_set([])
                     if OutP.is_linked:
                         OutP.sv_set([])
@@ -514,9 +528,13 @@ class SvManifoldBooleanNode(ModifierLiteNode, SverchCustomTreeNode, bpy.types.No
         finally:
             sys.setrecursionlimit(recursionlimit)
 
-        OutV.sv_set([i[0] for i in out])
+        vertices = [i[0] for i in out]
+        polygons = [i[1] for i in out]
+        if self.mesh_output_linked():
+            self.outputs['Mesh'].sv_set(compose_meshes(vertices, None, polygons))
+        OutV.sv_set(vertices)
         if OutP.is_linked:
-            OutP.sv_set([i[1] for i in out])
+            OutP.sv_set(polygons)
         if OutOrig.is_linked:
             OutOrig.sv_set([i[2] if i[2] is not None else [] for i in out])
         if OutCut.is_linked:

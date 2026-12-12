@@ -20,6 +20,9 @@ import bpy
 import sys
 from bpy.props import EnumProperty, BoolProperty
 from sverchok.node_tree import SverchCustomTreeNode
+from sverchok.utils.nodes_mixins.boolean_mesh_transport import SvBooleanMeshTransportMixin, boolean_input_mode_property
+from sverchok.utils.nodes_mixins.mesh_transport import mesh_output_mode_property
+from sverchok.utils.mesh.mesh_transport import compose_meshes
 from sverchok.data_structure import updateNode, match_long_cycle as mlr
 from sverchok.utils.nodes_mixins.sockets_config import ModifierLiteNode
 
@@ -71,7 +74,7 @@ def boolean_internal(VA, PA, VB, PB, operation, solver):
 
     return verts, faces
 
-class SvInternalBooleanNode(ModifierLiteNode, SverchCustomTreeNode, bpy.types.Node):
+class SvInternalBooleanNode(SvBooleanMeshTransportMixin, ModifierLiteNode, SverchCustomTreeNode, bpy.types.Node):
     '''Internal Boolean Node using Blender’s Boolean Modifier'''
     bl_idname = 'SvInternalBooleanNode'
     bl_label = 'Internal Boolean'
@@ -99,12 +102,15 @@ class SvInternalBooleanNode(ModifierLiteNode, SverchCustomTreeNode, bpy.types.No
         update=updateNode)
 
     def update_mode(self, context):
-        self.inputs['Verts A'].hide_safe = self.nest_objs
-        self.inputs['Polys A'].hide_safe = self.nest_objs
-        self.inputs['Verts B'].hide_safe = self.nest_objs
-        self.inputs['Polys B'].hide_safe = self.nest_objs
-        self.inputs['Verts Nested'].hide_safe = not self.nest_objs
-        self.inputs['Polys Nested'].hide_safe = not self.nest_objs
+        if self.mesh_input_mode == 'MESH' or 'Mesh A' in self.inputs:
+            self.sync_boolean_inputs()
+        else:
+            self.inputs['Verts A'].hide_safe = self.nest_objs
+            self.inputs['Polys A'].hide_safe = self.nest_objs
+            self.inputs['Verts B'].hide_safe = self.nest_objs
+            self.inputs['Polys B'].hide_safe = self.nest_objs
+            self.inputs['Verts Nested'].hide_safe = not self.nest_objs
+            self.inputs['Polys Nested'].hide_safe = not self.nest_objs
         updateNode(self, context)
 
     nest_objs: BoolProperty(
@@ -119,6 +125,10 @@ class SvInternalBooleanNode(ModifierLiteNode, SverchCustomTreeNode, bpy.types.No
         default=True,
         update=update_mode)
 
+    mesh_component_outputs = ('Vertices', None, 'Polygons')
+    mesh_input_mode: boolean_input_mode_property()
+    mesh_output_mode: mesh_output_mode_property()
+
     def sv_init(self, context):
         self.inputs.new('SvVerticesSocket', 'Verts A')
         self.inputs.new('SvStringsSocket',  'Polys A')
@@ -132,12 +142,16 @@ class SvInternalBooleanNode(ModifierLiteNode, SverchCustomTreeNode, bpy.types.No
     @property
     def sv_internal_links(self):
         if self.nest_objs:
-            return [
+            return self.nested_mesh_links([
                 (self.inputs['Verts Nested'], self.outputs[0]),
                 (self.inputs['Polys Nested'], self.outputs[1]),
-            ]
+            ])
         else:
             return super().sv_internal_links
+
+    def draw_buttons_ext(self, context, layout):
+        self.draw_boolean_modes(layout)
+        self.draw_buttons(context, layout)
 
     def draw_buttons(self, context, layout):
         row = layout.row()
@@ -149,10 +163,9 @@ class SvInternalBooleanNode(ModifierLiteNode, SverchCustomTreeNode, bpy.types.No
             col.prop(self, "out_last", toggle=True)
 
     def process(self):
-        OutV, OutP = self.outputs
-        if not OutV.is_linked:
+        OutV, OutP = self.outputs['Vertices'], self.outputs['Polygons']
+        if not (OutV.is_linked or self.mesh_output_linked()):
             return
-        VertA, PolA, VertB, PolB, VertN, PolN = self.inputs
         SMode = self.selected_mode
         solver = self.solver_options
         out = []
@@ -160,11 +173,18 @@ class SvInternalBooleanNode(ModifierLiteNode, SverchCustomTreeNode, bpy.types.No
         sys.setrecursionlimit(10000)
 
         if not self.nest_objs:
-            for v1, p1, v2, p2 in zip(*mlr([VertA.sv_get(), PolA.sv_get(),
-                                              VertB.sv_get(), PolB.sv_get()])):
+            for v1, p1, v2, p2 in zip(*mlr([*self.read_operand('A'), *self.read_operand('B')])):
                 out.append(boolean_internal(v1, p1, v2, p2, SMode, solver))
         else:
-            vnest, pnest = VertN.sv_get(), PolN.sv_get()
+            vnest, pnest = self.read_operand('Nested')
+            if len(vnest) < 2 and 'Mesh Nested' in self.inputs and self.inputs['Mesh Nested'].is_linked:
+                sys.setrecursionlimit(recursionlimit)
+                if self.mesh_output_linked():
+                    self.outputs['Mesh'].sv_set([])
+                OutV.sv_set([])
+                if OutP.is_linked:
+                    OutP.sv_set([])
+                return
             First = boolean_internal(vnest[0], pnest[0], vnest[1], pnest[1], SMode, solver)
             if not self.out_last:
                 out.append(First)
@@ -176,9 +196,13 @@ class SvInternalBooleanNode(ModifierLiteNode, SverchCustomTreeNode, bpy.types.No
                     First = boolean_internal(First[0], First[1], vnest[i], pnest[i], SMode, solver)
                 out.append(First)
         sys.setrecursionlimit(recursionlimit)
-        OutV.sv_set([i[0] for i in out])
+        vertices = [i[0] for i in out]
+        polygons = [i[1] for i in out]
+        if self.mesh_output_linked():
+            self.outputs['Mesh'].sv_set(compose_meshes(vertices, None, polygons))
+        OutV.sv_set(vertices)
         if OutP.is_linked:
-            OutP.sv_set([i[1] for i in out])
+            OutP.sv_set(polygons)
 
 def register():
     bpy.utils.register_class(SvInternalBooleanNode)

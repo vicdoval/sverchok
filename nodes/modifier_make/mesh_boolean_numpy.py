@@ -8,12 +8,15 @@ import bpy
 from bpy.props import BoolProperty, BoolVectorProperty, EnumProperty, FloatProperty
 
 from sverchok.node_tree import SverchCustomTreeNode
+from sverchok.utils.nodes_mixins.boolean_mesh_transport import SvBooleanMeshTransportMixin, boolean_input_mode_property
+from sverchok.utils.nodes_mixins.mesh_transport import mesh_output_mode_property
+from sverchok.utils.mesh.mesh_transport import compose_meshes
 from sverchok.data_structure import updateNode, zip_long_repeat
 from sverchok.utils.mesh.mesh_boolean import mesh_boolean, accumulate_mesh_boolean
 from sverchok.utils.mesh.mesh_cut import HAS_SCIPY, HAS_NUMBA
 
 
-class SvMeshBooleanNpNode(SverchCustomTreeNode, bpy.types.Node):
+class SvMeshBooleanNpNode(SvBooleanMeshTransportMixin, SverchCustomTreeNode, bpy.types.Node):
     """Triggers: Boolean NumPy mesh union difference intersect; Tooltip: Blender-free Boolean mesh operations with optional SciPy and Numba acceleration"""
     bl_idname = 'SvMeshBooleanNpNode'
     bl_label = 'Mesh Boolean (NumPy)'
@@ -78,10 +81,13 @@ class SvMeshBooleanNpNode(SverchCustomTreeNode, bpy.types.Node):
 
     def update_mode(self, context):
         self._ensure_nested_sockets()
-        for name in ('Vertices A', 'Faces A', 'Vertices B', 'Faces B'):
-            self.inputs[name].hide_safe = self.nest_objs
-        for name in ('Vertices Nested', 'Faces Nested'):
-            self.inputs[name].hide_safe = not self.nest_objs
+        if self.mesh_input_mode == 'MESH' or 'Mesh A' in self.inputs:
+            self.sync_boolean_inputs()
+        else:
+            for name in ('Vertices A', 'Faces A', 'Vertices B', 'Faces B'):
+                self.inputs[name].hide_safe = self.nest_objs
+            for name in ('Vertices Nested', 'Faces Nested'):
+                self.inputs[name].hide_safe = not self.nest_objs
         updateNode(self, context)
 
     def update_sockets(self, context):
@@ -89,6 +95,12 @@ class SvMeshBooleanNpNode(SverchCustomTreeNode, bpy.types.Node):
             if name in self.outputs:
                 self.outputs[name].hide_safe = not self.advanced_outputs
         updateNode(self, context)
+
+    mesh_component_outputs = ('Vertices', 'Edges', 'Faces')
+    mesh_input_mode: boolean_input_mode_property()
+    mesh_output_mode: mesh_output_mode_property()
+    boolean_vertex_name = 'Vertices'
+    boolean_face_name = 'Faces'
 
     def sv_init(self, context):
         self.inputs.new('SvVerticesSocket', 'Vertices A')
@@ -109,8 +121,8 @@ class SvMeshBooleanNpNode(SverchCustomTreeNode, bpy.types.Node):
     def sv_internal_links(self):
         if self.nest_objs:
             self._ensure_nested_sockets()
-            return [(self.inputs['Vertices Nested'], self.outputs['Vertices']),
-                    (self.inputs['Faces Nested'], self.outputs['Faces'])]
+            return self.nested_mesh_links([(self.inputs['Vertices Nested'], self.outputs['Vertices']),
+                    (self.inputs['Faces Nested'], self.outputs['Faces'])])
         return super().sv_internal_links
 
     def draw_buttons(self, context, layout):
@@ -122,6 +134,7 @@ class SvMeshBooleanNpNode(SverchCustomTreeNode, bpy.types.Node):
         layout.prop(self, 'advanced_outputs', toggle=True)
 
     def draw_buttons_ext(self, context, layout):
+        self.draw_boolean_modes(layout)
         layout.prop(self, 'acceleration', text='Search')
         layout.prop(self, 'preserve_polygons')
         layout.prop(self, 'tolerance')
@@ -134,7 +147,10 @@ class SvMeshBooleanNpNode(SverchCustomTreeNode, bpy.types.Node):
         layout.label(text='Inputs must be closed, oriented meshes')
 
     def process(self):
-        linked = [socket.is_linked for socket in self.outputs]
+        linked = [self.outputs[name].is_linked for name in ('Vertices','Edges','Faces','Face Sources','Cut Edges Mask')]
+        want_mesh = self.mesh_output_linked()
+        if want_mesh:
+            linked[:3] = [True, True, True]
         if not any(linked):
             return
         backend = {'AUTO': 'auto', 'SCIPY': 'scipy',
@@ -145,17 +161,15 @@ class SvMeshBooleanNpNode(SverchCustomTreeNode, bpy.types.Node):
         results = []
         if self.nest_objs:
             self._ensure_nested_sockets()
-            va = self.inputs['Vertices Nested'].sv_get(default=[[]])
-            fa = self.inputs['Faces Nested'].sv_get(default=[[]])
+            va, fa = self.read_operand('Nested', default=[[]])
             results = accumulate_mesh_boolean(va, fa,
                                               only_final=self.out_last,
                                               **options)
         else:
-            data = [self.inputs[name].sv_get(default=[[]]) for name in
-                    ('Vertices A', 'Faces A', 'Vertices B', 'Faces B')]
+            data = [*self.read_operand('A', default=[[]]), *self.read_operand('B', default=[[]])]
             for va, fa, vb, fb in zip_long_repeat(*data):
                 results.append(mesh_boolean(va, fa, vb, fb, **options))
-        collected = [[] for _ in self.outputs]
+        collected = [[] for _ in linked]
         for result in results:
             if linked[0]:
                 collected[0].append(result.vertices if self.out_np[0]
@@ -169,6 +183,8 @@ class SvMeshBooleanNpNode(SverchCustomTreeNode, bpy.types.Node):
                 collected[3].append(result.face_sources.tolist())
             if linked[4]:
                 collected[4].append(result.cut_edges_mask.tolist())
+        if want_mesh:
+            self.outputs['Mesh'].sv_set(compose_meshes(*collected[:3]))
         for socket, data in zip(self.outputs, collected):
             if socket.is_linked:
                 socket.sv_set(data)
