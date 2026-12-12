@@ -4,6 +4,7 @@ import numpy as np
 import bpy
 from bpy.props import EnumProperty, IntProperty, FloatProperty, BoolProperty
 
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_output_mode_property
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode, zip_long_repeat, ensure_nesting_level
 from sverchok.utils.surface import SvSurface
@@ -11,7 +12,7 @@ from sverchok.utils.surface import SvSurface
 U_SOCKET = 1
 V_SOCKET = 2
 
-class SvEvalSurfaceNode(SverchCustomTreeNode, bpy.types.Node):
+class SvEvalSurfaceNode(SvMeshTransportMixin, SverchCustomTreeNode, bpy.types.Node):
     """
     Triggers: Surface to mesh
     Tooltip: Evaluate Surface
@@ -21,6 +22,15 @@ class SvEvalSurfaceNode(SverchCustomTreeNode, bpy.types.Node):
     bl_icon = 'OUTLINER_OB_EMPTY'
     sv_icon = 'SV_EVAL_SURFACE'
 
+    def sync_topology_visibility(self):
+        for name in ('Edges', 'Faces'):
+            socket = self.outputs[name]
+            socket.hide = not socket.is_linked and (self.eval_mode == 'EXPLICIT' or self.mesh_output_mode == 'MESH')
+
+    def sv_update(self):
+        super().sv_update()
+        self.sync_topology_visibility()
+
     def update_sockets(self, context):
         self.inputs[U_SOCKET].hide_safe = self.eval_mode == 'GRID' or self.input_mode == 'VERTICES'
         self.inputs[V_SOCKET].hide_safe = self.eval_mode == 'GRID' or self.input_mode == 'VERTICES'
@@ -29,8 +39,7 @@ class SvEvalSurfaceNode(SverchCustomTreeNode, bpy.types.Node):
         self.inputs['SamplesU'].hide_safe = self.eval_mode != 'GRID'
         self.inputs['SamplesV'].hide_safe = self.eval_mode != 'GRID'
 
-        self.outputs['Edges'].hide_safe = self.eval_mode == 'EXPLICIT'
-        self.outputs['Faces'].hide_safe = self.eval_mode == 'EXPLICIT'
+        self.sync_topology_visibility()
         updateNode(self, context)
 
     eval_modes = [
@@ -121,8 +130,12 @@ class SvEvalSurfaceNode(SverchCustomTreeNode, bpy.types.Node):
             layout.prop(self, 'clamp_mode', expand=True)
 
     def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
         self.draw_buttons(context, layout)
         layout.prop(self, 'output_numpy')
+
+    mesh_component_outputs = ('Vertices', 'Edges', 'Faces')
+    mesh_output_mode: mesh_output_mode_property()
 
     def sv_init(self, context):
         self.inputs.new('SvSurfaceSocket', "Surface")
@@ -134,6 +147,7 @@ class SvEvalSurfaceNode(SverchCustomTreeNode, bpy.types.Node):
         self.outputs.new('SvVerticesSocket', "Vertices") # 0
         self.outputs.new('SvStringsSocket', "Edges")
         self.outputs.new('SvStringsSocket', "Faces")
+        self.init_mesh_output()
         self.update_sockets(context)
 
     def parse_input(self, verts):
@@ -265,7 +279,7 @@ class SvEvalSurfaceNode(SverchCustomTreeNode, bpy.types.Node):
 
                 if self.eval_mode == 'GRID':
                     target_us, target_vs = self.make_grid_input(surface, samples_u, samples_v)
-                    new_edges, new_faces = self.make_edges_and_faces(samples_u, samples_v, self.outputs['Edges'].is_linked, self.outputs['Faces'].is_linked)
+                    new_edges, new_faces = self.make_edges_and_faces(samples_u, samples_v, self.mesh_output_linked() or self.outputs['Edges'].is_linked, self.mesh_output_linked() or self.outputs['Faces'].is_linked)
                 else:
                     if self.input_mode == 'VERTICES':
                         target_us, target_vs = self.parse_input(target_verts) # this mode take aligned target_us, target_vs
@@ -292,9 +306,7 @@ class SvEvalSurfaceNode(SverchCustomTreeNode, bpy.types.Node):
                 edges_out.append(new_edges)
                 faces_out.append(new_faces)
 
-        self.outputs['Vertices'].sv_set(verts_out)
-        self.outputs['Edges'].sv_set(edges_out)
-        self.outputs['Faces'].sv_set(faces_out)
+        self.publish_geometry(verts_out, edges_out, faces_out)
 
 def register():
     bpy.utils.register_class(SvEvalSurfaceNode)

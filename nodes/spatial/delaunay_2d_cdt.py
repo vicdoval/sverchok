@@ -11,6 +11,7 @@ from itertools import cycle
 import bpy
 from mathutils import Vector
 
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_output_mode_property, mesh_input_mode_property
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import updateNode
 
@@ -46,7 +47,7 @@ def get_delaunay(verts, edges=None, faces=None, face_data=None, mode=0, epsilon=
     return [v.to_3d()[:] for v in new_verts], new_edges, new_faces, face_data_out
 
 
-class SvDelaunay2DCdt(SverchCustomTreeNode, bpy.types.Node):
+class SvDelaunay2DCdt(SvMeshTransportMixin, SverchCustomTreeNode, bpy.types.Node):
     """
     Triggers: Delaunay triangulation 2D
     Tooltip: Can crete triangulation inside given faces or closed edge loops
@@ -72,7 +73,13 @@ class SvDelaunay2DCdt(SverchCustomTreeNode, bpy.types.Node):
             layout.prop(self, 'mode', expand=True)
 
     def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
         layout.prop(self, 'epsilon')
+
+    mesh_component_outputs = ('Verts', 'Edges', 'Faces')
+    mesh_output_mode: mesh_output_mode_property()
+    mesh_component_inputs = mesh_component_outputs
+    mesh_input_mode: mesh_input_mode_property()
 
     def sv_init(self, context):
         if bl_delaunay:
@@ -84,21 +91,30 @@ class SvDelaunay2DCdt(SverchCustomTreeNode, bpy.types.Node):
             self.outputs.new('SvStringsSocket', "Edges")
             self.outputs.new('SvStringsSocket', "Faces")
             self.outputs.new('SvStringsSocket', "Face data")
+            self.init_mesh_output()
+            self.init_mesh_input()
 
     def process(self):
-        if not self.inputs['Verts'].is_linked:
+        native = self.uses_mesh_input()
+        if not (native or self.inputs['Verts'].is_linked):
             return
-
+        if native:
+            verts, edges, faces = self.read_geometry(flatten=True)
+            if not verts:
+                for socket in self.outputs:
+                    if socket.is_linked:
+                        socket.sv_set([])
+                return
+        else:
+            verts = self.inputs['Verts'].sv_get()
+            edges = self.inputs['Edges'].sv_get() if self.inputs['Edges'].is_linked else cycle([None])
+            faces = self.inputs['Faces'].sv_get() if self.inputs['Faces'].is_linked else cycle([None])
         out = []
-        for v, e, f, fd in zip(self.inputs['Verts'].sv_get(),
-                           self.inputs['Edges'].sv_get() if self.inputs['Edges'].is_linked else cycle([None]),
-                           self.inputs['Faces'].sv_get() if self.inputs['Faces'].is_linked else cycle([None]),
+        for v, e, f, fd in zip(verts, edges, faces,
                            self.inputs['Face data'].sv_get() if self.inputs['Face data'].is_linked else cycle([None])):
             out.append(get_delaunay(v, e, f, fd, self.mode_list.index(self.mode), 1 / 10 ** self.epsilon))
         out_v, out_e, out_f, out_fd = zip(*out)
-        self.outputs['Verts'].sv_set(out_v)
-        self.outputs['Edges'].sv_set(out_e)
-        self.outputs['Faces'].sv_set(out_f)
+        self.publish_geometry(out_v, out_e, out_f)
         self.outputs['Face data'].sv_set(out_fd)
 
 
