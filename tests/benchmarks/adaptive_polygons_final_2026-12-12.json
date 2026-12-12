@@ -1,0 +1,3657 @@
+{
+  "workflow_run": 49004625024,
+  "baseline": "a5a37993533c635f194a28b90698b04f579ed659",
+  "candidate_branch": "cbe7c218955750fecb0a66f51fc297660c1e305b",
+  "candidate_merge_revision": "901055468abc67488ae3722cf4b0644a8b98184e",
+  "focused_tests": 76,
+  "cases": [
+    {
+      "config": {
+        "backend": "NumPy",
+        "grid": 3,
+        "donor_grid": 1,
+        "topology": "QUAD",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": false,
+        "output_numpy_topology": false,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "a5a37993533c635f194a28b90698b04f579ed659",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 9,
+      "patch_count": 9,
+      "donor_vertices": 4,
+      "generated_vertices_before_weld": 36,
+      "first_seconds": 0.0018638459999991142,
+      "warm_seconds": [
+        0.0014832769999983952,
+        0.0014942769999990446,
+        0.0014550479999968502,
+        0.0014977120000025934,
+        0.0014885659999990253
+      ],
+      "median_seconds": 0.0014885659999990253,
+      "min_seconds": 0.0014550479999968502,
+      "max_seconds": 0.0014977120000025934,
+      "peak_rss_before_bytes": 442085376,
+      "peak_rss_after_bytes": 442494976,
+      "geometry": {
+        "vertex_count": 36,
+        "finite": true,
+        "coordinate_sum": [
+          54,
+          54,
+          2.7755575615628914e-17
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.12990380823612213
+          ],
+          [
+            3,
+            3,
+            0.12990380823612213
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 0,
+        "Edges_count": 36,
+        "Polygons_count": 9
+      }
+    },
+    {
+      "config": {
+        "backend": "Auto",
+        "grid": 3,
+        "donor_grid": 1,
+        "topology": "QUAD",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": false,
+        "output_numpy_topology": false,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "a5a37993533c635f194a28b90698b04f579ed659",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 9,
+      "patch_count": 9,
+      "donor_vertices": 4,
+      "generated_vertices_before_weld": 36,
+      "first_seconds": 0.0014761159999991946,
+      "warm_seconds": [
+        0.001135990000001641,
+        0.0011232270000007816,
+        0.0011431750000028273,
+        0.001125981999997805,
+        0.0010953849999992826
+      ],
+      "median_seconds": 0.001125981999997805,
+      "min_seconds": 0.0010953849999992826,
+      "max_seconds": 0.0011431750000028273,
+      "peak_rss_before_bytes": 432259072,
+      "peak_rss_after_bytes": 432668672,
+      "geometry": {
+        "vertex_count": 36,
+        "finite": true,
+        "coordinate_sum": [
+          54,
+          54,
+          -7.450580596923828e-9
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.12990382313728333
+          ],
+          [
+            3,
+            3,
+            0.12990382313728333
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 0,
+        "Edges_count": 36,
+        "Polygons_count": 9
+      }
+    },
+    {
+      "config": {
+        "backend": "NumPy",
+        "grid": 100,
+        "donor_grid": 1,
+        "topology": "QUAD",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": false,
+        "output_numpy_topology": false,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "a5a37993533c635f194a28b90698b04f579ed659",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 10000,
+      "patch_count": 10000,
+      "donor_vertices": 4,
+      "generated_vertices_before_weld": 40000,
+      "first_seconds": 0.8195427550000005,
+      "warm_seconds": [
+        0.8397870520000055,
+        0.8427089770000009,
+        0.8634117430000003,
+        0.878528266999993,
+        0.8538741069999958
+      ],
+      "median_seconds": 0.8538741069999958,
+      "min_seconds": 0.8397870520000055,
+      "max_seconds": 0.878528266999993,
+      "peak_rss_before_bytes": 437514240,
+      "peak_rss_after_bytes": 473260032,
+      "geometry": {
+        "vertex_count": 40000,
+        "finite": true,
+        "coordinate_sum": [
+          2000000,
+          2000000,
+          -7.28583859910259e-17
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            100,
+            100,
+            0.15000000596046448
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 0,
+        "Edges_count": 40000,
+        "Polygons_count": 10000
+      }
+    },
+    {
+      "config": {
+        "backend": "Auto",
+        "grid": 100,
+        "donor_grid": 1,
+        "topology": "QUAD",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": false,
+        "output_numpy_topology": false,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "a5a37993533c635f194a28b90698b04f579ed659",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 10000,
+      "patch_count": 10000,
+      "donor_vertices": 4,
+      "generated_vertices_before_weld": 40000,
+      "first_seconds": 0.3908355419999907,
+      "warm_seconds": [
+        0.40126431599999535,
+        0.39075063300001034,
+        0.39549583000000155,
+        0.3967788949999971,
+        0.3970779240000013
+      ],
+      "median_seconds": 0.3967788949999971,
+      "min_seconds": 0.39075063300001034,
+      "max_seconds": 0.40126431599999535,
+      "peak_rss_before_bytes": 437809152,
+      "peak_rss_after_bytes": 471134208,
+      "geometry": {
+        "vertex_count": 40000,
+        "finite": true,
+        "coordinate_sum": [
+          2000000,
+          2000000,
+          2.2495400494197576e-33
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            100,
+            100,
+            0.15000000596046448
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 0,
+        "Edges_count": 40000,
+        "Polygons_count": 10000
+      }
+    },
+    {
+      "config": {
+        "backend": "NumPy",
+        "grid": 100,
+        "donor_grid": 4,
+        "topology": "MIXED",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": false,
+        "output_numpy_topology": false,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "a5a37993533c635f194a28b90698b04f579ed659",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 15000,
+      "patch_count": 15000,
+      "donor_vertices": 25,
+      "generated_vertices_before_weld": 375000,
+      "first_seconds": 3.843990591000008,
+      "warm_seconds": [
+        3.838960155999999,
+        3.951248203000006,
+        3.9909686380000124,
+        4.055958263999997,
+        4.031857211000002
+      ],
+      "median_seconds": 3.9909686380000124,
+      "min_seconds": 3.838960155999999,
+      "max_seconds": 4.055958263999997,
+      "peak_rss_before_bytes": 438525952,
+      "peak_rss_after_bytes": 880238592,
+      "geometry": {
+        "vertex_count": 375000,
+        "finite": true,
+        "coordinate_sum": [
+          18749999.999999505,
+          18737740.47239328,
+          13113.671234829115
+        ],
+        "bounds": [
+          [
+            0,
+            -2.710505431213761e-20,
+            -0.15000000596046448
+          ],
+          [
+            100,
+            100,
+            0.2997331810080322
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 0,
+        "Edges_count": 600000,
+        "Polygons_count": 240000
+      }
+    },
+    {
+      "config": {
+        "backend": "Auto",
+        "grid": 100,
+        "donor_grid": 4,
+        "topology": "MIXED",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": false,
+        "output_numpy_topology": false,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "a5a37993533c635f194a28b90698b04f579ed659",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 15000,
+      "patch_count": 15000,
+      "donor_vertices": 25,
+      "generated_vertices_before_weld": 375000,
+      "first_seconds": 2.7845066290000062,
+      "warm_seconds": [
+        2.750861584000006,
+        2.8171499090000083,
+        2.8308488349999976,
+        2.849605322000002,
+        2.8698928340000123
+      ],
+      "median_seconds": 2.8308488349999976,
+      "min_seconds": 2.750861584000006,
+      "max_seconds": 2.8698928340000123,
+      "peak_rss_before_bytes": 442642432,
+      "peak_rss_after_bytes": 867389440,
+      "geometry": {
+        "vertex_count": 375000,
+        "finite": true,
+        "coordinate_sum": [
+          18749999.480187766,
+          18737739.92501411,
+          13113.670896534422
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            100,
+            100,
+            0.29973316192626953
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 0,
+        "Edges_count": 600000,
+        "Polygons_count": 240000
+      }
+    },
+    {
+      "config": {
+        "backend": "NumPy",
+        "grid": 32,
+        "donor_grid": 15,
+        "topology": "QUAD",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": false,
+        "output_numpy_topology": false,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "a5a37993533c635f194a28b90698b04f579ed659",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 1024,
+      "patch_count": 1024,
+      "donor_vertices": 256,
+      "generated_vertices_before_weld": 262144,
+      "first_seconds": 0.6670574549999913,
+      "warm_seconds": [
+        0.6369765929999858,
+        0.6591826369999865,
+        0.6372966710000014,
+        0.6580627170000071,
+        0.6535912119999807
+      ],
+      "median_seconds": 0.6535912119999807,
+      "min_seconds": 0.6369765929999858,
+      "max_seconds": 0.6591826369999865,
+      "peak_rss_before_bytes": 434634752,
+      "peak_rss_after_bytes": 787456000,
+      "geometry": {
+        "vertex_count": 262144,
+        "finite": true,
+        "coordinate_sum": [
+          4194303.999999999,
+          4194304.000000006,
+          13901.432251766097
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            32,
+            32,
+            0.2956808973825776
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 0,
+        "Edges_count": 491520,
+        "Polygons_count": 230400
+      }
+    },
+    {
+      "config": {
+        "backend": "Auto",
+        "grid": 32,
+        "donor_grid": 15,
+        "topology": "QUAD",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": false,
+        "output_numpy_topology": false,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "a5a37993533c635f194a28b90698b04f579ed659",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 1024,
+      "patch_count": 1024,
+      "donor_vertices": 256,
+      "generated_vertices_before_weld": 262144,
+      "first_seconds": 0.6609681749999936,
+      "warm_seconds": [
+        0.6304582680000124,
+        0.6375793999999928,
+        0.6377492109999991,
+        0.6308318350000093,
+        0.6437320639999768
+      ],
+      "median_seconds": 0.6375793999999928,
+      "min_seconds": 0.6304582680000124,
+      "max_seconds": 0.6437320639999768,
+      "peak_rss_before_bytes": 434696192,
+      "peak_rss_after_bytes": 786898944,
+      "geometry": {
+        "vertex_count": 262144,
+        "finite": true,
+        "coordinate_sum": [
+          4194303.999999999,
+          4194304.000000006,
+          13901.432251766097
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            32,
+            32,
+            0.2956808973825776
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 0,
+        "Edges_count": 491520,
+        "Polygons_count": 230400
+      }
+    },
+    {
+      "config": {
+        "backend": "NumPy",
+        "grid": 60,
+        "donor_grid": 4,
+        "topology": "TRI",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "AUTO",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": false,
+        "output_numpy_topology": false,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "a5a37993533c635f194a28b90698b04f579ed659",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 7200,
+      "patch_count": 7200,
+      "donor_vertices": 25,
+      "generated_vertices_before_weld": 180000,
+      "first_seconds": 2.2972287819999906,
+      "warm_seconds": [
+        2.3301226400000132,
+        2.372009979000012,
+        2.3773441250000076,
+        2.4092061599999965,
+        2.4006771620000222
+      ],
+      "median_seconds": 2.3773441250000076,
+      "min_seconds": 2.3301226400000132,
+      "max_seconds": 2.4092061599999965,
+      "peak_rss_before_bytes": 435703808,
+      "peak_rss_after_bytes": 644263936,
+      "geometry": {
+        "vertex_count": 180000,
+        "finite": true,
+        "coordinate_sum": [
+          5400000.000007139,
+          5391173.14013149,
+          3279.039369397569
+        ],
+        "bounds": [
+          [
+            4.0949136286688725e-9,
+            -1.0842021724855044e-19,
+            -0.1497798255370032
+          ],
+          [
+            59.999999995905085,
+            59.999999995905085,
+            0.2276194727064894
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 0,
+        "Edges_count": 288000,
+        "Polygons_count": 115200
+      }
+    },
+    {
+      "config": {
+        "backend": "Auto",
+        "grid": 60,
+        "donor_grid": 4,
+        "topology": "TRI",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "AUTO",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": false,
+        "output_numpy_topology": false,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "a5a37993533c635f194a28b90698b04f579ed659",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 7200,
+      "patch_count": 7200,
+      "donor_vertices": 25,
+      "generated_vertices_before_weld": 180000,
+      "first_seconds": 1.3108364290000054,
+      "warm_seconds": [
+        1.2829512140000077,
+        1.2875410609999847,
+        1.2993993100000125,
+        1.2942617630000086,
+        1.305256992000011
+      ],
+      "median_seconds": 1.2942617630000086,
+      "min_seconds": 1.2829512140000077,
+      "max_seconds": 1.305256992000011,
+      "peak_rss_before_bytes": 435736576,
+      "peak_rss_after_bytes": 636293120,
+      "geometry": {
+        "vertex_count": 180000,
+        "finite": true,
+        "coordinate_sum": [
+          5399999.777661175,
+          5391172.929334417,
+          3279.039236921817
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.14977982640266418
+          ],
+          [
+            59.999996185302734,
+            59.999996185302734,
+            0.2276194840669632
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 0,
+        "Edges_count": 288000,
+        "Polygons_count": 115200
+      }
+    },
+    {
+      "config": {
+        "backend": "NumPy",
+        "grid": 40,
+        "donor_grid": 4,
+        "topology": "MIXED",
+        "transform": "FRAME",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": false,
+        "output_numpy_topology": false,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "a5a37993533c635f194a28b90698b04f579ed659",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 2400,
+      "patch_count": 8000,
+      "donor_vertices": 25,
+      "generated_vertices_before_weld": 200000,
+      "first_seconds": 0.9921146750000105,
+      "warm_seconds": [
+        1.0765893110000206,
+        1.095147701000002,
+        1.1248415100000102,
+        1.1296114320000186,
+        1.1476463710000075
+      ],
+      "median_seconds": 1.1248415100000102,
+      "min_seconds": 1.0765893110000206,
+      "max_seconds": 1.1476463710000075,
+      "peak_rss_before_bytes": 434769920,
+      "peak_rss_after_bytes": 664690688,
+      "geometry": {
+        "vertex_count": 200000,
+        "finite": true,
+        "coordinate_sum": [
+          4000000.0198632595,
+          4000000.0198632497,
+          6993.159429820487
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            40,
+            40,
+            0.29902994707224684
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 0,
+        "Edges_count": 320000,
+        "Polygons_count": 128000
+      }
+    },
+    {
+      "config": {
+        "backend": "Auto",
+        "grid": 40,
+        "donor_grid": 4,
+        "topology": "MIXED",
+        "transform": "FRAME",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": false,
+        "output_numpy_topology": false,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "a5a37993533c635f194a28b90698b04f579ed659",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 2400,
+      "patch_count": 8000,
+      "donor_vertices": 25,
+      "generated_vertices_before_weld": 200000,
+      "first_seconds": 0.9972816220000027,
+      "warm_seconds": [
+        1.0895879230000105,
+        1.1101259200000015,
+        1.1404350770000065,
+        1.1638891839999985,
+        1.195707155000008
+      ],
+      "median_seconds": 1.1404350770000065,
+      "min_seconds": 1.0895879230000105,
+      "max_seconds": 1.195707155000008,
+      "peak_rss_before_bytes": 439021568,
+      "peak_rss_after_bytes": 669016064,
+      "geometry": {
+        "vertex_count": 200000,
+        "finite": true,
+        "coordinate_sum": [
+          4000000.0198632595,
+          4000000.0198632497,
+          6993.159429820487
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            40,
+            40,
+            0.29902994707224684
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 0,
+        "Edges_count": 320000,
+        "Polygons_count": 128000
+      }
+    },
+    {
+      "config": {
+        "backend": "NumPy",
+        "grid": 20,
+        "donor_grid": 4,
+        "topology": "QUAD",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": false,
+        "weld": false,
+        "output_numpy": false,
+        "output_numpy_topology": false,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "a5a37993533c635f194a28b90698b04f579ed659",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 400,
+      "patch_count": 400,
+      "donor_vertices": 25,
+      "generated_vertices_before_weld": 10000,
+      "first_seconds": 0.03544845900000837,
+      "warm_seconds": [
+        0.03415333199998827,
+        0.03333629700000529,
+        0.033051975999995875,
+        0.032677186999990226,
+        0.032859747999992805
+      ],
+      "median_seconds": 0.033051975999995875,
+      "min_seconds": 0.032677186999990226,
+      "max_seconds": 0.03415333199998827,
+      "peak_rss_before_bytes": 436420608,
+      "peak_rss_after_bytes": 441679872,
+      "geometry": {
+        "vertex_count": 10000,
+        "finite": true,
+        "coordinate_sum": [
+          100000.00000002599,
+          99999.99999999999,
+          349.5266016414448
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            20,
+            20,
+            0.2927343748504345
+          ]
+        ],
+        "vertex_blocks": 400,
+        "numpy_blocks": 0,
+        "Edges_count": 16000,
+        "Polygons_count": 6400
+      }
+    },
+    {
+      "config": {
+        "backend": "Auto",
+        "grid": 20,
+        "donor_grid": 4,
+        "topology": "QUAD",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": false,
+        "weld": false,
+        "output_numpy": false,
+        "output_numpy_topology": false,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "a5a37993533c635f194a28b90698b04f579ed659",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 400,
+      "patch_count": 400,
+      "donor_vertices": 25,
+      "generated_vertices_before_weld": 10000,
+      "first_seconds": 0.034797704999988355,
+      "warm_seconds": [
+        0.034379833999992115,
+        0.032351548999997704,
+        0.03310058699997853,
+        0.03260326900002042,
+        0.03255470800002058
+      ],
+      "median_seconds": 0.03260326900002042,
+      "min_seconds": 0.032351548999997704,
+      "max_seconds": 0.034379833999992115,
+      "peak_rss_before_bytes": 434286592,
+      "peak_rss_after_bytes": 439676928,
+      "geometry": {
+        "vertex_count": 10000,
+        "finite": true,
+        "coordinate_sum": [
+          100000.00000002599,
+          99999.99999999999,
+          349.5266016414448
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            20,
+            20,
+            0.2927343748504345
+          ]
+        ],
+        "vertex_blocks": 400,
+        "numpy_blocks": 0,
+        "Edges_count": 16000,
+        "Polygons_count": 6400
+      }
+    },
+    {
+      "config": {
+        "backend": "NumPy",
+        "grid": 20,
+        "donor_grid": 4,
+        "topology": "QUAD",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": true,
+        "output_numpy": false,
+        "output_numpy_topology": false,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "a5a37993533c635f194a28b90698b04f579ed659",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 400,
+      "patch_count": 400,
+      "donor_vertices": 25,
+      "generated_vertices_before_weld": 10000,
+      "first_seconds": 0.08338082699998495,
+      "warm_seconds": [
+        0.0808008220000147,
+        0.07933193099998448,
+        0.0805643909999958,
+        0.07933517699999015,
+        0.07972636700000635
+      ],
+      "median_seconds": 0.07972636700000635,
+      "min_seconds": 0.07933193099998448,
+      "max_seconds": 0.0808008220000147,
+      "peak_rss_before_bytes": 434294784,
+      "peak_rss_after_bytes": 453476352,
+      "geometry": {
+        "vertex_count": 6561,
+        "finite": true,
+        "coordinate_sum": [
+          65610.00000107288,
+          65610.00000025332,
+          349.52660179999657
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            20,
+            20,
+            0.29273438453674316
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 0,
+        "Edges_count": 12960,
+        "Polygons_count": 6400
+      }
+    },
+    {
+      "config": {
+        "backend": "Auto",
+        "grid": 20,
+        "donor_grid": 4,
+        "topology": "QUAD",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": true,
+        "output_numpy": false,
+        "output_numpy_topology": false,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "a5a37993533c635f194a28b90698b04f579ed659",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 400,
+      "patch_count": 400,
+      "donor_vertices": 25,
+      "generated_vertices_before_weld": 10000,
+      "first_seconds": 0.08365221199997563,
+      "warm_seconds": [
+        0.08239478600000893,
+        0.08085900000000379,
+        0.08020767499999693,
+        0.0805352669999877,
+        0.07968725400002086
+      ],
+      "median_seconds": 0.0805352669999877,
+      "min_seconds": 0.07968725400002086,
+      "max_seconds": 0.08239478600000893,
+      "peak_rss_before_bytes": 434036736,
+      "peak_rss_after_bytes": 453255168,
+      "geometry": {
+        "vertex_count": 6561,
+        "finite": true,
+        "coordinate_sum": [
+          65610.00000107288,
+          65610.00000025332,
+          349.52660179999657
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            20,
+            20,
+            0.29273438453674316
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 0,
+        "Edges_count": 12960,
+        "Polygons_count": 6400
+      }
+    },
+    {
+      "config": {
+        "backend": "NumPy",
+        "grid": 3,
+        "donor_grid": 1,
+        "topology": "QUAD",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": false,
+        "output_numpy_topology": false,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "901055468abc67488ae3722cf4b0644a8b98184e",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 9,
+      "patch_count": 9,
+      "donor_vertices": 4,
+      "generated_vertices_before_weld": 36,
+      "first_seconds": 0.0015307669999913287,
+      "warm_seconds": [
+        0.0011403579999864633,
+        0.001144155000019964,
+        0.0011304889999905754,
+        0.0011147800000230745,
+        0.0011060239999949317
+      ],
+      "median_seconds": 0.0011304889999905754,
+      "min_seconds": 0.0011060239999949317,
+      "max_seconds": 0.001144155000019964,
+      "peak_rss_before_bytes": 434249728,
+      "peak_rss_after_bytes": 434774016,
+      "geometry": {
+        "vertex_count": 36,
+        "finite": true,
+        "coordinate_sum": [
+          54,
+          54,
+          -8.983829961926122e-18
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.12990380823612213
+          ],
+          [
+            3,
+            3,
+            0.12990380823612213
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 0,
+        "Edges_count": 36,
+        "Polygons_count": 9
+      }
+    },
+    {
+      "config": {
+        "backend": "NumPy",
+        "grid": 3,
+        "donor_grid": 1,
+        "topology": "QUAD",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": true,
+        "output_numpy_topology": true,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "901055468abc67488ae3722cf4b0644a8b98184e",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 9,
+      "patch_count": 9,
+      "donor_vertices": 4,
+      "generated_vertices_before_weld": 36,
+      "first_seconds": 0.0015768819999948391,
+      "warm_seconds": [
+        0.0011529310000071291,
+        0.0011812639999959629,
+        0.0011192389999905572,
+        0.001029420999998365,
+        0.001090034000014839
+      ],
+      "median_seconds": 0.0011192389999905572,
+      "min_seconds": 0.001029420999998365,
+      "max_seconds": 0.0011812639999959629,
+      "peak_rss_before_bytes": 434151424,
+      "peak_rss_after_bytes": 434675712,
+      "geometry": {
+        "vertex_count": 36,
+        "finite": true,
+        "coordinate_sum": [
+          54,
+          54,
+          -8.983829961926122e-18
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.12990380823612213
+          ],
+          [
+            3,
+            3,
+            0.12990380823612213
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 1,
+        "Edges_count": 36,
+        "Polygons_count": 9
+      }
+    },
+    {
+      "config": {
+        "backend": "Auto",
+        "grid": 3,
+        "donor_grid": 1,
+        "topology": "QUAD",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": false,
+        "output_numpy_topology": false,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "901055468abc67488ae3722cf4b0644a8b98184e",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 9,
+      "patch_count": 9,
+      "donor_vertices": 4,
+      "generated_vertices_before_weld": 36,
+      "first_seconds": 0.0015429390000178955,
+      "warm_seconds": [
+        0.0012634470000136844,
+        0.0011803830000189919,
+        0.001248510000010583,
+        0.001278236000018751,
+        0.0012651210000171886
+      ],
+      "median_seconds": 0.0012634470000136844,
+      "min_seconds": 0.0011803830000189919,
+      "max_seconds": 0.001278236000018751,
+      "peak_rss_before_bytes": 435085312,
+      "peak_rss_after_bytes": 435494912,
+      "geometry": {
+        "vertex_count": 36,
+        "finite": true,
+        "coordinate_sum": [
+          54,
+          54,
+          -7.450580596923828e-9
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.12990382313728333
+          ],
+          [
+            3,
+            3,
+            0.12990382313728333
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 0,
+        "Edges_count": 36,
+        "Polygons_count": 9
+      }
+    },
+    {
+      "config": {
+        "backend": "Auto",
+        "grid": 3,
+        "donor_grid": 1,
+        "topology": "QUAD",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": true,
+        "output_numpy_topology": true,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "901055468abc67488ae3722cf4b0644a8b98184e",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 9,
+      "patch_count": 9,
+      "donor_vertices": 4,
+      "generated_vertices_before_weld": 36,
+      "first_seconds": 0.001564760999997361,
+      "warm_seconds": [
+        0.001275170000013759,
+        0.0012785659999963173,
+        0.0012873529999808397,
+        0.0012458150000043133,
+        0.001226308000013887
+      ],
+      "median_seconds": 0.001275170000013759,
+      "min_seconds": 0.001226308000013887,
+      "max_seconds": 0.0012873529999808397,
+      "peak_rss_before_bytes": 434118656,
+      "peak_rss_after_bytes": 434528256,
+      "geometry": {
+        "vertex_count": 36,
+        "finite": true,
+        "coordinate_sum": [
+          54,
+          54,
+          -7.450580596923828e-9
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.12990382313728333
+          ],
+          [
+            3,
+            3,
+            0.12990382313728333
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 1,
+        "Edges_count": 36,
+        "Polygons_count": 9
+      }
+    },
+    {
+      "config": {
+        "backend": "NumPy",
+        "grid": 100,
+        "donor_grid": 1,
+        "topology": "QUAD",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": false,
+        "output_numpy_topology": false,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "901055468abc67488ae3722cf4b0644a8b98184e",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 10000,
+      "patch_count": 10000,
+      "donor_vertices": 4,
+      "generated_vertices_before_weld": 40000,
+      "first_seconds": 0.19508172299998705,
+      "warm_seconds": [
+        0.13380247599999961,
+        0.13124335099999485,
+        0.13033791099999803,
+        0.13043033399998194,
+        0.13038229399998613
+      ],
+      "median_seconds": 0.13043033399998194,
+      "min_seconds": 0.13033791099999803,
+      "max_seconds": 0.13380247599999961,
+      "peak_rss_before_bytes": 437796864,
+      "peak_rss_after_bytes": 480628736,
+      "geometry": {
+        "vertex_count": 40000,
+        "finite": true,
+        "coordinate_sum": [
+          2000000,
+          2000000,
+          -7.316859857306798e-17
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            100,
+            100,
+            0.15000000596046448
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 0,
+        "Edges_count": 40000,
+        "Polygons_count": 10000
+      }
+    },
+    {
+      "config": {
+        "backend": "NumPy",
+        "grid": 100,
+        "donor_grid": 1,
+        "topology": "QUAD",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": true,
+        "output_numpy_topology": true,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "901055468abc67488ae3722cf4b0644a8b98184e",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 10000,
+      "patch_count": 10000,
+      "donor_vertices": 4,
+      "generated_vertices_before_weld": 40000,
+      "first_seconds": 0.1272727610000004,
+      "warm_seconds": [
+        0.12399861399998713,
+        0.12449252400000432,
+        0.12493240300000252,
+        0.12486861399997906,
+        0.12535821599999508
+      ],
+      "median_seconds": 0.12486861399997906,
+      "min_seconds": 0.12399861399998713,
+      "max_seconds": 0.12535821599999508,
+      "peak_rss_before_bytes": 439898112,
+      "peak_rss_after_bytes": 456572928,
+      "geometry": {
+        "vertex_count": 40000,
+        "finite": true,
+        "coordinate_sum": [
+          2000000,
+          2000000,
+          -7.316859857306798e-17
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            100,
+            100,
+            0.15000000596046448
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 1,
+        "Edges_count": 40000,
+        "Polygons_count": 10000
+      }
+    },
+    {
+      "config": {
+        "backend": "Auto",
+        "grid": 100,
+        "donor_grid": 1,
+        "topology": "QUAD",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": false,
+        "output_numpy_topology": false,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "901055468abc67488ae3722cf4b0644a8b98184e",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 10000,
+      "patch_count": 10000,
+      "donor_vertices": 4,
+      "generated_vertices_before_weld": 40000,
+      "first_seconds": 0.1951330440000163,
+      "warm_seconds": [
+        0.1313436030000048,
+        0.13072764800000414,
+        0.13027926099999831,
+        0.13024757099998396,
+        0.13088960900000757
+      ],
+      "median_seconds": 0.13072764800000414,
+      "min_seconds": 0.13024757099998396,
+      "max_seconds": 0.1313436030000048,
+      "peak_rss_before_bytes": 442634240,
+      "peak_rss_after_bytes": 485412864,
+      "geometry": {
+        "vertex_count": 40000,
+        "finite": true,
+        "coordinate_sum": [
+          2000000,
+          2000000,
+          -7.316859857306798e-17
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            100,
+            100,
+            0.15000000596046448
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 0,
+        "Edges_count": 40000,
+        "Polygons_count": 10000
+      }
+    },
+    {
+      "config": {
+        "backend": "Auto",
+        "grid": 100,
+        "donor_grid": 1,
+        "topology": "QUAD",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": true,
+        "output_numpy_topology": true,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "901055468abc67488ae3722cf4b0644a8b98184e",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 10000,
+      "patch_count": 10000,
+      "donor_vertices": 4,
+      "generated_vertices_before_weld": 40000,
+      "first_seconds": 0.12930948799998987,
+      "warm_seconds": [
+        0.12522513600001162,
+        0.12408650999998372,
+        0.12467164299999922,
+        0.12501836999999227,
+        0.12496730399999478
+      ],
+      "median_seconds": 0.12496730399999478,
+      "min_seconds": 0.12408650999998372,
+      "max_seconds": 0.12522513600001162,
+      "peak_rss_before_bytes": 440295424,
+      "peak_rss_after_bytes": 456867840,
+      "geometry": {
+        "vertex_count": 40000,
+        "finite": true,
+        "coordinate_sum": [
+          2000000,
+          2000000,
+          -7.316859857306798e-17
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            100,
+            100,
+            0.15000000596046448
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 1,
+        "Edges_count": 40000,
+        "Polygons_count": 10000
+      }
+    },
+    {
+      "config": {
+        "backend": "NumPy",
+        "grid": 100,
+        "donor_grid": 4,
+        "topology": "MIXED",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": false,
+        "output_numpy_topology": false,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "901055468abc67488ae3722cf4b0644a8b98184e",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 15000,
+      "patch_count": 15000,
+      "donor_vertices": 25,
+      "generated_vertices_before_weld": 375000,
+      "first_seconds": 0.8392570279999916,
+      "warm_seconds": [
+        0.7497764439999912,
+        0.7490046019999852,
+        0.7554296030000103,
+        0.7601862599999833,
+        0.7343563870000196
+      ],
+      "median_seconds": 0.7497764439999912,
+      "min_seconds": 0.7343563870000196,
+      "max_seconds": 0.7601862599999833,
+      "peak_rss_before_bytes": 438079488,
+      "peak_rss_after_bytes": 911671296,
+      "geometry": {
+        "vertex_count": 375000,
+        "finite": true,
+        "coordinate_sum": [
+          18749999.999999505,
+          18737740.47239328,
+          13113.671234829122
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            100,
+            100,
+            0.2997331810080322
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 0,
+        "Edges_count": 600000,
+        "Polygons_count": 240000
+      }
+    },
+    {
+      "config": {
+        "backend": "NumPy",
+        "grid": 100,
+        "donor_grid": 4,
+        "topology": "MIXED",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": true,
+        "output_numpy_topology": true,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "901055468abc67488ae3722cf4b0644a8b98184e",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 15000,
+      "patch_count": 15000,
+      "donor_vertices": 25,
+      "generated_vertices_before_weld": 375000,
+      "first_seconds": 0.19710671999999363,
+      "warm_seconds": [
+        0.19580080299999736,
+        0.1930394910000075,
+        0.1955447050000032,
+        0.19562966399999482,
+        0.19556545400001824
+      ],
+      "median_seconds": 0.19556545400001824,
+      "min_seconds": 0.1930394910000075,
+      "max_seconds": 0.19580080299999736,
+      "peak_rss_before_bytes": 440201216,
+      "peak_rss_after_bytes": 514007040,
+      "geometry": {
+        "vertex_count": 375000,
+        "finite": true,
+        "coordinate_sum": [
+          18749999.999999505,
+          18737740.47239328,
+          13113.671234829122
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            100,
+            100,
+            0.2997331810080322
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 1,
+        "Edges_count": 600000,
+        "Polygons_count": 240000
+      }
+    },
+    {
+      "config": {
+        "backend": "Auto",
+        "grid": 100,
+        "donor_grid": 4,
+        "topology": "MIXED",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": false,
+        "output_numpy_topology": false,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "901055468abc67488ae3722cf4b0644a8b98184e",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 15000,
+      "patch_count": 15000,
+      "donor_vertices": 25,
+      "generated_vertices_before_weld": 375000,
+      "first_seconds": 0.8245994609999912,
+      "warm_seconds": [
+        0.7696847800000057,
+        0.7899726369999769,
+        0.7591794740000068,
+        0.7471501160000003,
+        0.7656062959999872
+      ],
+      "median_seconds": 0.7656062959999872,
+      "min_seconds": 0.7471501160000003,
+      "max_seconds": 0.7899726369999769,
+      "peak_rss_before_bytes": 438259712,
+      "peak_rss_after_bytes": 917762048,
+      "geometry": {
+        "vertex_count": 375000,
+        "finite": true,
+        "coordinate_sum": [
+          18749999.999999505,
+          18737740.47239328,
+          13113.671234829122
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            100,
+            100,
+            0.2997331810080322
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 0,
+        "Edges_count": 600000,
+        "Polygons_count": 240000
+      }
+    },
+    {
+      "config": {
+        "backend": "Auto",
+        "grid": 100,
+        "donor_grid": 4,
+        "topology": "MIXED",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": true,
+        "output_numpy_topology": true,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "901055468abc67488ae3722cf4b0644a8b98184e",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 15000,
+      "patch_count": 15000,
+      "donor_vertices": 25,
+      "generated_vertices_before_weld": 375000,
+      "first_seconds": 0.19783247899999878,
+      "warm_seconds": [
+        0.20194137000001433,
+        0.2013208719999966,
+        0.20147545000000378,
+        0.20271583499999224,
+        0.20215875599998867
+      ],
+      "median_seconds": 0.20194137000001433,
+      "min_seconds": 0.2013208719999966,
+      "max_seconds": 0.20271583499999224,
+      "peak_rss_before_bytes": 438140928,
+      "peak_rss_after_bytes": 513933312,
+      "geometry": {
+        "vertex_count": 375000,
+        "finite": true,
+        "coordinate_sum": [
+          18749999.999999505,
+          18737740.47239328,
+          13113.671234829122
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            100,
+            100,
+            0.2997331810080322
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 1,
+        "Edges_count": 600000,
+        "Polygons_count": 240000
+      }
+    },
+    {
+      "config": {
+        "backend": "NumPy",
+        "grid": 32,
+        "donor_grid": 15,
+        "topology": "QUAD",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": false,
+        "output_numpy_topology": false,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "901055468abc67488ae3722cf4b0644a8b98184e",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 1024,
+      "patch_count": 1024,
+      "donor_vertices": 256,
+      "generated_vertices_before_weld": 262144,
+      "first_seconds": 0.6137068669999906,
+      "warm_seconds": [
+        0.5136889909999809,
+        0.5167121329999986,
+        0.519050797999995,
+        0.5172771780000005,
+        0.5327063940000016
+      ],
+      "median_seconds": 0.5172771780000005,
+      "min_seconds": 0.5136889909999809,
+      "max_seconds": 0.5327063940000016,
+      "peak_rss_before_bytes": 434880512,
+      "peak_rss_after_bytes": 801386496,
+      "geometry": {
+        "vertex_count": 262144,
+        "finite": true,
+        "coordinate_sum": [
+          4194303.999999999,
+          4194304.000000006,
+          13901.432251766097
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            32,
+            32,
+            0.29568089738257763
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 0,
+        "Edges_count": 491520,
+        "Polygons_count": 230400
+      }
+    },
+    {
+      "config": {
+        "backend": "NumPy",
+        "grid": 32,
+        "donor_grid": 15,
+        "topology": "QUAD",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": true,
+        "output_numpy_topology": true,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "901055468abc67488ae3722cf4b0644a8b98184e",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 1024,
+      "patch_count": 1024,
+      "donor_vertices": 256,
+      "generated_vertices_before_weld": 262144,
+      "first_seconds": 0.02397541599998476,
+      "warm_seconds": [
+        0.023140888999989784,
+        0.02485013899996602,
+        0.024198232000003372,
+        0.025265032000049814,
+        0.02422957999999653
+      ],
+      "median_seconds": 0.02422957999999653,
+      "min_seconds": 0.023140888999989784,
+      "max_seconds": 0.025265032000049814,
+      "peak_rss_before_bytes": 434728960,
+      "peak_rss_after_bytes": 490766336,
+      "geometry": {
+        "vertex_count": 262144,
+        "finite": true,
+        "coordinate_sum": [
+          4194303.999999999,
+          4194304.000000006,
+          13901.432251766097
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            32,
+            32,
+            0.29568089738257763
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 1,
+        "Edges_count": 491520,
+        "Polygons_count": 230400
+      }
+    },
+    {
+      "config": {
+        "backend": "Auto",
+        "grid": 32,
+        "donor_grid": 15,
+        "topology": "QUAD",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": false,
+        "output_numpy_topology": false,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "901055468abc67488ae3722cf4b0644a8b98184e",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 1024,
+      "patch_count": 1024,
+      "donor_vertices": 256,
+      "generated_vertices_before_weld": 262144,
+      "first_seconds": 0.626340722000009,
+      "warm_seconds": [
+        0.5024805090000086,
+        0.5091906089999725,
+        0.5014294670000368,
+        0.4978095090000352,
+        0.5264807099999871
+      ],
+      "median_seconds": 0.5024805090000086,
+      "min_seconds": 0.4978095090000352,
+      "max_seconds": 0.5264807099999871,
+      "peak_rss_before_bytes": 434561024,
+      "peak_rss_after_bytes": 802701312,
+      "geometry": {
+        "vertex_count": 262144,
+        "finite": true,
+        "coordinate_sum": [
+          4194303.999999999,
+          4194304.000000006,
+          13901.432251766097
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            32,
+            32,
+            0.29568089738257763
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 0,
+        "Edges_count": 491520,
+        "Polygons_count": 230400
+      }
+    },
+    {
+      "config": {
+        "backend": "Auto",
+        "grid": 32,
+        "donor_grid": 15,
+        "topology": "QUAD",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": true,
+        "output_numpy_topology": true,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "901055468abc67488ae3722cf4b0644a8b98184e",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 1024,
+      "patch_count": 1024,
+      "donor_vertices": 256,
+      "generated_vertices_before_weld": 262144,
+      "first_seconds": 0.02353040600002032,
+      "warm_seconds": [
+        0.022745702000008805,
+        0.02428541500000847,
+        0.02338252099997362,
+        0.02435871200003703,
+        0.023119229000030828
+      ],
+      "median_seconds": 0.02338252099997362,
+      "min_seconds": 0.022745702000008805,
+      "max_seconds": 0.02435871200003703,
+      "peak_rss_before_bytes": 434622464,
+      "peak_rss_after_bytes": 490655744,
+      "geometry": {
+        "vertex_count": 262144,
+        "finite": true,
+        "coordinate_sum": [
+          4194303.999999999,
+          4194304.000000006,
+          13901.432251766097
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            32,
+            32,
+            0.29568089738257763
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 1,
+        "Edges_count": 491520,
+        "Polygons_count": 230400
+      }
+    },
+    {
+      "config": {
+        "backend": "NumPy",
+        "grid": 60,
+        "donor_grid": 4,
+        "topology": "TRI",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "AUTO",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": false,
+        "output_numpy_topology": false,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "901055468abc67488ae3722cf4b0644a8b98184e",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 7200,
+      "patch_count": 7200,
+      "donor_vertices": 25,
+      "generated_vertices_before_weld": 180000,
+      "first_seconds": 0.41803577900003575,
+      "warm_seconds": [
+        0.4380957399999943,
+        0.42139162099999794,
+        0.44004818799999157,
+        0.44364572599999974,
+        0.43429771300003495
+      ],
+      "median_seconds": 0.4380957399999943,
+      "min_seconds": 0.42139162099999794,
+      "max_seconds": 0.44364572599999974,
+      "peak_rss_before_bytes": 435609600,
+      "peak_rss_after_bytes": 667254784,
+      "geometry": {
+        "vertex_count": 180000,
+        "finite": true,
+        "coordinate_sum": [
+          5400000.000007137,
+          5391173.140131477,
+          3279.0393039852743
+        ],
+        "bounds": [
+          [
+            4.094913642265068e-9,
+            0,
+            -0.1497798255370031
+          ],
+          [
+            59.999999995905085,
+            59.999999995905085,
+            0.22761947330323115
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 0,
+        "Edges_count": 288000,
+        "Polygons_count": 115200
+      }
+    },
+    {
+      "config": {
+        "backend": "NumPy",
+        "grid": 60,
+        "donor_grid": 4,
+        "topology": "TRI",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "AUTO",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": true,
+        "output_numpy_topology": true,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "901055468abc67488ae3722cf4b0644a8b98184e",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 7200,
+      "patch_count": 7200,
+      "donor_vertices": 25,
+      "generated_vertices_before_weld": 180000,
+      "first_seconds": 0.09917297000004055,
+      "warm_seconds": [
+        0.10426691200001414,
+        0.09795897300000433,
+        0.09772174899995889,
+        0.09737242799997148,
+        0.09553840600000285
+      ],
+      "median_seconds": 0.09772174899995889,
+      "min_seconds": 0.09553840600000285,
+      "max_seconds": 0.10426691200001414,
+      "peak_rss_before_bytes": 435769344,
+      "peak_rss_after_bytes": 474951680,
+      "geometry": {
+        "vertex_count": 180000,
+        "finite": true,
+        "coordinate_sum": [
+          5400000.000007137,
+          5391173.140131477,
+          3279.0393039852743
+        ],
+        "bounds": [
+          [
+            4.094913642265068e-9,
+            0,
+            -0.1497798255370031
+          ],
+          [
+            59.999999995905085,
+            59.999999995905085,
+            0.22761947330323115
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 1,
+        "Edges_count": 288000,
+        "Polygons_count": 115200
+      }
+    },
+    {
+      "config": {
+        "backend": "Auto",
+        "grid": 60,
+        "donor_grid": 4,
+        "topology": "TRI",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "AUTO",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": false,
+        "output_numpy_topology": false,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "901055468abc67488ae3722cf4b0644a8b98184e",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 7200,
+      "patch_count": 7200,
+      "donor_vertices": 25,
+      "generated_vertices_before_weld": 180000,
+      "first_seconds": 0.4227770640000017,
+      "warm_seconds": [
+        0.43924944000002597,
+        0.43779329299997016,
+        0.43113172300002134,
+        0.4330705009999747,
+        0.43414361300000337
+      ],
+      "median_seconds": 0.43414361300000337,
+      "min_seconds": 0.43113172300002134,
+      "max_seconds": 0.43924944000002597,
+      "peak_rss_before_bytes": 435765248,
+      "peak_rss_after_bytes": 664928256,
+      "geometry": {
+        "vertex_count": 180000,
+        "finite": true,
+        "coordinate_sum": [
+          5400000.000007137,
+          5391173.140131477,
+          3279.0393039852743
+        ],
+        "bounds": [
+          [
+            4.094913642265068e-9,
+            0,
+            -0.1497798255370031
+          ],
+          [
+            59.999999995905085,
+            59.999999995905085,
+            0.22761947330323115
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 0,
+        "Edges_count": 288000,
+        "Polygons_count": 115200
+      }
+    },
+    {
+      "config": {
+        "backend": "Auto",
+        "grid": 60,
+        "donor_grid": 4,
+        "topology": "TRI",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "AUTO",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": true,
+        "output_numpy_topology": true,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "901055468abc67488ae3722cf4b0644a8b98184e",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 7200,
+      "patch_count": 7200,
+      "donor_vertices": 25,
+      "generated_vertices_before_weld": 180000,
+      "first_seconds": 0.09664002799996751,
+      "warm_seconds": [
+        0.09522406600001432,
+        0.09384086599999364,
+        0.09576483600000074,
+        0.09441609900000003,
+        0.09504900000001726
+      ],
+      "median_seconds": 0.09504900000001726,
+      "min_seconds": 0.09384086599999364,
+      "max_seconds": 0.09576483600000074,
+      "peak_rss_before_bytes": 435789824,
+      "peak_rss_after_bytes": 472932352,
+      "geometry": {
+        "vertex_count": 180000,
+        "finite": true,
+        "coordinate_sum": [
+          5400000.000007137,
+          5391173.140131477,
+          3279.0393039852743
+        ],
+        "bounds": [
+          [
+            4.094913642265068e-9,
+            0,
+            -0.1497798255370031
+          ],
+          [
+            59.999999995905085,
+            59.999999995905085,
+            0.22761947330323115
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 1,
+        "Edges_count": 288000,
+        "Polygons_count": 115200
+      }
+    },
+    {
+      "config": {
+        "backend": "NumPy",
+        "grid": 40,
+        "donor_grid": 4,
+        "topology": "MIXED",
+        "transform": "FRAME",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": false,
+        "output_numpy_topology": false,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "901055468abc67488ae3722cf4b0644a8b98184e",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 2400,
+      "patch_count": 8000,
+      "donor_vertices": 25,
+      "generated_vertices_before_weld": 200000,
+      "first_seconds": 0.4852046529999825,
+      "warm_seconds": [
+        0.49813654400003315,
+        0.5013063279999983,
+        0.4972351920000051,
+        0.4953394739999908,
+        0.49639375099997096
+      ],
+      "median_seconds": 0.4972351920000051,
+      "min_seconds": 0.4953394739999908,
+      "max_seconds": 0.5013063279999983,
+      "peak_rss_before_bytes": 434790400,
+      "peak_rss_after_bytes": 684093440,
+      "geometry": {
+        "vertex_count": 200000,
+        "finite": true,
+        "coordinate_sum": [
+          4000000.0198632595,
+          4000000.0198632497,
+          6993.159429820487
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            40,
+            40,
+            0.29902994707224684
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 0,
+        "Edges_count": 320000,
+        "Polygons_count": 128000
+      }
+    },
+    {
+      "config": {
+        "backend": "NumPy",
+        "grid": 40,
+        "donor_grid": 4,
+        "topology": "MIXED",
+        "transform": "FRAME",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": true,
+        "output_numpy_topology": true,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "901055468abc67488ae3722cf4b0644a8b98184e",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 2400,
+      "patch_count": 8000,
+      "donor_vertices": 25,
+      "generated_vertices_before_weld": 200000,
+      "first_seconds": 0.12923833099995363,
+      "warm_seconds": [
+        0.1260288220000234,
+        0.1270077780000065,
+        0.1264988889999472,
+        0.12389828599998509,
+        0.12476217800002587
+      ],
+      "median_seconds": 0.1260288220000234,
+      "min_seconds": 0.12389828599998509,
+      "max_seconds": 0.1270077780000065,
+      "peak_rss_before_bytes": 434626560,
+      "peak_rss_after_bytes": 471150592,
+      "geometry": {
+        "vertex_count": 200000,
+        "finite": true,
+        "coordinate_sum": [
+          4000000.0198632595,
+          4000000.0198632497,
+          6993.159429820487
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            40,
+            40,
+            0.29902994707224684
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 1,
+        "Edges_count": 320000,
+        "Polygons_count": 128000
+      }
+    },
+    {
+      "config": {
+        "backend": "Auto",
+        "grid": 40,
+        "donor_grid": 4,
+        "topology": "MIXED",
+        "transform": "FRAME",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": false,
+        "output_numpy_topology": false,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "901055468abc67488ae3722cf4b0644a8b98184e",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 2400,
+      "patch_count": 8000,
+      "donor_vertices": 25,
+      "generated_vertices_before_weld": 200000,
+      "first_seconds": 0.4555622060000246,
+      "warm_seconds": [
+        0.4959673530000259,
+        0.4838748280000118,
+        0.47820162199997185,
+        0.486436427000001,
+        0.4899037980000003
+      ],
+      "median_seconds": 0.486436427000001,
+      "min_seconds": 0.47820162199997185,
+      "max_seconds": 0.4959673530000259,
+      "peak_rss_before_bytes": 432607232,
+      "peak_rss_after_bytes": 686174208,
+      "geometry": {
+        "vertex_count": 200000,
+        "finite": true,
+        "coordinate_sum": [
+          4000000.0198632595,
+          4000000.0198632497,
+          6993.159429820487
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            40,
+            40,
+            0.29902994707224684
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 0,
+        "Edges_count": 320000,
+        "Polygons_count": 128000
+      }
+    },
+    {
+      "config": {
+        "backend": "Auto",
+        "grid": 40,
+        "donor_grid": 4,
+        "topology": "MIXED",
+        "transform": "FRAME",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": false,
+        "output_numpy": true,
+        "output_numpy_topology": true,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "901055468abc67488ae3722cf4b0644a8b98184e",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 2400,
+      "patch_count": 8000,
+      "donor_vertices": 25,
+      "generated_vertices_before_weld": 200000,
+      "first_seconds": 0.12908972799999674,
+      "warm_seconds": [
+        0.1283718889999932,
+        0.12795610299997406,
+        0.12493522599999096,
+        0.12835915499999828,
+        0.12804881499999965
+      ],
+      "median_seconds": 0.12804881499999965,
+      "min_seconds": 0.12493522599999096,
+      "max_seconds": 0.1283718889999932,
+      "peak_rss_before_bytes": 434810880,
+      "peak_rss_after_bytes": 470876160,
+      "geometry": {
+        "vertex_count": 200000,
+        "finite": true,
+        "coordinate_sum": [
+          4000000.0198632595,
+          4000000.0198632497,
+          6993.159429820487
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            40,
+            40,
+            0.29902994707224684
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 1,
+        "Edges_count": 320000,
+        "Polygons_count": 128000
+      }
+    },
+    {
+      "config": {
+        "backend": "NumPy",
+        "grid": 20,
+        "donor_grid": 4,
+        "topology": "QUAD",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": false,
+        "weld": false,
+        "output_numpy": false,
+        "output_numpy_topology": false,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "901055468abc67488ae3722cf4b0644a8b98184e",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 400,
+      "patch_count": 400,
+      "donor_vertices": 25,
+      "generated_vertices_before_weld": 10000,
+      "first_seconds": 0.007803981999984444,
+      "warm_seconds": [
+        0.00728476300002967,
+        0.007027923999999075,
+        0.007076714999982414,
+        0.007234058999983972,
+        0.007034756999985348
+      ],
+      "median_seconds": 0.007076714999982414,
+      "min_seconds": 0.007027923999999075,
+      "max_seconds": 0.00728476300002967,
+      "peak_rss_before_bytes": 436621312,
+      "peak_rss_after_bytes": 441880576,
+      "geometry": {
+        "vertex_count": 10000,
+        "finite": true,
+        "coordinate_sum": [
+          100000.00000002599,
+          99999.99999999999,
+          349.5266016414448
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            20,
+            20,
+            0.2927343748504345
+          ]
+        ],
+        "vertex_blocks": 400,
+        "numpy_blocks": 0,
+        "Edges_count": 16000,
+        "Polygons_count": 6400
+      }
+    },
+    {
+      "config": {
+        "backend": "NumPy",
+        "grid": 20,
+        "donor_grid": 4,
+        "topology": "QUAD",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": false,
+        "weld": false,
+        "output_numpy": true,
+        "output_numpy_topology": true,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "901055468abc67488ae3722cf4b0644a8b98184e",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 400,
+      "patch_count": 400,
+      "donor_vertices": 25,
+      "generated_vertices_before_weld": 10000,
+      "first_seconds": 0.0062131829999998445,
+      "warm_seconds": [
+        0.0058369209999682425,
+        0.005656385000008868,
+        0.005690288000039345,
+        0.005694165000022622,
+        0.005596111999977893
+      ],
+      "median_seconds": 0.005690288000039345,
+      "min_seconds": 0.005596111999977893,
+      "max_seconds": 0.0058369209999682425,
+      "peak_rss_before_bytes": 436498432,
+      "peak_rss_after_bytes": 437170176,
+      "geometry": {
+        "vertex_count": 10000,
+        "finite": true,
+        "coordinate_sum": [
+          100000.00000002599,
+          99999.99999999999,
+          349.5266016414448
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            20,
+            20,
+            0.2927343748504345
+          ]
+        ],
+        "vertex_blocks": 400,
+        "numpy_blocks": 400,
+        "Edges_count": 16000,
+        "Polygons_count": 6400
+      }
+    },
+    {
+      "config": {
+        "backend": "Auto",
+        "grid": 20,
+        "donor_grid": 4,
+        "topology": "QUAD",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": false,
+        "weld": false,
+        "output_numpy": false,
+        "output_numpy_topology": false,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "901055468abc67488ae3722cf4b0644a8b98184e",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 400,
+      "patch_count": 400,
+      "donor_vertices": 25,
+      "generated_vertices_before_weld": 10000,
+      "first_seconds": 0.008332647999964138,
+      "warm_seconds": [
+        0.0074779530000341765,
+        0.007095608999975411,
+        0.006971307999947385,
+        0.007000122000022202,
+        0.007061897000028239
+      ],
+      "median_seconds": 0.007061897000028239,
+      "min_seconds": 0.006971307999947385,
+      "max_seconds": 0.0074779530000341765,
+      "peak_rss_before_bytes": 434503680,
+      "peak_rss_after_bytes": 439631872,
+      "geometry": {
+        "vertex_count": 10000,
+        "finite": true,
+        "coordinate_sum": [
+          100000.00000002599,
+          99999.99999999999,
+          349.5266016414448
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            20,
+            20,
+            0.2927343748504345
+          ]
+        ],
+        "vertex_blocks": 400,
+        "numpy_blocks": 0,
+        "Edges_count": 16000,
+        "Polygons_count": 6400
+      }
+    },
+    {
+      "config": {
+        "backend": "Auto",
+        "grid": 20,
+        "donor_grid": 4,
+        "topology": "QUAD",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": false,
+        "weld": false,
+        "output_numpy": true,
+        "output_numpy_topology": true,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "901055468abc67488ae3722cf4b0644a8b98184e",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 400,
+      "patch_count": 400,
+      "donor_vertices": 25,
+      "generated_vertices_before_weld": 10000,
+      "first_seconds": 0.005832702999953199,
+      "warm_seconds": [
+        0.005322732000024644,
+        0.005478882999966572,
+        0.005323241999974471,
+        0.005303366000021015,
+        0.005313604999969357
+      ],
+      "median_seconds": 0.005322732000024644,
+      "min_seconds": 0.005303366000021015,
+      "max_seconds": 0.005478882999966572,
+      "peak_rss_before_bytes": 436166656,
+      "peak_rss_after_bytes": 436838400,
+      "geometry": {
+        "vertex_count": 10000,
+        "finite": true,
+        "coordinate_sum": [
+          100000.00000002599,
+          99999.99999999999,
+          349.5266016414448
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            20,
+            20,
+            0.2927343748504345
+          ]
+        ],
+        "vertex_blocks": 400,
+        "numpy_blocks": 400,
+        "Edges_count": 16000,
+        "Polygons_count": 6400
+      }
+    },
+    {
+      "config": {
+        "backend": "NumPy",
+        "grid": 20,
+        "donor_grid": 4,
+        "topology": "QUAD",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": true,
+        "output_numpy": false,
+        "output_numpy_topology": false,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "901055468abc67488ae3722cf4b0644a8b98184e",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 400,
+      "patch_count": 400,
+      "donor_vertices": 25,
+      "generated_vertices_before_weld": 10000,
+      "first_seconds": 0.05607223399999839,
+      "warm_seconds": [
+        0.053575646000012966,
+        0.053133871,
+        0.05621198500000446,
+        0.05347166199999265,
+        0.052470733999996355
+      ],
+      "median_seconds": 0.05347166199999265,
+      "min_seconds": 0.052470733999996355,
+      "max_seconds": 0.05621198500000446,
+      "peak_rss_before_bytes": 434216960,
+      "peak_rss_after_bytes": 453550080,
+      "geometry": {
+        "vertex_count": 6561,
+        "finite": true,
+        "coordinate_sum": [
+          65610.00000107288,
+          65610.00000025332,
+          349.52660184097476
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            20,
+            20,
+            0.29273438453674316
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 0,
+        "Edges_count": 12960,
+        "Polygons_count": 6400
+      }
+    },
+    {
+      "config": {
+        "backend": "NumPy",
+        "grid": 20,
+        "donor_grid": 4,
+        "topology": "QUAD",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": true,
+        "output_numpy": true,
+        "output_numpy_topology": true,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "901055468abc67488ae3722cf4b0644a8b98184e",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 400,
+      "patch_count": 400,
+      "donor_vertices": 25,
+      "generated_vertices_before_weld": 10000,
+      "first_seconds": 0.06305139699998108,
+      "warm_seconds": [
+        0.058800283999971725,
+        0.05809125200005383,
+        0.058860426000023836,
+        0.058469666999997116,
+        0.05981587999997373
+      ],
+      "median_seconds": 0.058800283999971725,
+      "min_seconds": 0.05809125200005383,
+      "max_seconds": 0.05981587999997373,
+      "peak_rss_before_bytes": 434307072,
+      "peak_rss_after_bytes": 447418368,
+      "geometry": {
+        "vertex_count": 6561,
+        "finite": true,
+        "coordinate_sum": [
+          65610.00000107288,
+          65610.00000025332,
+          349.52660184097476
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            20,
+            20,
+            0.29273438453674316
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 1,
+        "Edges_count": 12960,
+        "Polygons_count": 6400
+      }
+    },
+    {
+      "config": {
+        "backend": "Auto",
+        "grid": 20,
+        "donor_grid": 4,
+        "topology": "QUAD",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": true,
+        "output_numpy": false,
+        "output_numpy_topology": false,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "901055468abc67488ae3722cf4b0644a8b98184e",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 400,
+      "patch_count": 400,
+      "donor_vertices": 25,
+      "generated_vertices_before_weld": 10000,
+      "first_seconds": 0.0538557080000146,
+      "warm_seconds": [
+        0.05216558500001156,
+        0.05258165099996859,
+        0.05172353000000385,
+        0.05071479800000134,
+        0.05079026900000372
+      ],
+      "median_seconds": 0.05172353000000385,
+      "min_seconds": 0.05071479800000134,
+      "max_seconds": 0.05258165099996859,
+      "peak_rss_before_bytes": 434601984,
+      "peak_rss_after_bytes": 453926912,
+      "geometry": {
+        "vertex_count": 6561,
+        "finite": true,
+        "coordinate_sum": [
+          65610.00000107288,
+          65610.00000025332,
+          349.52660184097476
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            20,
+            20,
+            0.29273438453674316
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 0,
+        "Edges_count": 12960,
+        "Polygons_count": 6400
+      }
+    },
+    {
+      "config": {
+        "backend": "Auto",
+        "grid": 20,
+        "donor_grid": 4,
+        "topology": "QUAD",
+        "transform": "DIRECT",
+        "frame_width": 0.3,
+        "dense_recipient": false,
+        "z_scale": "PROP",
+        "normal_mode": "MAP",
+        "normal_interp": "LINEAR",
+        "join": true,
+        "weld": true,
+        "output_numpy": true,
+        "output_numpy_topology": true,
+        "profile": false,
+        "outputs": "mesh",
+        "vary_width": false,
+        "vary_rotation": false,
+        "shell_factor": false,
+        "repeats": 5,
+        "warmups": 1,
+        "label": "901055468abc67488ae3722cf4b0644a8b98184e",
+        "max_vertices": 5000000
+      },
+      "blender": "4.5.10 LTS",
+      "python": "3.11.11",
+      "numpy": "2.2.6",
+      "numba": "0.61.2",
+      "numba_threads": 4,
+      "cpu_count": 4,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "recipient_faces": 400,
+      "patch_count": 400,
+      "donor_vertices": 25,
+      "generated_vertices_before_weld": 10000,
+      "first_seconds": 0.06425038300000097,
+      "warm_seconds": [
+        0.058716137000033086,
+        0.061455077000005076,
+        0.06148476399999936,
+        0.05924629600002618,
+        0.06125458299999309
+      ],
+      "median_seconds": 0.06125458299999309,
+      "min_seconds": 0.058716137000033086,
+      "max_seconds": 0.06148476399999936,
+      "peak_rss_before_bytes": 434499584,
+      "peak_rss_after_bytes": 447590400,
+      "geometry": {
+        "vertex_count": 6561,
+        "finite": true,
+        "coordinate_sum": [
+          65610.00000107288,
+          65610.00000025332,
+          349.52660184097476
+        ],
+        "bounds": [
+          [
+            0,
+            0,
+            -0.15000000596046448
+          ],
+          [
+            20,
+            20,
+            0.29273438453674316
+          ]
+        ],
+        "vertex_blocks": 1,
+        "numpy_blocks": 1,
+        "Edges_count": 12960,
+        "Polygons_count": 6400
+      }
+    }
+  ]
+}
