@@ -79,6 +79,15 @@ jobs:
       env:
         BLENDER: ./installation/blender/blender-softwaregl
 
+    - name: Generate JSON examples with Sverchok exporter
+      run: ./installation/blender/blender-softwaregl -b --addons sverchok --python-exit-code 1 --python tests/export_mesh_transport_examples.py
+
+    - name: Upload Mesh transport examples
+      uses: actions/upload-artifact@v4
+      with:
+        name: mesh-transport-examples
+        path: mesh_transport_examples/*.json
+
     - name: Mesh transport benchmarks
       run: |
         rm -f mesh_transport_benchmark.csv
