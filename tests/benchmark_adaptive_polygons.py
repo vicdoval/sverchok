@@ -97,6 +97,7 @@ def parse_args(argv):
     p.add_argument('--normal-interp', choices=['LINEAR', 'SMOOTH'], default='LINEAR')
     p.add_argument('--join', action=argparse.BooleanOptionalAction, default=True)
     p.add_argument('--weld', action='store_true')
+    p.add_argument('--weld-backend', choices=['BMESH', 'GRID'], default='BMESH')
     p.add_argument('--output-numpy', action='store_true')
     p.add_argument('--output-numpy-topology', action='store_true')
     p.add_argument('--profile', action='store_true', help='record a separate cProfile evaluation after timings')
@@ -139,6 +140,10 @@ def run(args):
         node.implementation = args.backend
         node.join = args.join
         node.remove_doubles = args.weld
+        if hasattr(node, 'weld_backend'):
+            node.weld_backend = args.weld_backend
+        elif args.weld_backend != 'BMESH':
+            raise RuntimeError('This revision does not support GRID welding')
         node.output_numpy = args.output_numpy
         if hasattr(node, 'output_numpy_topology'):
             node.output_numpy_topology = args.output_numpy_topology
