@@ -45,3 +45,39 @@ class EdgeAngleParallelTests(unittest.TestCase):
                 print(f'PULGA edge angle parallel n={n} angles={len(targets)} threads={numba.get_num_threads()} setup={setup:.6f}s serial={timings[0]:.6f}s parallel={timings[1]:.6f}s speedup={timings[0]/timings[1]:.3f}x')
         finally:
             numba.set_num_threads(original)
+
+
+    def test_force_dispatch_and_reuse(self):
+        from sverchok.tests.pulga_springs_core_tests import system
+        numba=core.numba
+        original=numba.get_num_threads()
+        if original<2:
+            self.skipTest('Multiple threads unavailable')
+        try:
+            numba.set_num_threads(min(4,original))
+            n=2048
+            rng=np.random.default_rng(44)
+            verts=rng.normal(size=(n,3))
+            edges=np.asarray([(i,(i+d)%n) for i in range(n) for d in (1,2)])
+            force=core.SvEdgesAngleForce(edges,[.001],[1.],True,use_numba=True)
+            ps=system(verts,[force],use_numba=True)
+            expected=np.full_like(verts,.125)
+            core._edge_angles_numba(ps.verts,force.target_v,force.rel_idx,
+                                   *force._angle_parameters,expected)
+            for step in range(10):
+                ps.force_resultant.fill(.125)
+                force.add(ps)
+                np.testing.assert_array_equal(ps.force_resultant,expected)
+                if step<7:
+                    self.assertIsNone(force._edge_adjacency)
+                elif step==7:
+                    self.assertTrue(force._edge_parallel_ready)
+                    adjacency=force._edge_adjacency
+                else:
+                    self.assertIs(force._edge_adjacency,adjacency)
+            numba.set_num_threads(1)
+            ps.force_resultant.fill(.125)
+            force.add(ps)
+            np.testing.assert_array_equal(ps.force_resultant,expected)
+        finally:
+            numba.set_num_threads(original)
