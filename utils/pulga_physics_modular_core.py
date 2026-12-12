@@ -11,6 +11,7 @@ from sverchok.utils.pulga_spatial_relations import SpatialPairQuery, VerletPairC
 from sverchok.utils.pulga_bounded_relations import BoundedRelations
 
 _BOUNDED_RELATION_MIN_PARTICLES = 2048
+_BOUNDED_RELATION_NUMPY_MIN_PARTICLES = 4096
 import warnings
 
 import numpy as np
@@ -2382,12 +2383,17 @@ class PulgaSystem():
         # Only known exhaustive force combinations may bypass the shared
         # quadratic arrays; external/custom and mixed engines keep the reference.
         supported=(SvCollisionForce,SvFitForce,SvFitForceMk2,SvAlignForce,SvAttractionForce)
-        if (self.v_len>=_BOUNDED_RELATION_MIN_PARTICLES
+        local=(SvWorldForce,SvWorldForceMk2,SvDragForce,SvPinForce,SvSpringsForce,
+               SvInflateForce,SvEdgesAngleForce,SvPolygonsAngleForce,SvRandomForce)
+        minimum=(_BOUNDED_RELATION_MIN_PARTICLES if self.use_numba_integration
+                 else _BOUNDED_RELATION_NUMPY_MIN_PARTICLES)
+        if (self.v_len>=minimum
                 and 'indexes' in self.relations.needed
                 and self.verts.shape==(self.v_len,3) and self.verts.dtype==np.float64
                 and self.rads.shape==(self.v_len,) and self.mass.shape==(self.v_len,)
-                and all(type(force) in supported and not force.use_kdtree
-                        and not force.use_spatial for force in self.forces)):
+                and all(type(force) in local or
+                        (type(force) in supported and not force.use_kdtree
+                         and not force.use_spatial) for force in self.forces)):
             self._bounded_relations=BoundedRelations(self)
             return
         self._bounded_relations=None
