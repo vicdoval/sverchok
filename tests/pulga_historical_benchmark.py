@@ -36,7 +36,8 @@ def measure():
     cases=[
         ('net-1024',lambda:fixtures['net'](32,True),120),
         ('net-4096',lambda:fixtures['net'](64,True),120),
-        ('particles-exhaustive-1024',lambda:fixtures['particles'](1024,False),24),
+        ('particles-exhaustive-1024',lambda:fixtures['particles'](1024,False,jit=True),24),
+        ('particles-exhaustive-2048',lambda:fixtures['particles'](2048,False,jit=True),24),
         ('particles-KD-1024',lambda:fixtures['particles'](1024,True,'KD'),120),
         ('particles-auto-1024',lambda:fixtures['particles'](1024,True,
             'KD' if os.environ.get('PULGA_BASELINE')=='1' else None),120),
@@ -57,6 +58,11 @@ def measure():
             raise RuntimeError(f'Nonfinite state: {name}')
         record=dict(setup=setup,first=first,median=float(np.median(samples)),
                     total=setup+first+sum(samples),steps=count+1)
+        if name=='particles-exhaustive-2048' and os.environ.get('PULGA_BASELINE')!='1':
+            if getattr(ps,'_bounded_relations',None) is None:
+                raise RuntimeError('Expected bounded exhaustive production route')
+            if ps._bounded_relations._jit_failed:
+                raise RuntimeError('Bounded exhaustive JIT failed')
         output[name]=dict(**record,state={k:a.tolist() for k,a in state.items()})
         print('PULGA historical',name,record,flush=True)
     Path(os.environ['PULGA_BENCH_OUT']).write_text(json.dumps(output))

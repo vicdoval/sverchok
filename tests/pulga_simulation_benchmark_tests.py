@@ -29,7 +29,7 @@ def net(side,jit):
     return ps.iterate,ps
 
 
-def particles(n,spatial,backend=None):
+def particles(n,spatial,backend=None,jit=None):
     rng=np.random.default_rng(42)
     verts=rng.uniform(0,n**(1/3),size=(n,3))
     vel=rng.normal(0,.001,size=(n,3))
@@ -41,7 +41,8 @@ def particles(n,spatial,backend=None):
             core.SvFitForceMk2([.0001],[.05],[.6],'Absolute',**kw),
             core.SvAlignForce([.001,.002],[.5],[1.],**kw),
             core.SvAttractionForce([.0001,.0002],[1.],[1.],True,**kw)]
-    ps=system(verts,forces,use_numba=spatial,velocity=vel,radii=radii,limit=[.005])
+    ps=system(verts,forces,use_numba=spatial if jit is None else jit,
+              velocity=vel,radii=radii,limit=[.005])
     return ps.iterate,ps
 
 
