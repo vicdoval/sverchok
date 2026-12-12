@@ -2006,8 +2006,44 @@ class SvPolygonsAngleForce(_AngleAcceleration):
 
             self.rest_angles = rest_angles
         self._prepare_angle_kernel(self.rest_angles,len(self.valid_edges))
+        self._polygon_parallel_ready=None
+        self._polygon_adjacency=None
+        self._polygon_parallel_count=None
+        self._polygon_parallel_steps=0
+
+    def _try_parallel(self,ps):
+        if (self._angle_parameters is None or _polygon_angles_parallel is None
+                or self._polygon_parallel_ready is False
+                or ps.verts.shape!=(ps.v_len,3) or ps.verts.dtype!=np.float64
+                or ps.force_resultant.shape!=ps.verts.shape
+                or ps.force_resultant.dtype!=np.float64
+                or not ps.force_resultant.flags.c_contiguous
+                or not ps.force_resultant.flags.writeable
+                or np.may_share_memory(ps.verts,ps.force_resultant)):
+            return False
+        threads=numba.get_num_threads()
+        if not (2<=threads<=8 and len(self.valid_edges)>=max(4096,1024*threads)
+                and ps.v_len<=2*len(self.valid_edges)):
+            return False
+        self._polygon_parallel_steps+=1
+        if self._polygon_parallel_steps<8:
+            return False
+        if self._polygon_parallel_count!=ps.v_len:
+            self._polygon_adjacency=_spring_vertex_adjacency(
+                self.valid_edges[:,0],self.valid_edges[:,1],ps.v_len)
+            self._polygon_parallel_count=ps.v_len
+        args=(ps.verts,self.polygons,self.np_adjecent_faces,*self._angle_parameters,
+              *self._polygon_adjacency,ps.force_resultant)
+        if self._polygon_parallel_ready is None:
+            self._polygon_parallel_ready=_compile_numba(_polygon_angles_parallel,args)
+        if self._polygon_parallel_ready:
+            _polygon_angles_parallel(*args)
+            return True
+        return False
 
     def add(self, ps):
+        if self._try_parallel(ps):
+            return
         if self._add_angle_kernel(ps,_polygon_angles_numba,
                                   (self.polygons,self.np_adjecent_faces,self.valid_edges)):
             return
