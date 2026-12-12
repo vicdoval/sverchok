@@ -64,3 +64,15 @@ trees in this paired benchmark; both are alive in the same process.
 The benchmark validates geometry and identical viewer settings but does
 not measure GPU drawing or the interactive scheduler. The chosen chain
 is not sufficient to certify performance of all migrated nodes.
+
+Borrowed data audit
+-------------------
+
+The test-only borrowing audit instruments SvMeshSocket.sv_get for
+read-only input requests. Each regression test snapshots the original
+component values at first borrow and verifies them after test cleanup.
+It checks list and tuple shapes, array dtype, shape and values, including
+shared components across several consumers. It reports observed socket
+names and read counts. This detects persistent mutations in covered
+paths, not temporary writes restored before the end of a test, and is
+not a proof about untested kernels. No snapshots are made in production.
