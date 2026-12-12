@@ -22,7 +22,7 @@ import bpy
 from bpy.props import BoolVectorProperty, EnumProperty
 from mathutils import Matrix
 
-from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_input_mode_property
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_input_mode_property, mesh_output_mode_property
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.utils.nodes_mixins.recursive_nodes import SvRecursiveNode
 
@@ -191,6 +191,9 @@ class SvBBoxNodeMk3(SvMeshTransportMixin, SverchCustomTreeNode, bpy.types.Node, 
     mesh_component_inputs = ('Vertices', None, None)
     mesh_input_mode: mesh_input_mode_property()
     recursive_mesh_inputs = ('Vertices',)
+    mesh_component_outputs = ('Vertices', 'Edges', None)
+    recursive_mesh_outputs = mesh_component_outputs
+    mesh_output_mode: mesh_output_mode_property()
 
     def sv_init(self, context):
         son = self.outputs.new
@@ -206,6 +209,7 @@ class SvBBoxNodeMk3(SvMeshTransportMixin, SverchCustomTreeNode, bpy.types.Node, 
                 son('SvStringsSocket', titles[j] + ' ' + 'XYZ'[i])
 
         self.init_mesh_input()
+        self.init_mesh_output()
         self.update_sockets(context)
 
     def migrate_from(self, old_node):
@@ -220,8 +224,8 @@ class SvBBoxNodeMk3(SvMeshTransportMixin, SverchCustomTreeNode, bpy.types.Node, 
 
         output_mat = self.outputs['Center'].is_linked
         output_mean = self.outputs['Mean'].is_linked
-        output_verts = self.outputs['Vertices'].is_linked
-        output_limits = any(s.is_linked for s in self.outputs[4:])
+        output_verts = self.outputs['Vertices'].is_linked or self.mesh_output_linked()
+        output_limits = any(s.is_linked for s in self.outputs[4:13])
         return bounding_box(verts,
                             box_dimensions=self.box_dimensions,
                             output_verts=output_verts,
