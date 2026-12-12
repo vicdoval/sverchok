@@ -33,12 +33,16 @@ class PulgaSpringsNodeTests(unittest.TestCase):
         self.assertTrue(equilibrium.use_numba)
         self.assertEqual([s.name for s in equilibrium.outputs],
                          ['Vertices', 'Pins Reactions', 'Residual', 'Converged', 'Iterations', 'Status'])
+        springs = next(n for n in self.tree.nodes if n.bl_idname == 'SvPulgaSpringsForceNode')
+        self.assertFalse(springs.tension_only)
+        springs.tension_only = True
         structure = JSONExporter.get_tree_structure(self.tree)
         self.tree.nodes.clear()
         importer = JSONImporter(structure)
         importer.import_into_tree(self.tree)
         self.assertFalse(importer.has_fails, importer.fail_massage)
         self.assertEqual(len(self.tree.nodes), 6)
+        self.assertTrue(next(n for n in self.tree.nodes if n.bl_idname == 'SvPulgaSpringsForceNode').tension_only)
 
     def test_real_replacement_operator_preserves_properties_and_connections(self):
         area = bpy.context.screen.areas[0]

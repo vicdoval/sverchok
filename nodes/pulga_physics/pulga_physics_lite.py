@@ -379,6 +379,10 @@ class SvPulgaPhysicsNode(SverchCustomTreeNode, bpy.types.Node):
         default=False,
         update=update_sockets)
 
+    use_numba : BoolProperty(name="Use Numba",
+        description="Accelerate self-reaction when Numba is available",
+        default=True, update=updateNode)
+
     output_numpy : BoolProperty(name="as NumPy",
         description="Output NumPy arrays ",
         default=False,
@@ -442,6 +446,7 @@ class SvPulgaPhysicsNode(SverchCustomTreeNode, bpy.types.Node):
         '''draw buttons on the N-panel'''
         self.draw_buttons(context, layout)
         layout.prop(self, "output_numpy", toggle=False)
+        layout.prop(self, "use_numba")
 
 
     def get_data(self):
@@ -474,6 +479,7 @@ class SvPulgaPhysicsNode(SverchCustomTreeNode, bpy.types.Node):
         gates_dict["Obstacles"] = si["Obstacles"].is_linked and si["Obstacles_pols"].is_linked
         gates_dict["b_box"] = si["Bounding Box"].is_linked
         gates_dict["output"] = self.output_numpy
+        gates_dict["use_numba"] = self.use_numba
         gates_dict["apply_f"] = True
 
         return gates_dict
