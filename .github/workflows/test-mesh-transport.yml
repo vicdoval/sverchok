@@ -118,10 +118,18 @@ jobs:
           ./installation/blender/blender-softwaregl
         PULGA_REQUIRE_NUMBA: '1'
 
+    - name: Boolean transport with optional Manifold backend
+      run: |
+        ./installation/blender/4.5/python/bin/python3.11 -m pip install --no-deps manifold3d
+        bash ./run_tests.sh mesh_transport_boolean_tests.py -o mesh_transport_manifold_tests.log
+      env:
+        BLENDER: ./installation/blender/blender-softwaregl
+        MESH_TRANSPORT_REQUIRE_MANIFOLD: '1'
+
     - name: Print test summaries
       if: always()
       run: |
-        for log in tests/sverchok_tests.log tests/mesh_transport_tests.log; do
+        for log in tests/sverchok_tests.log tests/mesh_transport_tests.log tests/mesh_transport_manifold_tests.log; do
           if [ -f "$log" ]; then
             echo "--- $log ---"
             tail -n 12 "$log"
@@ -140,4 +148,5 @@ jobs:
         path: |
           ./tests/sverchok_tests.log
           ./tests/mesh_transport_tests.log
+          ./tests/mesh_transport_manifold_tests.log
           ./tests/log_files/

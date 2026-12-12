@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Boolean operands can independently use Mesh or traditional components."""
+import os
 import numpy as np
+from unittest.mock import patch
 from sverchok.core.socket_data import sv_set_socket
 from sverchok.utils.mesh.mesh_transport import SvMesh
 from sverchok.utils.testing import EmptyTreeTestCase
@@ -25,6 +27,8 @@ class MeshTransportBooleanTests(EmptyTreeTestCase):
         meshes = [SvMesh((v+offset).tolist(),[],f) for offset in
                   ([0,0,0],[.4,.2,.1],[.8,.4,.2])]
         kinds = ['SvMeshBooleanNpNode','SvInternalBooleanNode']
+        if os.environ.get('MESH_TRANSPORT_REQUIRE_MANIFOLD') == '1':
+            self.assertTrue(MANIFOLD_AVAILABLE, 'Manifold test job must not silently skip backend')
         if MANIFOLD_AVAILABLE:
             kinds.append('SvManifoldBooleanNode')
         for kind in kinds:
@@ -96,3 +100,13 @@ class MeshTransportBooleanTests(EmptyTreeTestCase):
         mesh = node.outputs['Mesh'].sv_get()[0]
         self.assertGreater(len(mesh.edges),0)
         self.assertGreater(len(mesh.faces),0)
+
+    def test_manifold_unavailable_clears_mesh_output(self):
+        self.tree.sv_process = False
+        node = self.tree.nodes.new('SvManifoldBooleanNode')
+        node.mesh_output_mode = 'MESH'
+        self.sink(node,'Mesh')
+        node.outputs['Mesh'].sv_set([SvMesh([[0,0,0]])])
+        with patch('sverchok.nodes.modifier_make.boolean_manifold3d.MANIFOLD_AVAILABLE',False):
+            node.process()
+        self.assertEqual(node.outputs['Mesh'].sv_get(),[])
