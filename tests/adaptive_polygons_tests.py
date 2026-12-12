@@ -25,7 +25,7 @@ class AdaptivePolygonsTests(SverchokTestCase):
         bpy.data.node_groups.remove(self.tree)
         super().tearDown()
 
-    def run_node(self, inputs=None, **settings):
+    def run_node(self, inputs=None, *, output_names=OUTPUTS, **settings):
         node = self.tree.nodes.new('SvAdaptivePolygonsNodeMk3')
         node.implementation = 'NumPy'
         for key, value in settings.items():
@@ -40,11 +40,11 @@ class AdaptivePolygonsTests(SverchokTestCase):
             reroute = self.tree.nodes.new('NodeReroute')
             self.tree.links.new(reroute.outputs[0], node.inputs[name])
             sv_set_socket(node.inputs[name], value)
-        for name in OUTPUTS:
+        for name in output_names:
             reroute = self.tree.nodes.new('NodeReroute')
             self.tree.links.new(node.outputs[name], reroute.inputs[0])
         node.process()
-        return {name: node.outputs[name].sv_get(deepcopy=False) for name in OUTPUTS}
+        return {name: node.outputs[name].sv_get(deepcopy=False) for name in output_names}
 
     def test_mask_preserves_recipient_indices(self):
         result = self.run_node({'PolyMask': [[1,0,1]]})
@@ -598,6 +598,8 @@ class AdaptivePolygonsTests(SverchokTestCase):
         self.assertFalse(node.output_numpy)
         self.assertFalse(node.output_numpy_topology)
         self.assertFalse(node.experimental_dense_recipient)
+        self.assertEqual(node.weld_backend, 'BMESH')
+        node.weld_backend = 'GRID'
         node.implementation = 'NumbaParallel'
         node.output_numpy = True
         node.output_numpy_topology = True
@@ -613,6 +615,7 @@ class AdaptivePolygonsTests(SverchokTestCase):
         self.assertTrue(restored.output_numpy)
         self.assertTrue(restored.output_numpy_topology)
         self.assertTrue(restored.experimental_dense_recipient)
+        self.assertEqual(restored.weld_backend, 'GRID')
         self.assertEqual(restored.z_scale, 'AUTO')
 
     def test_numpy_outputs_feed_merge_by_distance(self):
@@ -638,3 +641,93 @@ class AdaptivePolygonsTests(SverchokTestCase):
             self.assertEqual(len(outputs[0][name]),len(outputs[1][name]))
             for a,b in zip(outputs[0][name],outputs[1][name]):
                 np.testing.assert_array_equal(a,b)
+
+
+    def test_grid_weld_matches_standalone_kernel(self):
+        from unittest.mock import patch
+        from sverchok.nodes.modifier_make import adaptive_polygons_mk3 as module
+        from sverchok.utils.mesh.merge_numpy import merge_by_distance
+        # Two adjacent planar recipient quads share the donor boundary.
+        # Distinct face payloads and origins must follow retained elements.
+        inputs = {
+            'Vertices Recipient': [[(0,0,0),(1,0,0),(2,0,0),(0,1,0),(1,1,0),(2,1,0)]],
+            'Polygons Recipient': [[[0,1,4,3],[1,2,5,4]]],
+            'Vertices Donor': [DONOR, DONOR],
+            'FaceData Donor': [[{'label': 'left'}], [{'label': 'right'}]],
+        }
+        settings = dict(join=True, matching_mode='PERFACE', normal_mode='FACE',
+                        threshold=1e-4)
+        source = self.run_node(inputs, output_numpy=True,
+                               output_numpy_topology=True, **settings)
+        reference = merge_by_distance(
+            source['Vertices'][0], source['Polygons'][0], 1e-4,
+            edges=source['Edges'][0], face_data=source['FaceData'][0],
+            vert_data=source['VertRecptIdx'][0], edge_data=source['EdgeRecptIdx'][0],
+            backend='AUTO', reference_version='4.3' if bpy.app.version[:2] == (4,3) else '5.1',
+            output_numpy=True, output_mesh_data=True, output_doubles=False, output_mask=False)
+        self.assertLess(len(reference[0]), len(source['Vertices'][0]))
+        self.assertEqual(len(reference[0]), 6)
+        for arrays in (False, True):
+            with patch.object(module, 'remove_doubles',
+                              side_effect=AssertionError('unexpected BMesh weld')):
+                actual = self.run_node(inputs, remove_doubles=True, weld_backend='GRID',
+                                       output_numpy=arrays, output_numpy_topology=arrays,
+                                       **settings)
+            np.testing.assert_array_equal(actual['Vertices'][0], reference[0])
+            np.testing.assert_array_equal(actual['Edges'][0], reference[1])
+            np.testing.assert_array_equal(actual['Polygons'][0], reference[2].to_list())
+            self.assertEqual(actual['FaceData'][0], reference[3])
+            self.assertEqual(actual['VertRecptIdx'][0], reference[6])
+            self.assertEqual(actual['EdgeRecptIdx'][0], reference[7])
+            self.assertEqual(actual['FaceRecptIdx'][0],
+                             [source['FaceRecptIdx'][0][origin[0]]
+                              for origin in reference[10]])
+            for name in ('Vertices','Edges','Polygons'):
+                self.assertEqual(isinstance(actual[name][0], np.ndarray), arrays)
+
+    def test_grid_weld_geometry_only_skips_provenance(self):
+        from unittest.mock import patch
+        from sverchok.utils.mesh import merge_numpy
+        names = ('Vertices','Edges','Polygons')
+        with patch.object(merge_numpy, 'merge_by_distance',
+                          wraps=merge_numpy.merge_by_distance) as weld:
+            result = self.run_node(join=True, remove_doubles=True, weld_backend='GRID',
+                                   output_names=names)
+            self.assertEqual(weld.call_count, 1)
+            call = weld.call_args
+            self.assertFalse(call.kwargs['output_mesh_data'])
+            self.assertFalse(call.kwargs['output_face_data'])
+            self.assertIsInstance(call.args[0], np.ndarray)
+            self.assertIsInstance(call.args[1], np.ndarray)
+            self.assertIsInstance(call.kwargs['edges'], np.ndarray)
+        self.assertGreater(len(result['Vertices'][0]), 0)
+
+    def test_grid_weld_implicit_edge_provenance(self):
+        result = self.run_node({'Edges Donor': [[]]},
+                               join=True, remove_doubles=True, weld_backend='GRID')
+        self.assertGreater(len(result['Edges'][0]), 0)
+        self.assertEqual(result['EdgeRecptIdx'][0], [None] * len(result['Edges'][0]))
+        self.assertEqual(len(result['FaceData'][0]), len(result['Polygons'][0]))
+        self.assertEqual(len(result['FaceRecptIdx'][0]), len(result['Polygons'][0]))
+
+    def test_grid_weld_skip_and_separate_do_not_call_kernel(self):
+        from unittest.mock import patch
+        from sverchok.utils.mesh import merge_numpy
+        with patch.object(merge_numpy, 'merge_by_distance',
+                          side_effect=AssertionError('unexpected GRID weld')):
+            result = self.run_node({'PolyMask': [[0]]}, join=True,
+                                   remove_doubles=True, weld_backend='GRID')
+            self.assertEqual(result['Vertices'], [[]])
+            result = self.run_node(join=False, remove_doubles=True, weld_backend='GRID')
+            self.assertEqual(len(result['Vertices']), len(FACES))
+
+    def test_grid_weld_keeps_multiple_recipient_objects_separate(self):
+        result = self.run_node({'Vertices Recipient': [RECIPIENT, RECIPIENT]},
+                               join=True, remove_doubles=True, weld_backend='GRID',
+                               output_numpy=True, output_numpy_topology=True)
+        self.assertEqual(len(result['Vertices']), 2)
+        for name in OUTPUTS:
+            if isinstance(result[name][0], np.ndarray):
+                np.testing.assert_array_equal(result[name][0], result[name][1])
+            else:
+                self.assertEqual(result[name][0], result[name][1])
