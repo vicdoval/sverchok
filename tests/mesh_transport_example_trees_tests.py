@@ -88,7 +88,7 @@ EXAMPLES = {
 
 def evaluate(tree):
     search = SearchTree(tree)
-    for node in search.sort_nodes(tree.nodes):
+    for node in search.sort_nodes(set(tree.nodes)):
         search.update_node(node,suppress=False)
     return search
 
