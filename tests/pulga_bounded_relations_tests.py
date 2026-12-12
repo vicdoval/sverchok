@@ -104,3 +104,38 @@ class BoundedRelationsTests(unittest.TestCase):
         # Compare Python/NumPy tracked allocations, not process RSS.
         self.assertLess(records[1][0],records[0][0]/3)
         print(f'PULGA bounded exhaustive reduction={records[0][0]/records[1][0]:.3f}x speedup={records[0][1]/records[1][1]:.3f}x')
+
+
+    def test_jit_bounded_against_accelerated_dense(self):
+        from sverchok.utils.pulga_bounded_relations import _bounded_force_numba
+        if _bounded_force_numba is None:
+            self.skipTest('Numba unavailable')
+        rng=np.random.default_rng(44)
+        n=2048
+        verts=rng.uniform(0,n**(1/3),size=(n,3))
+        vel=rng.normal(size=(n,3))*.001
+        radii=rng.uniform(.15,.35,n)
+        timings=[]
+        states=[]
+        for threshold in (n+1,n):
+            forces=[core.SvCollisionForce([.001,.002]),
+                    core.SvFitForceMk2([.0001],[.05],[.6],'Absolute'),
+                    core.SvAlignForce([.001],[.5],[1.]),
+                    core.SvAttractionForce([.0001],[1.],[1.],True)]
+            with patch.object(core,'_BOUNDED_RELATION_MIN_PARTICLES',threshold):
+                ps=system(verts.copy(),forces,use_numba=True,radii=radii.copy(),
+                          velocity=vel.copy(),limit=[.005])
+            ps.iterate()
+            samples=[]
+            for _ in range(5):
+                t=perf_counter();ps.iterate();samples.append(perf_counter()-t)
+            if threshold==n:
+                self.assertIsNotNone(ps._bounded_relations)
+                self.assertFalse(ps._bounded_relations._jit_failed)
+                self.assertFalse(hasattr(ps.relations,'indexes'))
+            states.append(tuple(getattr(ps,k).copy() for k in ('verts','vel','rads','mass')))
+            timings.append(float(np.median(samples)))
+        self.assertTrue(_bounded_force_numba.nopython_signatures)
+        for x,y in zip(*states):
+            np.testing.assert_allclose(x,y,rtol=2e-10,atol=2e-10)
+        print(f'PULGA bounded JIT n={n} dense={timings[0]:.6f}s bounded={timings[1]:.6f}s speedup={timings[0]/timings[1]:.3f}x')
