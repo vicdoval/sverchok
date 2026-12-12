@@ -1840,31 +1840,42 @@ class SvSpringsForce():
         np.add.at(ps.force_resultant, id1, force)
 
 
+def _edge_angle_value(verts,center,pairs,rest,stiffness,i):
+    a, b = pairs[i, 0], pairs[i, 1]
+    x = verts[a, 0] - verts[center, 0]
+    y = verts[a, 1] - verts[center, 1]
+    z = verts[a, 2] - verts[center, 2]
+    u = verts[b, 0] - verts[center, 0]
+    v = verts[b, 1] - verts[center, 1]
+    w = verts[b, 2] - verts[center, 2]
+    length = sqrt(x*x + y*y + z*z)
+    other = sqrt(u*u + v*v + w*w)
+    if length == 0.0:
+        length = 1.0
+    if other == 0.0:
+        other = 1.0
+    x, y, z = x/length, y/length, z/length
+    u, v, w = u/other, v/other, w/other
+    angle = np.arccos(np.minimum(1.0, np.maximum(-1.0, x*u+y*v+z*w)))
+    scale = (rest[i] - angle) * stiffness[i] * 0.5
+    return (x+u)*scale,(y+v)*scale,(z+w)*scale
+
+
 def _accumulate_edge_angles(verts, targets, pairs, rest, stiffness, resultant):
-    # The reference applies contributions in target order, including repeated
-    # targets. Keep the loop serial rather than racing on shared vertices.
     for i in range(len(targets)):
-        center = targets[i]
-        a, b = pairs[i, 0], pairs[i, 1]
-        x = verts[a, 0] - verts[center, 0]
-        y = verts[a, 1] - verts[center, 1]
-        z = verts[a, 2] - verts[center, 2]
-        u = verts[b, 0] - verts[center, 0]
-        v = verts[b, 1] - verts[center, 1]
-        w = verts[b, 2] - verts[center, 2]
-        length = sqrt(x*x + y*y + z*z)
-        other = sqrt(u*u + v*v + w*w)
-        if length == 0.0:
-            length = 1.0
-        if other == 0.0:
-            other = 1.0
-        x, y, z = x/length, y/length, z/length
-        u, v, w = u/other, v/other, w/other
-        angle = np.arccos(np.minimum(1.0, np.maximum(-1.0, x*u+y*v+z*w)))
-        scale = (rest[i] - angle) * stiffness[i] * 0.5
-        resultant[center, 0] += (x+u)*scale
-        resultant[center, 1] += (y+v)*scale
-        resultant[center, 2] += (z+w)*scale
+        center=targets[i]
+        fx,fy,fz=_edge_angle_value(verts,center,pairs,rest,stiffness,i)
+        resultant[center,0]+=fx
+        resultant[center,1]+=fy
+        resultant[center,2]+=fz
+
+
+def _edge_angle_adjacency(targets,count):
+    if np.any(targets < 0) or np.any(targets >= count):
+        raise IndexError("Edge angle target out of range")
+    order=np.argsort(targets,kind='stable')
+    offsets=np.r_[0,np.cumsum(np.bincount(targets,minlength=count),dtype=np.intp)]
+    return offsets,order
 
 
 def _accumulate_polygon_angles(verts, polygons, adjacent, edges, rest, stiffness, resultant):
@@ -1897,9 +1908,25 @@ def _accumulate_polygon_angles(verts, polygons, adjacent, edges, rest, stiffness
 
 _edge_angles_numba = _polygon_angles_numba = None
 if numba is not None and not numba.config.DISABLE_JIT:
+    _edge_angle_value = numba.extending.register_jitable(_edge_angle_value)
     _edge_angles_numba = numba.njit(cache=True, boundscheck=True, error_model="numpy")(_accumulate_edge_angles)
     _polygon_angles_numba = numba.njit(cache=True, boundscheck=True, error_model="numpy")(_accumulate_polygon_angles)
 HAS_NUMBA_ANGLES = _edge_angles_numba is not None
+
+_edge_angles_parallel=None
+if HAS_NUMBA_ANGLES:
+    @numba.njit(cache=True,parallel=True,boundscheck=True,error_model="numpy")
+    def _edge_angles_parallel(verts,pairs,rest,stiffness,offsets,order,resultant):
+        # Each worker owns a vertex; incident angle contributions are
+        # evaluated in their original order, without scatter races.
+        for center in numba.prange(len(resultant)):
+            for slot in range(offsets[center],offsets[center+1]):
+                i=order[slot]
+                fx,fy,fz=_edge_angle_value(verts,center,pairs,rest,stiffness,i)
+                resultant[center,0]+=fx
+                resultant[center,1]+=fy
+                resultant[center,2]+=fz
+
 
 
 class _AngleAcceleration:
