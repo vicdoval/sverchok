@@ -1315,7 +1315,7 @@ class SvFitForce():
     def add_brute_force(self, ps):
         bounded=getattr(ps,'_bounded_relations',None)
         if bounded is not None:
-            bounded.contacts(self._touch_mask)
+            bounded.contacts(self._touch_mask,ps)
             self._apply_touch_mask(ps,self._touch_mask)
             return
         self._apply_contacts(ps, ps.relations.index_inter)
