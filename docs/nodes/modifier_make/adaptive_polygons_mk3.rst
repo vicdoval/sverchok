@@ -1,4 +1,4 @@
-Adaptive Polygons Mk2
+Adaptive Polygons Mk3
 =====================
 
 .. image:: https://user-images.githubusercontent.com/14288520/201205493-73992390-e046-405a-8a51-c2946588b294.png
@@ -41,8 +41,8 @@ This node has the following inputs:
   3]` is one rotation, `[3, 0, 1, 2]` is the same turned by 90 degrees. This
   input is mandatory.
 - **Vertices Donor**. Vertices of the donor object. This input is mandatory.
-- **Edges Donor**. Vertices of the donor object. This input is mandatory.
-- **Pols Donor**. Faces of the donor object.
+- **Edges Donor**. Edge index pairs of the donor object. Optional.
+- **Polygons Donor**. Faces of the donor object. Optional.
 - **FaceData Donor**. List containing an arbitrary data item for each face of donor
   object. For example, this may be used to provide material indexes of donor
   object faces. Optional input.
@@ -271,11 +271,64 @@ This node has some number of parameters, and most of them are accessible only in
   The default value is Tris for Triangular faces, Quads for Quad faces and Frame for NGons.
 
 
-- **Implementation**. This defines which algorithm should be used.
+- **Implementation**. Select the interpolation backend in the N panel.
 
-  - **NumPy**: Faster when donor has more than 50 vertices for tris or 12 verts for quads.
-  - **Mathutils**: Faster when donor has less than 50 vertices for tris or 12 verts for quads.
-  - **Auto**: Switched between Mathutils and NumPy implementation depending on donor vert count.
+  - **Auto** (default): selects batched NumPy for recipients with at least
+    100 faces, or donors with more than 50 vertices for triangular mapping
+    and more than 12 for quadrangular mapping. Otherwise uses Mathutils.
+    These are performance heuristics, not restrictions on geometry.
+  - **NumPy**: uses array-based interpolation, shared donor weights and
+    bounded batches of compatible patches.
+  - **Mathutils**: legacy scalar interpolation, useful for small workloads
+    and comparison. Other preparation and output optimizations are shared.
+  - **Numba (Experimental)**: optional compiled interpolation. Falls back
+    to NumPy if Numba is not installed. Compilation can make the first
+    evaluation substantially slower.
+  - **Numba Parallel (Experimental)**: compiled interpolation with parallel
+    processing of compatible patch batches. Not necessarily faster than the
+    serial backend, particularly for small donors.
+
+- **Output Numpy**. Return vertex coordinates as NumPy arrays instead of
+  Python lists, including when Join is enabled. Off by default.
+- **Output NumPy Topology**. Return nonempty, regular edge and polygon blocks
+  as integer NumPy arrays. Ragged polygon blocks remain Python lists, as do
+  empty topology blocks. This option is independent of the vertex output
+  setting. Off by default; enable it only if downstream nodes accept arrays.
+- **Experimental NumPy Recipient**. Opt-in numerical preparation of
+  recipient face centers and face/vertex normals without BMesh. Supports
+  triangles, quads and strictly convex planar n-gons with up to 32 sides,
+  including mixed arities. Unsupported or degenerate geometry, custom
+  normals, shell factor and the Mathutils backend use BMesh instead.
+  Normal directions may differ slightly from Blender's floating-point
+  calculations. This is not a switch to an entirely Blender-free node:
+  welding and some other operations still use Blender utilities.
+
+Performance considerations
+--------------------------
+
+The default output types remain lists for compatibility with existing
+node trees. For large meshes, converting regular topology to Python lists
+can dominate the execution time and memory use. If the downstream nodes
+accept arrays, enable both NumPy output options to avoid those conversions.
+Some existing consumers (for example Mesh Join Mk3) assume Python topology
+lists. Leave Output NumPy Topology disabled before such nodes. Array outputs
+should be treated as shared input data; downstream nodes must copy before
+modifying them in place.
+
+Join is performed separately for each matched recipient/donor object.
+With Join disabled, each generated donor copy or subpatch remains a separate
+mesh block; Skip faces generate no blocks and As Is faces preserve the
+recipient face. Remove doubles may add a substantial cost and still relies
+on Blender's mesh operations.
+
+Auto does not select Numba automatically. Compare warmed evaluations on
+your own geometry before choosing an experimental backend. The independent
+recipient preparation is optional and is not guaranteed to be faster than
+BMesh.
+
+Only requested output domains are constructed, except when required
+internally by welding or a linked provenance/data output. Unconnected
+output sockets should not be used as a source of geometry.
 
 
 Base area illustrations
@@ -310,17 +363,22 @@ Outputs
 
 This node has the following outputs:
 
-- **Vertices**
-- **Polygons**
-- **FaceData**. List of data items, which were provided in the **FaceDataD**
+- **Vertices**. Coordinates of the generated donor copies.
+- **Edges**. Edge indices of the generated mesh.
+- **Polygons**. Polygon indices of the generated mesh.
+- **FaceData**. List of data items, which were provided in the **FaceData Donor**
   input, containing one data item for each face of output mesh.
 - **VertRecptIdx**. For each output vertex, this output contains an index of
   recipient object face, which was used to construct this output vertex.
-- **FaceRecptIdx**. Foreach output face, this output contains an index of
+- **EdgeRecptIdx**. For each output edge, this output contains the index of
+  the recipient face used to construct that edge.
+- **FaceRecptIdx**. For each output face, this output contains an index of
   recipient object face, which was used to construct this output face.
 
-The outputs will contain one object, if **Join** flag is checked, or one object
-per recipient object face, otherwise.
+With **Join**, the outputs contain one mesh per matched recipient object.
+Without Join, each generated copy or subpatch has its own output block.
+Provenance indices refer to the original recipient face, including when
+multiple subpatches are generated.
 
 Examples of usage
 -----------------
