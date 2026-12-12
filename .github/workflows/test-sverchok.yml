@@ -90,7 +90,7 @@ jobs:
         PULGA_REQUIRE_NUMBA: '1'
 
     - name: Pulga historical benchmark (fixed pre-integration baseline)
-      if: github.event.pull_request.head.ref == 'test/pulga-historical-benchmark' || github.event.pull_request.head.ref == 'integration/pulga-physics'
+      if: github.event.pull_request.head.ref == 'test/pulga-final-benchmarks' || github.event.pull_request.head.ref == 'integration/pulga-physics'
       env:
         PULGA_BASE_SHA: a5a37993533c635f194a28b90698b04f579ed659
         OPENBLAS_NUM_THREADS: '1'
@@ -111,7 +111,7 @@ jobs:
         git worktree remove --force "$BASE_DIR"
 
     - name: Save historical benchmark
-      if: always() && (github.event.pull_request.head.ref == 'test/pulga-historical-benchmark' || github.event.pull_request.head.ref == 'integration/pulga-physics')
+      if: always() && (github.event.pull_request.head.ref == 'test/pulga-final-benchmarks' || github.event.pull_request.head.ref == 'integration/pulga-physics')
       uses: actions/upload-artifact@v4
       with:
         name: pulga-historical-benchmark
