@@ -154,6 +154,7 @@ class OutputData():
         self.output_numpy = node.output_numpy
         self.keep_patch_arrays = node.output_numpy or node.join
         self.numpy_topology = node.output_numpy_topology
+        self.weld_backend = node.weld_backend
         self.unit_normals = node.normal_interp_mode == 'SMOOTH'
         self.compiled_backend = None
         self.parallel_backend = node.implementation == 'NumbaParallel'
@@ -330,6 +331,44 @@ class OutputData():
         self.edge_recpt_idx_out.extend(new.edge_recpt_idx_out)
         self.face_recpt_idx_out.extend(new.face_recpt_idx_out)
 
+    def weld_grid(self, threshold):
+        # Use the same portable kernel as the Merge by Distance node.
+        # Avoid the optional, potentially expensive provenance reconstruction
+        # when only geometry (or FaceData) is requested.
+        from sverchok.utils.mesh.merge_numpy import merge_by_distance
+
+        need_origins = (self.get_vert_recpt_idx or self.get_edge_recpt_idx or
+                        self.get_face_recpt_idx)
+        source_face_indices = self.face_recpt_idx_out
+        result = merge_by_distance(
+            self.verts_out[0], self.faces_out[0] if self.faces_out else [],
+            threshold, edges=self.edges_out[0] if self.edges_out else [],
+            face_data=self.face_data_out if self.get_face_data else (),
+            vert_data=self.vert_recpt_idx_out if self.get_vert_recpt_idx else (),
+            edge_data=self.edge_recpt_idx_out if self.get_edge_recpt_idx else (),
+            backend='AUTO', reference_version='4.3' if bpy.app.version[:2] == (4, 3) else '5.1',
+            output_numpy=True, output_doubles=False, output_mask=False,
+            output_face_data=self.get_face_data, output_mesh_data=need_origins)
+        vertices, edges, faces, face_data = result[:4]
+        self.verts_out = [vertices.astype(np_float64, copy=False) if self.output_numpy
+                          else vertices.tolist()]
+        self.edges_out = [edges if self.numpy_topology and len(edges) else edges.tolist()]
+        # Keep regular topology numeric all the way through the output socket;
+        # the portable weld returns ragged polygon storage.
+        lengths = faces.offsets[1:] - faces.offsets[:-1]
+        if self.numpy_topology and len(lengths) and (lengths == lengths[0]).all():
+            self.faces_out = [faces.indices.reshape(len(lengths), int(lengths[0]))]
+        else:
+            self.faces_out = [faces.to_list()]
+        self.face_data_out = face_data if self.get_face_data else []
+        if need_origins:
+            vertex_data, edge_data, _, _, face_origins = result[6:]
+            self.vert_recpt_idx_out = vertex_data if self.get_vert_recpt_idx else None
+            self.edge_recpt_idx_out = edge_data if self.get_edge_recpt_idx else None
+            self.face_recpt_idx_out = (
+                [source_face_indices[origins[0]] if origins else None for origins in face_origins]
+                if self.get_face_recpt_idx else None)
+
     def join(self, rem_doubles, threshold):
 
         if not self.verts_out:
@@ -341,9 +380,10 @@ class OutputData():
             self.edge_recpt_idx_out = [[]] if self.get_edge_recpt_idx else []
             self.face_recpt_idx_out = [[]] if self.get_face_recpt_idx else []
             return
+        grid_weld = rem_doubles and self.weld_backend == 'GRID'
         self.verts_out, self.edges_out, self.faces_out = join(self.verts_out, self.edges_out, self.faces_out,
-                                                                   self.output_numpy,
-                                                                   self.numpy_topology and not rem_doubles,
+                                                                   self.output_numpy or grid_weld,
+                                                                   grid_weld or (self.numpy_topology and not rem_doubles),
                                                                    self.joined_buffer[:self.buffer_cursor] if self.joined_buffer is not None else None)
         self.face_data_out = list(chain.from_iterable(self.face_data_out))
         if self.get_vert_recpt_idx:
@@ -358,7 +398,9 @@ class OutputData():
             self.face_recpt_idx_out = list(chain.from_iterable(self.face_recpt_idx_out))
         else:
             self.face_recpt_idx_out = None
-        if rem_doubles:
+        if grid_weld:
+            self.weld_grid(threshold)
+        elif rem_doubles:
             doubles_res = remove_doubles(self.verts_out[0],
                                          self.edges_out[0] if self.edges_out else [],
                                          self.faces_out[0] if self.faces_out else [],
@@ -754,6 +796,14 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
         default=False,
         update=update_sockets)
 
+    weld_backend: EnumProperty(
+        name="Merge Doubles Implementation",
+        description="Select the portable GRID weld or preserve legacy BMesh ordering and survivor behavior",
+        items=[('BMESH', 'BMesh (Legacy)', 'Preserve the historical welding behavior'),
+               ('GRID', 'GRID', 'Portable Merge by Distance algorithm; element order and survivor selection may differ')],
+        default='BMESH',
+        update=updateNode)
+
     threshold: FloatProperty(
         name="Threshold",
         description="Threshold for vertices to be considered as identical",
@@ -867,6 +917,8 @@ class SvAdaptivePolygonsNodeMk3(ModifierNode, SverchCustomTreeNode, bpy.types.No
             b.prop(self, 'quads_as', text="Quads as")
             b.prop(self, 'ngons_as', text="NGons as")
         layout.prop(self, "implementation")
+        if self.join and self.remove_doubles:
+            layout.prop(self, "weld_backend")
         layout.prop(self, "output_numpy")
         layout.prop(self, "output_numpy_topology")
         layout.prop(self, "experimental_dense_recipient")
