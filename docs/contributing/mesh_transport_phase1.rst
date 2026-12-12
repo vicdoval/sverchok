@@ -17,14 +17,50 @@ Components remains the default for new and existing trees. Both output
 representations may be connected. The selected input representation takes
 precedence when both are connected, and existing linked sockets stay visible.
 The pilot covers Plane, Move, Subdivide, Calculate Normals and Mesh Viewer.
-No Area changes. No implicit geometry component extraction in this phase.
-The original kernels and viewer settings remain unchanged.
+It has since been extended to generators, deformers, analyzers, modifiers,
+spatial generators and Objects In Lite. No Area changes. No implicit
+geometry component extraction in this phase. The original kernels and
+viewer settings remain unchanged.
 
 Move shares edges and faces by reference only when vertex count and
 correspondence remain unchanged. Other nodes use their existing kernels.
 The first benchmark compares lists against lists and NumPy against NumPy,
 with the same output settings and full viewer rebuild in each mode.
 CI measures actual node processing and socket transfers, not Blender
-viewport rendering or scheduler overhead. This is a pilot; saved trees,
-matching, mute, branching and broader node coverage need validation before
-an upstream PR. Independent algorithm improvements go upstream separately.
+viewport rendering or scheduler overhead. The initial pilot is covered by JSON and .blend round-trip tests, nested
+matching and branching tests. Coverage of other nodes is representative,
+not exhaustive. Visual validation and the remaining compatibility audit
+are required before an upstream PR. Independent algorithm improvements go upstream separately.
+
+Producer and consumer contract
+------------------------------
+
+Geometry inputs are useful when the algorithm consumes existing
+connectivity. Point generators and UV Connection retain their point or
+row inputs and expose only a Mesh output. A producer may omit edges
+when its existing result has only vertices and faces. Mesh does not
+implicitly derive edges from faces. Scalar or vector attributes, masks,
+matrices and provenance remain separate sockets; they are not stored
+in the phase 1 wrapper.
+
+Geometry Output Both does not create independent copies of the components.
+In-place writers must request private copies, and topology-changing nodes
+must return new connectivity if indices or correspondence change.
+Deformers must preserve vertex count and ordering when sharing topology.
+Compose and Decompose preserve the existing component nesting contract.
+
+Validation
+----------
+
+The CI runs all mesh_transport*_tests.py tests explicitly and the normal
+Sverchok suite. The separate-process benchmark records median total and
+per-node times, along with process peak RSS (which includes Blender startup).
+The paired benchmark additionally runs two equivalent node trees in the
+same Blender process, warms up both and alternates execution order. It
+records individual trial times and the median paired time ratio for each
+representation and phase. Do not compare memory consumption of the two
+trees in this paired benchmark; both are alive in the same process.
+
+The benchmark validates geometry and identical viewer settings but does
+not measure GPU drawing or the interactive scheduler. The chosen chain
+is not sufficient to certify performance of all migrated nodes.
