@@ -1,51 +1,33 @@
 # This file is part of project Sverchok. It's copyrighted by the contributors
 # recorded in the version control history of the file, available from
 # its original location https://github.com/nortikin/sverchok/commit/master
-#  
+#
 # SPDX-License-Identifier: GPL3
 # License-Filename: LICENSE
 
 # made by: Alessandro Zomparelli
 # url: www.alessandrozomparelli.com
 
-import io
-import itertools
-import pprint
-import sverchok
+from dataclasses import fields
 
-import bpy, os, mathutils
-from numpy import mean
-import operator
-from math import pi
+import bpy
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, StringProperty
 
-from bpy.props import BoolProperty, EnumProperty, StringProperty, FloatProperty, IntProperty
-
+from sverchok.data_structure import updateNode
 from sverchok.node_tree import SverchCustomTreeNode
-from sverchok.data_structure import node_id, multi_socket, updateNode
-from sverchok.data_structure import match_long_repeat as match_longest_lists
-from sverchok.data_structure import dataCorrect as list_of_lists
-from sverchok.data_structure import flatten_data as flatten
-from sverchok.utils.sv_itertools import sv_zip_longest2
-from sverchok.utils.context_managers import sv_preferences
+from sverchok.utils.gcode import Settings, generate
+from sverchok.utils.gcode_io import atomic_output, output_path
+from sverchok.utils.sv_text_io_common import TEXT_IO_CALLBACK
 
-from sverchok.utils.sv_text_io_common import (
-    FAIL_COLOR, READY_COLOR, TEXT_IO_CALLBACK,
-    get_socket_type,
-    new_output_socket,
-    name_dict,
-    text_modes
-)
 
-def convert_to_text(list):
-    while True:
-        if type(list) is str: break
-        elif type(list) in (tuple, list):
-            try:
-                list = '\n'.join(list)
-                break
-            except: list = list[0]
-        else: break
-    return list
+def _custom_code(name, label):
+    if not name:
+        return ''
+    text = bpy.data.texts.get(name)
+    if text is None:
+        raise ValueError(f"{label} G-code text not found: {name}")
+    return text.as_string().rstrip('\n') + '\n'
+
 
 class SvExportGcodeNode(SverchCustomTreeNode, bpy.types.Node):
     """
@@ -56,65 +38,54 @@ class SvExportGcodeNode(SverchCustomTreeNode, bpy.types.Node):
     bl_label = 'Export G-code'
     bl_icon = 'COPYDOWN'
 
-    last_e: FloatProperty(name="Pull", default=5.0, min=0, soft_max=10)
-    path_length: FloatProperty(name="Pull", default=5.0, min=0, soft_max=10)
-    
+    auto_export: BoolProperty(
+        name="Auto Export", default=False,
+        description="Replace the G-code file on each node evaluation")
     areas_nozzle_section = [
             ("SQUR", "Square", ""),
             ("CRCL", "Circle", ""),
             ("BOTH", "Both", "")
         ]
 
-    folder : StringProperty(name="File", default="", subtype='FILE_PATH')
-    pull : FloatProperty(name="Pull", default=5.0, min=0, soft_max=10)
-    push : FloatProperty(name="Push", default=5.0, min=0, soft_max=10)
-    dz : FloatProperty(name="dz", default=2.0, min=0, soft_max=20)
-    flow_mult : FloatProperty(name="Flow Mult", default=1.0, min=0, soft_max=3)
-    feed : IntProperty(name="Feed Rate (F)", default=1000, min=0, soft_max=20000)
-    feed_horizontal : IntProperty(name="Feed Horizontal", default=2000, min=0, soft_max=20000)
-    feed_vertical : IntProperty(name="Feed Vertical", default=500, min=0, soft_max=20000)
-    feed : IntProperty(name="Feed Rate (F)", default=1000, min=0, soft_max=20000)
-    esteps : FloatProperty(name="E Steps/Unit", default=5, min=0, soft_max=100)
-    start_code : StringProperty(name="Start", default='')
-    end_code : StringProperty(name="End", default='')
-    auto_sort : BoolProperty(name="Auto Sort", default=True)
-    close_all : BoolProperty(name="Close Shapes", default=False)
-    nozzle : FloatProperty(name="Nozzle", default=0.4, min=0, soft_max=10)
-    layer_height : FloatProperty(name="Layer Height", default=0.1, min=0, soft_max=10)
-    filament : FloatProperty(name="Filament (\u03A6)", default=1.75, min=0, soft_max=120)
-    scale_all : FloatProperty(name="Scale", default=1.0, min=0.1, soft_max=100000.0)
+    folder: StringProperty(name="File", default="", subtype='FILE_PATH')
+    pull: FloatProperty(name="Pull", default=5.0, min=0, soft_max=10, update=updateNode)
+    push: FloatProperty(name="Push", default=5.0, min=0, soft_max=10, update=updateNode)
+    dz: FloatProperty(name="dz", default=2.0, min=0, soft_max=20, update=updateNode)
+    flow_mult: FloatProperty(name="Flow Mult", default=1.0, min=0, soft_max=3, update=updateNode)
+    feed_horizontal: IntProperty(name="Feed Horizontal", default=2000, min=1, soft_max=20000, update=updateNode)
+    feed_vertical: IntProperty(name="Feed Vertical", default=500, min=1, soft_max=20000, update=updateNode)
+    feed: IntProperty(name="Feed Rate (F)", default=1000, min=1, soft_max=20000, update=updateNode)
+    start_code: StringProperty(name="Start", default='')
+    end_code: StringProperty(name="End", default='')
+    auto_sort: BoolProperty(name="Auto Sort", default=True, update=updateNode)
+    close_all: BoolProperty(name="Close Shapes", default=False, update=updateNode)
+    nozzle: FloatProperty(name="Nozzle", default=0.4, min=0, soft_max=10, update=updateNode)
+    layer_height: FloatProperty(name="Layer Height", default=0.1, min=0, soft_max=10, update=updateNode)
+    filament: FloatProperty(name="Filament (\u03A6)", default=1.75, min=0.0001, soft_max=120, update=updateNode)
+    scale_all: FloatProperty(name="Scale", default=1.0, min=0.1, soft_max=100000.0, update=updateNode)
 
-    gcode_mode : EnumProperty(items=[
+    gcode_mode: EnumProperty(items=[
             ("CONT", "Continuous", ""),
             ("RETR", "Retraction", "")
-        ], default='CONT', name="Mode")
-    nozzle_section : EnumProperty(items=areas_nozzle_section, default='SQUR', name="Section")
+        ], default='CONT', name="Mode", update=updateNode)
+    nozzle_section: EnumProperty(items=areas_nozzle_section, default='SQUR', name="Section", update=updateNode)
 
     def sv_init(self, context):
-        self.inputs.new('SvStringsSocket', 'Layer Height',) #.custom_draw = 'layer_height'
-        self.inputs.new('SvStringsSocket', 'Flow Mult',) #.custom_draw = 'flow_mult'
-        self.inputs.new('SvVerticesSocket', 'Vertices',)
+        self.inputs.new('SvStringsSocket', 'Layer Height').prop_name = 'layer_height'
+        self.inputs.new('SvStringsSocket', 'Flow Mult').prop_name = 'flow_mult'
+        self.inputs.new('SvVerticesSocket', 'Vertices')
 
-        self.outputs.new('SvStringsSocket', 'Info',)
-        self.outputs.new('SvVerticesSocket', 'Vertices',)
-        self.outputs.new('SvStringsSocket', 'Printed Edges',)
-        self.outputs.new('SvStringsSocket', 'Travel Edges',)
+        self.outputs.new('SvStringsSocket', 'Info')
+        self.outputs.new('SvVerticesSocket', 'Vertices')
+        self.outputs.new('SvStringsSocket', 'Printed Edges')
+        self.outputs.new('SvStringsSocket', 'Travel Edges')
 
     def draw_buttons(self, context, layout):
-
-        # over_sized_buttons = self.prefs_over_sized_buttons
-        # unused property.
-
         col = layout.column(align=True)
-        row = col.row()
-        row.prop(self, 'folder', toggle=True, text='')
-        col = layout.column(align=True)
-        row = col.row()
-        row.prop(self, 'gcode_mode', expand=True, toggle=True)
-        #col = layout.column(align=True)
-        col = layout.column(align=True)
+        col.prop(self, 'folder', text='')
+        col.prop(self, 'auto_export')
+        col.prop(self, 'gcode_mode', expand=True)
         col.label(text="Extrusion:", icon='MOD_FLUIDSIM')
-        #col.prop(self, 'esteps')
         col.prop(self, 'filament')
         col.prop(self, 'nozzle')
         col.prop(self, 'nozzle_section')
@@ -140,170 +111,44 @@ class SvExportGcodeNode(SverchCustomTreeNode, bpy.types.Node):
         col.separator()
         row = col.row(align=True)
         row.scale_y = 4.0
-        row.operator(TEXT_IO_CALLBACK, text='Export G-code').fn_name = 'process'
-
-    def update_socket(self, context):
-        self.update()
+        row.operator(TEXT_IO_CALLBACK, text='Export G-code').fn_name = 'export_gcode'
 
     def process(self):
-        # manage data
         if not self.inputs['Vertices'].is_linked:
             return
-        feed = self.feed
-        feed_v = self.feed_vertical
-        feed_h = self.feed_horizontal
-        scale = self.scale_all
-        layer = self.layer_height
-        layer = self.inputs['Layer Height'].sv_get()
-        vertices = self.inputs['Vertices'].sv_get()
-        flow_mult = self.inputs['Flow Mult'].sv_get()
+        if self.auto_export:
+            self.export_gcode()
+        elif any(socket.is_linked for socket in self.outputs):
+            self._evaluate()
 
-        # data matching
-        vertices = list_of_lists(vertices)
-        flow_mult = list_of_lists(flow_mult)
-        layer = list_of_lists(layer)
-        vertices, flow_mult, layer = match_longest_lists([vertices, flow_mult, layer])
-        #print(vertices)
-        #print(layer)
+    def export_gcode(self):
+        if not self.inputs['Vertices'].is_linked:
+            raise ValueError("Connect Vertices before exporting G-code")
+        path = output_path(self.folder, bpy.data.filepath, bpy.path.abspath)
+        start = _custom_code(self.start_code, "Start")
+        end = _custom_code(self.end_code, "End")
+        with atomic_output(path) as stream:
+            stream.write(start)
+            self._evaluate(stream)
+            stream.write(end)
+        self.info("Saved G-code to %s", path)
 
-        # open file
-        if self.folder == '':
-            folder = '//' + os.path.splitext(bpy.path.basename(bpy.context.blend_data.filepath))[0]
-        else:
-            folder = self.folder
-        if '.gcode' not in folder: folder += '.gcode'
-        path = bpy.path.abspath(folder)
-        file = open(path, 'w')
-        try:
-            for line in bpy.data.texts[self.start_code].lines:
-                file.write(line.body + '\n')
-        except:
-            pass
+    def _evaluate(self, stream=None):
+        settings = Settings(**{f.name: getattr(self, f.name) for f in fields(Settings)})
+        info, vertices, printed, travel = self.outputs
+        # Older .blend files may have sockets without prop_name.
+        preview = generate(
+            self.inputs['Vertices'].sv_get(deepcopy=False),
+            self.inputs['Flow Mult'].sv_get(default=[[self.flow_mult]], deepcopy=False),
+            self.inputs['Layer Height'].sv_get(default=[[self.layer_height]], deepcopy=False),
+            settings, stream, want_vertices=vertices.is_linked,
+            want_printed=printed.is_linked, want_travel=travel.is_linked)
+        if info.is_linked:
+            info.sv_set(preview.info)
+        for socket, data in zip((vertices, printed, travel), preview[1:]):
+            if socket.is_linked:
+                socket.sv_set([data])
 
-        # sort vertices
-        if self.auto_sort and self.gcode_mode == 'RETR':
-            sorted_verts = []
-            for curve in vertices:
-                # mean z
-                listz = [v[2] for v in curve]
-                meanz = mean(listz)
-                # store curve and meanz
-                sorted_verts.append((curve, meanz))
-            vertices = [data[0] for data in sorted(sorted_verts, key=lambda height: height[1])]
-
-        # initialize variables
-        e = 0
-        last_vert = mathutils.Vector((0,0,0))
-        maxz = 0
-        path_length = 0
-        printed_verts = []
-        printed_edges = []
-        travel_verts = []
-        travel_edges = []
-
-        # write movements
-        for i in range(len(vertices)):
-            curve = vertices[i]
-            first_id = len(printed_verts)
-            for j in range(len(curve)):
-                v = [i*scale for i in curve[j]]
-                #print('_______________',len(layer))
-                v_flow_mult = flow_mult[i][0][j]
-                v_layer = layer[i][0][j]
-
-                # record max z
-                maxz = max(maxz,v[2])
-
-                # first point of the gcode
-                if i ==  j == 0:
-                    printed_verts.append(v)
-                    file.write('G92 E0 \n')
-                    params = list(v[:3]) + [feed,]
-                    to_write = 'G1 X{0:.4f} Y{1:.4f} Z{2:.4f} F{3:.0f}\n'.format(*params)
-                    file.write(to_write)
-                else:
-                    # start after retraction
-                    if j == 0 and self.gcode_mode == 'RETR':
-                        params = v[:2] + (maxz+self.dz,) + (feed_h,)
-                        to_write = 'G1 X{0:.4f} Y{1:.4f} Z{2:.4f} F{3:.0f}\n'.format(*params)
-                        file.write(to_write)
-                        e += self.push
-                        params = list(v[:3]) + (feed_v,)
-                        to_write = 'G1 X{0:.4f} Y{1:.4f} Z{2:.4f} F{3:.0f}\n'.format(*params)
-                        file.write(to_write)
-                        file.write( 'G1 E' + format(e, '.4f') + '\n')
-                        printed_verts.append((v[0], v[1], maxz+self.dz))
-                        travel_edges.append((len(printed_verts)-1, len(printed_verts)-2))
-                        printed_verts.append(v)
-                        travel_edges.append((len(printed_verts)-1, len(printed_verts)-2))
-                    # regular extrusion
-                    else:
-                        printed_verts.append(v)
-                        v1 = mathutils.Vector(v)
-                        v0 = mathutils.Vector(curve[j-1])
-                        dist = (v1-v0).length
-                        #print(dist)
-                        if self.nozzle_section == "SQUR":
-                            area = v_layer * self.nozzle # rectangle
-                        elif self.nozzle_section == "CRCL":
-                            area = pi*(v_layer/2)**2 # circle
-                        else:
-                            area = v_layer * self.nozzle + pi*(v_layer/2)**2 # rectangle + circle
-                        cylinder = pi*(self.filament/2)**2
-                        flow = area / cylinder
-                        e += dist * v_flow_mult * flow
-                        params = list(v[:3]) + [e,]
-                        to_write = 'G1 X{0:.4f} Y{1:.4f} Z{2:.4f} E{3:.4f}\n'.format(*params)
-                        file.write(to_write)
-                        path_length += dist
-                        printed_edges.append([len(printed_verts)-1, len(printed_verts)-2])
-            if self.gcode_mode == 'RETR':
-                v0 = mathutils.Vector(curve[-1])
-                if self.close_all:
-                    #printed_verts.append(v0)
-                    printed_edges.append([len(printed_verts)-1, first_id])
-
-                    v1 = mathutils.Vector(curve[0])
-                    dist = (v0-v1).length
-                    if self.nozzle_section == "SQUR":
-                        area = v_layer * self.nozzle # rectangle
-                    elif self.nozzle_section == "CRCL":
-                        area = pi*(v_layer/2)**2 # circle
-                    else:
-                        area = v_layer * self.nozzle + pi*(v_layer/2)**2 # rectangle + circle
-                    cylinder = pi*(self.filament/2)**2
-                    flow = area / cylinder
-                    e += dist * v_flow_mult * flow
-                    params = list(v1[:3]) + [e,]
-                    to_write = 'G1 X{0:.4f} Y{1:.4f} Z{2:.4f} E{3:.4f}\n'.format(*params)
-                    file.write(to_write)
-                    path_length += dist
-                    v0 = v1
-                if i < len(vertices)-1:
-                    e -= self.pull
-                    file.write('G0 E' + format(e, '.4f') + '\n')
-                    params = list(v0[:2]) + [maxz+self.dz,] + [feed_v,]
-                    to_write = 'G1 X{0:.4f} Y{1:.4f} Z{2:.4f} F{3:.0f}\n'.format(*params)
-                    file.write(to_write)
-                    printed_verts.append(v0.to_tuple())
-                    printed_verts.append((v0.x, v0.y, maxz+self.dz))
-                    travel_edges.append((len(printed_verts)-1, len(printed_verts)-2))
-
-        # end code
-        try:
-            for line in bpy.data.texts[self.end_code].lines:
-                file.write(line.body + '\n')
-        except:
-            pass
-        file.close()
-        print("Saved gcode to " + path)
-        info = "Extruded Filament: " + format(e, '.2f') + '\n'
-        info += "Extruded Volume: " + format(e*pi*(self.filament/2)**2, '.2f') + '\n'
-        info += "Printed Path: " + format(path_length, '.2f')
-        self.outputs[0].sv_set(info)
-        self.outputs[1].sv_set([printed_verts])
-        self.outputs[2].sv_set([printed_edges])
-        self.outputs[3].sv_set([travel_edges])
 
 def register():
     bpy.utils.register_class(SvExportGcodeNode)
@@ -311,5 +156,3 @@ def register():
 
 def unregister():
     bpy.utils.unregister_class(SvExportGcodeNode)
-
-if __name__ == '__main__': register()
