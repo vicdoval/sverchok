@@ -29,8 +29,10 @@ with the same output settings and full viewer rebuild in each mode.
 CI measures actual node processing and socket transfers, not Blender
 viewport rendering or scheduler overhead. The initial pilot is covered by JSON and .blend round-trip tests, nested
 matching and branching tests. Coverage of other nodes is representative,
-not exhaustive. Visual validation and the remaining compatibility audit
-are required before an upstream PR. Independent algorithm improvements go upstream separately.
+not exhaustive. The regression suite also covers group interfaces and JSON group
+round trips, real hybrid graphs, mute routing and Link Search variants.
+Independent algorithm improvements go upstream separately. Matrix Apply
+to Mesh includes a separately prepared topology-offset correction.
 
 Producer and consumer contract
 ------------------------------
@@ -76,3 +78,13 @@ shared components across several consumers. It reports observed socket
 names and read counts. This detects persistent mutations in covered
 paths, not temporary writes restored before the end of a test, and is
 not a proof about untested kernels. No snapshots are made in production.
+
+Release scope
+-------------
+
+Phase 1 deliberately does not require migrating every node. The
+existing component interface remains supported. The dedicated Mesh Draw
+visualizer is an independent development until its viewport behavior is
+reviewed. Area, Bisect and Inset Faces are not migrated here, to avoid
+overlapping their separate development. Optimized packed geometry,
+internal attributes and topology caches are future work.
