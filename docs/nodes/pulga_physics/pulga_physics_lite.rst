@@ -161,3 +161,19 @@ Notes
 -------
 
 When using accumulative mode the node uses one text-block (called pulga_memory + NodeTree name + Node name .txt) to save the current state when you hit pause in order to be maintained in case of closing the program.
+
+Performance
+-----------
+
+The **Use Numba** option in the N panel is enabled by default when JIT is
+available. It accelerates self-interaction, springs, drag, integration and
+inflation for eligible systems. Collision-only and Fit interactions can use
+an exact bounding-volume hierarchy for sufficiently large, sparse particle
+clouds. Attraction still requires an exhaustive interaction calculation.
+Without Numba, the NumPy reference or bounded-block implementation remains
+available; SciPy is not required for these accelerated Lite operations.
+
+The first evaluation can include JIT compilation. Speedups depend on
+particle count, contact density, enabled forces and hardware. Lite springs
+remain bilateral (tension and compression). Use the modular Springs Force
+node for tension-only cables.
