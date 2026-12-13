@@ -138,6 +138,12 @@ jobs:
         BLENDER: ./installation/blender/blender-softwaregl
         MESH_TRANSPORT_REQUIRE_MANIFOLD: '1'
 
+    - name: Borrow audit with installed Manifold backend
+      run: ./installation/blender/blender-softwaregl -b --addons sverchok --python-exit-code 1 --python tests/audit_mesh_transport_borrowing.py
+      env:
+        MESH_TRANSPORT_REQUIRE_MANIFOLD: '1'
+        MESH_TRANSPORT_AUDIT_PATTERN: mesh_transport_boolean_tests.py
+
     - name: Print test summaries
       if: always()
       run: |
