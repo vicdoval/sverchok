@@ -106,8 +106,10 @@ jobs:
         ADDON="$ROOT/installation/blender/4.5/scripts/addons_core/sverchok"
         git worktree add --detach "$RUNNER_TEMP/sverchok-grid-before" "$BASELINE"
         trap 'ln -sfn "$ROOT" "$ADDON"; git worktree remove --force "$RUNNER_TEMP/sverchok-grid-before"' EXIT
-        for revision in baseline optimized; do
-          if [ "$revision" = baseline ]; then
+        for revision in bmesh baseline optimized; do
+          weld=GRID
+          if [ "$revision" = bmesh ]; then weld=BMESH; fi
+          if [ "$revision" != optimized ]; then
             ln -sfn "$RUNNER_TEMP/sverchok-grid-before" "$ADDON"
             label="$BASELINE"
           else
@@ -116,12 +118,12 @@ jobs:
           fi
           for spec in '20 4 QUAD' '100 1 QUAD' '60 4 MIXED' '32 15 QUAD'; do
             read -r grid donor topology <<< "$spec"
-            for outputs in all; do
+            for outputs in mesh all; do
               for output in lists arrays; do
                 flags=()
                 if [ "$output" = arrays ]; then flags+=(--output-numpy --output-numpy-topology); fi
                 "$BLENDER" -b --factory-startup --python-exit-code 1 --python "$ROOT/tests/benchmark_adaptive_polygons.py" -- \
-                  --backend Auto --weld --weld-backend GRID --grid "$grid" --donor-grid "$donor" \
+                  --backend Auto --weld --weld-backend "$weld" --grid "$grid" --donor-grid "$donor" \
                   --topology "$topology" --outputs "$outputs" "${flags[@]}" --repeats 3 --label "$label" \
                   --json "benchmark-results/${revision}_${grid}_${donor}_${topology}_${outputs}_${output}.json"
               done
