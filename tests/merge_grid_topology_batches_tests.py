@@ -77,3 +77,55 @@ class MergeGridTopologyBatchesTests(unittest.TestCase):
                 merge._remap_explicit_edges(invalid, remap, 4)
         np.testing.assert_array_equal(merge._remap_explicit_edges([[-1,-4]],remap,4),
                                       [[3,0]])
+
+
+    def test_first_source_matches_full_origin_groups(self):
+        vertices = np.array([(0,0,0),(1,0,0),(1,1,0),(0,1,0),
+                             (0,0,0),(1,0,0),(2,0,0)], dtype=np.float32)
+        edges = [[4,5],[1,0],[0,4],[-1,5],[2,3],[3,2]]
+        for faces in ([[0,1,2,3],[4,5,2,3],[3,2,1,0]],
+                      [[0,1,2],[4,5,2,3],[0,1,2,0,3]],
+                      [[0,1],[4,5],[2,3]], []):
+            for arrays in (False, True):
+                for explicit in (edges, []):
+                    kwargs = dict(edges=explicit, face_data=list(range(len(faces))),
+                                  output_numpy=arrays, backend='GRID_PY')
+                    full = normalized(merge.merge_by_distance(
+                        vertices, faces, .001, output_mesh_data=True, **kwargs))
+                    first = normalized(merge.merge_by_distance(
+                        vertices, faces, .001,
+                        first_source_domains=('vertices','edges','faces'), **kwargs))
+                    self.assertEqual(full[:6], first[:6])
+                    self.assertEqual(first[6:], tuple(
+                        [g[0] if g else -1 for g in groups] for groups in full[8:11]))
+
+    def test_first_source_domain_selection_and_validation(self):
+        v = [(0,0,0),(1,0,0),(0,1,0),(0,0,0)]
+        p = [[0,1,2],[3,1,2]]
+        kw = dict(backend='GRID_PY', output_edges=False, output_polygons=False,
+                  output_face_data=False, output_doubles=False, output_mask=False)
+        out = normalized(merge.merge_by_distance(
+            v,p,.001,first_source_domains=('vertices',),**kw))
+        self.assertEqual(out[1:3], ([],[]))
+        self.assertEqual(out[6:], ([0,1,2],[],[]))
+        out = normalized(merge.merge_by_distance(
+            v,p,.001,first_source_domains=('faces',),**kw))
+        self.assertEqual(out[1],[])
+        self.assertEqual(out[2],[[0,1,2]])
+        self.assertEqual(out[6:], ([],[],[0]))
+        with self.assertRaises(ValueError):
+            merge.merge_by_distance(v,p,.001,first_source_domains=('bad',),**kw)
+        with self.assertRaises(ValueError):
+            merge.merge_by_distance(v,p,.001,first_source_domains=('faces',),
+                                    output_mesh_data=True,**kw)
+
+    def test_first_source_polyedge_wire_and_mask(self):
+        v = [(0,0,0),(1,0,0),(0,0,0),(1,0,0)]
+        e = [[0,1],[2,3],[2,0]]
+        kw = dict(backend='GRID_PY', edge_data_from_poly=True, mask=[1,1,0,1])
+        full = normalized(merge.merge_by_distance(v,e,.001,output_mesh_data=True,**kw))
+        first = normalized(merge.merge_by_distance(
+            v,e,.001,first_source_domains=('vertices','edges','faces'),**kw))
+        self.assertEqual(first[:6], full[:6])
+        self.assertEqual(first[6:], tuple(
+            [g[0] if g else -1 for g in groups] for groups in full[8:11]))
