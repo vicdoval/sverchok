@@ -340,19 +340,21 @@ class OutputData():
         # when only geometry (or FaceData) is requested.
         from sverchok.utils.mesh.merge_numpy import merge_by_distance
 
-        need_origins = (self.get_vert_recpt_idx or self.get_edge_recpt_idx or
-                        self.get_face_recpt_idx)
-        source_face_indices = self.face_recpt_idx_out
+        domains = tuple(name for name, requested in (
+            ('vertices', self.get_vert_recpt_idx),
+            ('edges', self.get_edge_recpt_idx),
+            ('faces', self.get_face_recpt_idx)) if requested)
+        source_data = (self.vert_recpt_idx_out, self.edge_recpt_idx_out,
+                       self.face_recpt_idx_out)
         result = merge_by_distance(
             self.verts_out[0], self.faces_out[0] if self.faces_out else [],
             threshold, edges=self.edges_out[0] if self.edges_out else [],
             face_data=self.face_data_out if self.get_face_data else (),
-            vert_data=self.vert_recpt_idx_out if self.get_vert_recpt_idx else (),
-            edge_data=self.edge_recpt_idx_out if self.get_edge_recpt_idx else (),
             backend='AUTO', reference_version='4.3' if bpy.app.version[:2] == (4, 3) else '5.1',
             output_numpy=True, output_doubles=False, output_mask=False,
             output_edges=self.get_edges, output_polygons=self.get_faces,
-            output_face_data=self.get_face_data, output_mesh_data=need_origins)
+            output_face_data=self.get_face_data, output_mesh_data=False,
+            first_source_domains=domains)
         vertices, edges, faces, face_data = result[:4]
         self.verts_out = [vertices.astype(np_float64, copy=False) if self.output_numpy
                           else vertices.tolist()]
@@ -365,13 +367,13 @@ class OutputData():
         else:
             self.faces_out = [faces.to_list()]
         self.face_data_out = face_data if self.get_face_data else []
-        if need_origins:
-            vertex_data, edge_data, _, _, face_origins = result[6:]
-            self.vert_recpt_idx_out = vertex_data if self.get_vert_recpt_idx else None
-            self.edge_recpt_idx_out = edge_data if self.get_edge_recpt_idx else None
-            self.face_recpt_idx_out = (
-                [source_face_indices[origins[0]] if origins else None for origins in face_origins]
-                if self.get_face_recpt_idx else None)
+        if domains:
+            def gather(data, indices):
+                if data is None:
+                    return None
+                return [data[i] if 0 <= i < len(data) else None for i in indices.tolist()]
+            self.vert_recpt_idx_out, self.edge_recpt_idx_out, self.face_recpt_idx_out = (
+                gather(data, indices) for data, indices in zip(source_data, result[6:]))
 
     def join(self, rem_doubles, threshold):
 
