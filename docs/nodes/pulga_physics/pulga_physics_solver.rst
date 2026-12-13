@@ -265,3 +265,28 @@ before the kernel changes state. Runtime failures propagate. Accumulated
 radius changes update mass from the current density; independent systems
 keep separate pin and speed-limit state. Recorded NumPy iterations are
 snapshots, so later steps do not change earlier outputs.
+
+Particle relation engines and memory
+------------------------------------
+
+Collision, Fit, Align and Attraction offer three relation engines:
+
+* Brute Force evaluates all unordered particle pairs. Large supported
+  systems can use bounded-memory traversal without storing quadratic
+  geometry arrays. This still has quadratic time complexity. Without JIT,
+  bounded traversal trades execution time for lower memory use.
+* KDTree requires SciPy and is useful for finite-radius queries.
+* Spatial Hash is an exact finite-radius alternative without SciPy. It
+  can reuse neighbor candidates across iterations and always filters
+  candidates against the current positions. Very dense results may
+  still contain quadratically many pairs.
+
+Numba-enabled kernels can also accelerate the relation geometry and force
+accumulation. Eligible large, repeated spring and angle evaluations can
+use multiple threads while preserving per-vertex accumulation order.
+Algorithm selection is automatic; small systems and unsupported inputs
+retain their reference routes. The optional libraries are not required
+to load the nodes. The first JIT evaluation may be slower than NumPy.
+
+For tension-only cables, enable **Tension Only** on Springs Force; this
+works in both dynamic and equilibrium solving.

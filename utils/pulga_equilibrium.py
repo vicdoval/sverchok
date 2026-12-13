@@ -24,11 +24,13 @@ class EquilibriumResult(NamedTuple):
     status: str
 
 
-def _spring_values(verts, first, second, rest, stiffness, limits, tangent):
+def _spring_values(verts, first, second, rest, stiffness, limits, tangent, tension_only=None):
     """Return energy, its gradient by edge, and axial tangent blocks."""
     delta = verts[first] - verts[second]
     length = np.sqrt(np.sum(delta * delta, axis=1))
     extension = length - rest
+    slack = (tension_only & (extension < 0.)) if tension_only is not None else np.zeros(len(first), dtype=bool)
+    extension = np.where(slack, 0., extension)
     limited = np.minimum(np.abs(extension), limits)
     tension = stiffness * np.copysign(limited, extension)
     direction = delta / np.where(length == 0, 1, length)[:, None]
@@ -37,7 +39,7 @@ def _spring_values(verts, first, second, rest, stiffness, limits, tangent):
         energy = np.inf
     blocks = None
     if tangent:
-        axial = stiffness * (np.abs(extension) <= limits)
+        axial = stiffness * (np.abs(extension) <= limits) * (~slack)
         diagonal = tension / np.where(length == 0, 1, length)
         diagonal[length == 0] = axial[length == 0]
         blocks = diagonal[:, None, None] * np.eye(3)
@@ -46,7 +48,7 @@ def _spring_values(verts, first, second, rest, stiffness, limits, tangent):
     return energy, tension[:, None] * direction, blocks
 
 
-def _spring_values_loop(verts, first, second, rest, stiffness, limits, tangent):
+def _spring_values_loop(verts, first, second, rest, stiffness, limits, tangent, tension_only=None):
     count = len(first)
     gradient = np.empty((count, 3))
     blocks = np.empty((count if tangent else 0, 3, 3))
@@ -58,6 +60,9 @@ def _spring_values_loop(verts, first, second, rest, stiffness, limits, tangent):
         z = verts[first[i], 2] - verts[second[i], 2]
         length = sqrt(x*x + y*y + z*z)
         extension = length - rest[i]
+        slack = tension_only is not None and tension_only[i] and extension < 0.
+        if slack:
+            extension = 0.
         limited = min(abs(extension), limits[i])
         tension = stiffness[i] * (limited if extension >= 0 else -limited)
         energy += stiffness[i] * limited * (abs(extension) - .5 * limited)
@@ -68,7 +73,7 @@ def _spring_values_loop(verts, first, second, rest, stiffness, limits, tangent):
         for axis in range(3):
             gradient[i, axis] = tension * direction[axis]
         if tangent:
-            axial = stiffness[i] if abs(extension) <= limits[i] else 0.
+            axial = stiffness[i] if not slack and abs(extension) <= limits[i] else 0.
             diagonal = tension / length if length else axial
             for axis in range(3):
                 for other in range(3):
@@ -150,15 +155,15 @@ def _prepare(vertices, radii, density, forces):
             if np.any(rest < 0) or np.any(stiffness < 0) or np.any(clamp < 0):
                 raise ValueError("Rest Length, Stiffness and Clamp must be non-negative")
             limits = rest * clamp if np.any(clamp > 0) else np.full(count, np.inf)
-            groups.append((edges, rest, stiffness, limits))
+            groups.append((edges, rest, stiffness, limits, np.full(count, force.tension_only, dtype=bool)))
         else:
             raise ValueError(f"Unsupported equilibrium force: {type(force).__name__}")
     if not np.isfinite(positions).all() or not np.isfinite(load).all():
         raise ValueError("Pin goals and loads must be finite")
     if not groups:
-        groups.append((np.empty((0, 2), dtype=np.intp), *(np.empty(0) for _ in range(3))))
-    edges, rest, stiffness, limits = map(np.concatenate, zip(*groups))
-    return positions, fixed, load, (edges[:, 0].copy(), edges[:, 1].copy(), rest, stiffness, limits)
+        groups.append((np.empty((0, 2), dtype=np.intp), *(np.empty(0) for _ in range(3)), np.empty(0, dtype=bool)))
+    edges, rest, stiffness, limits, tension_only = map(np.concatenate, zip(*groups))
+    return positions, fixed, load, (edges[:, 0].copy(), edges[:, 1].copy(), rest, stiffness, limits, tension_only)
 
 
 # Keep automatic sparse factorization to medium systems. Explicit Newton
@@ -168,25 +173,57 @@ _AUTO_NEWTON_MAX_FREE_DOFS = 20_000
 
 class _SparseTangent:
     def __init__(self, count, free, first, second):
-        from scipy.sparse import coo_matrix
+        from scipy.sparse import csc_matrix
         from scipy.sparse.linalg import MatrixRankWarning, spsolve
-        self.coo_matrix, self.spsolve, self.rank_warning = coo_matrix, spsolve, MatrixRankWarning
+        self.csc_matrix, self.spsolve, self.rank_warning = csc_matrix, spsolve, MatrixRankWarning
         indices = np.full(count * 3, -1, dtype=np.intp)
         indices[free] = np.arange(len(free))
         a, b = (indices.reshape(count, 3)[endpoint] for endpoint in (first, second))
         shape = (len(first), 3, 3)
         rows = np.concatenate([np.broadcast_to(i[:, :, None], shape).ravel() for i in (a, b, a, b)])
         cols = np.concatenate([np.broadcast_to(i[:, None, :], shape).ravel() for i in (a, b, b, a)])
-        self.keep = (rows >= 0) & (cols >= 0)
-        self.rows, self.cols = rows[self.keep], cols[self.keep]
+        keep = (rows >= 0) & (cols >= 0)
         self.size = len(free)
+        rows, cols = rows[keep], cols[keep]
+        # Sort structural entries once, in CSC order. Each original block
+        # component maps to exactly one slot; repeated springs and shared
+        # endpoints are reduced without sorting on each Newton iteration.
+        order = np.lexsort((rows, cols))
+        sr, sc = rows[order], cols[order]
+        starts = np.empty(len(order), dtype=bool)
+        if len(order):
+            starts[0] = True
+            starts[1:] = (sr[1:] != sr[:-1]) | (sc[1:] != sc[:-1])
+        self.slots = np.empty(len(order), dtype=np.intp)
+        self.slots[order] = np.cumsum(starts, dtype=np.intp) - 1
+        # Use the same index width SciPy needs for this matrix. Keep the
+        # bincount slots native-width to avoid an implicit cast each step.
+        index_dtype = np.int32 if max(self.size, int(np.count_nonzero(starts))) <= np.iinfo(np.int32).max else np.int64
+        self.indices = sr[starts].astype(index_dtype,copy=False)
+        counts = np.bincount(sc[starts], minlength=self.size)
+        self.indptr = np.r_[0, np.cumsum(counts, dtype=np.intp)].astype(index_dtype,copy=False)
+        # Avoid storing the four complete signed copies of all edge blocks.
+        raw = np.flatnonzero(keep)
+        block_size = len(first)*9
+        source_dtype = np.int32 if block_size <= np.iinfo(np.int32).max else np.int64
+        self.source = (raw % block_size if block_size else raw).astype(source_dtype,copy=False)
+        # raw is ordered: all positive diagonal blocks precede the negative
+        # off-diagonal blocks. Store one split instead of an array of signs.
+        self.positive_count = int(np.searchsorted(raw,2*block_size))
+
+    def assemble(self, blocks):
+        values = blocks.ravel()[self.source].astype(np.float64,copy=False)
+        values[self.positive_count:] *= -1.
+        data = np.bincount(self.slots, weights=values, minlength=len(self.indices))
+        # eliminate_zeros mutates the sparse structure: copy the template
+        # indices so a slack spring or cancellation cannot corrupt future steps.
+        return self.csc_matrix((data, self.indices.copy(), self.indptr.copy()),
+                               shape=(self.size, self.size))
 
     def direction(self, blocks, gradient):
         if not np.isfinite(blocks).all() or not np.isfinite(gradient).all():
             return None
-        data = np.concatenate((blocks.ravel(), blocks.ravel(), -blocks.ravel(), -blocks.ravel()))
-        matrix = self.coo_matrix((data[self.keep], (self.rows, self.cols)),
-                                 shape=(self.size, self.size)).tocsc()
+        matrix = self.assemble(blocks)
         # A numerically empty column makes the tangent singular. Assembly
         # stores the zeros of each 3-by-3 block unless we remove them here.
         matrix.eliminate_zeros()
@@ -229,16 +266,17 @@ def solve_equilibrium(vertices, radii, density, forces, tolerance=1e-6,
         raise ValueError("Install SciPy or use the NumPy method")
 
     positions, fixed, load, springs = _prepare(vertices, radii, density, forces)
-    first, second, _, stiffness, _ = springs
+    first, second, _, stiffness, _, tension_only = springs
+    springs = springs[:-1]
     free = np.flatnonzero(~fixed.ravel())
     tangent = _SparseTangent(len(positions), free, first, second) if method == "SCIPY" and free.size else None
     spring_values = _spring_values
     if use_numba and _spring_values_numba is not None:
-        if _compile_numba(_spring_values_numba, (positions, *springs, False)):
+        if _compile_numba(_spring_values_numba, (positions, *springs, False, tension_only)):
             spring_values = _spring_values_numba
 
     def evaluate(trial, with_tangent=False):
-        spring_energy, gradient_edges, blocks = spring_values(trial, *springs, with_tangent)
+        spring_energy, gradient_edges, blocks = spring_values(trial, *springs, with_tangent, tension_only)
         gradient = -load.copy()
         for axis in range(3):
             values = gradient_edges[:, axis]
@@ -280,7 +318,7 @@ def solve_equilibrium(vertices, radii, density, forces, tolerance=1e-6,
         elif auto and iteration == 2 * auto_window:
             if residual > 8 * tolerance and residual * 4 > first_checkpoint:
                 tangent = _SparseTangent(len(positions), free, first, second)
-                _, _, blocks = spring_values(positions, *springs, True)
+                _, _, blocks = spring_values(positions, *springs, True, tension_only)
                 newton_best = residual
         elif auto and tangent is not None:
             if residual < 0.5 * newton_best:
@@ -327,7 +365,7 @@ def solve_equilibrium(vertices, radii, density, forces, tolerance=1e-6,
                 history.pop(0)
         positions, energy, gradient = trial, next_energy, next_gradient
         if tangent is not None:
-            _, _, blocks = spring_values(positions, *springs, True)
+            _, _, blocks = spring_values(positions, *springs, True, tension_only)
 
     reactions = np.where(fixed, gradient, 0.)[np.any(fixed, axis=1)]
     return EquilibriumResult(positions, reactions, residual, status == "Converged", iteration, status)
