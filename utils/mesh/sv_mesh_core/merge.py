@@ -90,6 +90,35 @@ def _regular_topology(poly_edge, remap, count, face_data, output_numpy=False, *,
     return faces, data, result_edges if output_numpy else result_edges.tolist()
 
 
+def _remap_explicit_edges(edges, remap, count):
+    """Validate and map all explicit edge pairs at once, without mutating input."""
+    if not len(edges):
+        return np.empty((0, 2), dtype=np.intp)
+    try:
+        indices = np.asarray(edges, dtype=np.intp)
+    except ValueError as exc:
+        raise ValueError('Edges input requires pairs of vertex indices') from exc
+    if indices.ndim != 2 or indices.shape[1] != 2:
+        raise ValueError('Edges input requires pairs of vertex indices')
+    indices = np.where(indices < 0, indices + count, indices)
+    if np.any(indices < 0) or np.any(indices >= count):
+        raise IndexError('Edges input references a vertex outside the mesh')
+    return remap[indices]
+
+
+def _merge_edge_pairs(existing, explicit, count, output_numpy):
+    """Deduplicate by unordered key, retaining first direction and row order."""
+    pairs = np.concatenate((np.asarray(existing, dtype=np.intp).reshape(-1, 2),
+                            explicit), axis=0)
+    pairs = pairs[pairs[:, 0] != pairs[:, 1]]
+    low = np.minimum(pairs[:, 0], pairs[:, 1])
+    high = np.maximum(pairs[:, 0], pairs[:, 1])
+    _, first = np.unique(low.astype(np.int64) * max(count, 1) + high,
+                         return_index=True)
+    result = pairs[np.sort(first)]
+    return result if output_numpy else result.tolist()
+
+
 def merge_by_distance(vertices, poly_edge, distance, face_data=(), mask=(),
                       output_doubles=True, output_mask=True, use_numba=True, *,
                       backend='AUTO', reference_version='4.3', output_numpy=False,
@@ -184,17 +213,8 @@ def merge_by_distance(vertices, poly_edge, distance, face_data=(), mask=(),
     # The new Edges input supplies *additional* explicit wire/boundary edges.
     # The historical PolyEdge input still accepts edges and faces.
     if output_edges and len(edges):
-        explicit = []
-        for edge in edges:
-            if len(edge) != 2:
-                raise ValueError('Edges input requires pairs of vertex indices')
-            a, b = (int(edge[0]), int(edge[1]))
-            a = a if a >= 0 else a + count
-            b = b if b >= 0 else b + count
-            if not (0 <= a < count and 0 <= b < count):
-                raise IndexError('Edges input references a vertex outside the mesh')
-            explicit.append([int(remap[a]), int(remap[b])])
-        result_edges = mesh_edges([], list(result_edges) + explicit)
+        explicit = _remap_explicit_edges(edges, remap, count)
+        result_edges = _merge_edge_pairs(result_edges, explicit, count, output_numpy)
 
     # Metadata is a deliberately optional path. The original fast GRID route
     # does no provenance work at all when output_mesh_data=False.
@@ -247,10 +267,24 @@ def _mesh_provenance(vertices, remap, representatives, poly_edge,
     face_origins_by_key = {}
     edge_mode = len(poly_edge) > 0 and len(poly_edge[0]) == 2
     if not edge_mode:
-        for source_index, polygon in enumerate(poly_edge):
-            indices = np.asarray(polygon, dtype=np.intp)
-            indices = np.where(indices < 0, indices + len(vertices), indices)
-            mapped = remap[indices].tolist()
+        # For regular polygons, remap the entire index domain once instead
+        # of allocating several small arrays per face. Keep the same pinched
+        # face splitting and canonical keys for exact provenance semantics.
+        try:
+            dense = np.asarray(poly_edge, dtype=np.intp)
+        except ValueError:
+            dense = None
+        if dense is not None and dense.ndim == 2:
+            dense = np.where(dense < 0, dense + len(vertices), dense)
+            mapped_faces = remap[dense].tolist()
+        else:
+            def remapped_rows():
+                for polygon in poly_edge:
+                    indices = np.asarray(polygon, dtype=np.intp)
+                    indices = np.where(indices < 0, indices + len(vertices), indices)
+                    yield remap[indices].tolist()
+            mapped_faces = remapped_rows()
+        for source_index, mapped in enumerate(mapped_faces):
             for face in _split_face(mapped):
                 key = _face_key(face)
                 origins = face_origins_by_key.setdefault(key, [])
@@ -263,20 +297,12 @@ def _mesh_provenance(vertices, remap, representatives, poly_edge,
     # Only *one* source is authoritative for edge attributes: the separate
     # Edges socket when supplied; otherwise the original PolyEdge edge rows.
     origin_edges = poly_edge if edge_data_from_poly else source_edges
-    for source_index, edge in enumerate(origin_edges):
-        if len(edge) != 2:
-            raise ValueError('Explicit edge source must have exactly two indices')
-        a, b = map(int, edge)
-        n = len(vertices)
-        a = a if a >= 0 else a + n
-        b = b if b >= 0 else b + n
-        if not (0 <= a < n and 0 <= b < n):
-            raise IndexError('Explicit edge source references missing vertex')
-        a, b = int(remap[a]), int(remap[b])
+    mapped_edges = _remap_explicit_edges(origin_edges, remap, len(vertices))
+    for source_index, (a, b) in enumerate(mapped_edges.tolist()):
         if a == b:
             continue
         key = (min(a, b), max(a, b))
-        edge_origins_by_key.setdefault(key, []).append(int(source_index))
+        edge_origins_by_key.setdefault(key, []).append(source_index)
 
     edge_origins = [edge_origins_by_key.get(tuple(sorted(map(int, edge))), [])
                     for edge in output_edges]
