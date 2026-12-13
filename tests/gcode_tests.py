@@ -97,3 +97,12 @@ class GcodeTests(unittest.TestCase):
                 self.export([A], **kwargs)
         with self.assertRaisesRegex(ValueError, 'vertex 1'):
             self.export([[A[0], (1, 2, float('inf'))]])
+
+    def test_bad_text_input(self):
+        with self.assertRaisesRegex(ValueError, 'numeric'):
+            self.export([A], flow=[['bad']])
+
+    def test_closed_paths_do_not_add_zero_length_moves(self):
+        p, lines = self.export([A + [A[0]]], gcode_mode='RETR', close_all=True)
+        self.assertEqual(len(lines), 4)
+        self.assertEqual(p.printed, [[1, 0], [2, 1]])

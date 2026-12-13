@@ -40,11 +40,13 @@ def _number(value, name, positive=False):
 
 def _groups(data, depth):
     """Flatten extra object levels, keeping curves and parameter rows intact."""
-    if hasattr(data, '__len__') and not len(data):
-        yield data
-        return
+    if isinstance(data, (str, bytes)):
+        raise ValueError("Expected numeric G-code data, got text")
     if not hasattr(data, '__len__'):
         yield (data,)
+        return
+    if not len(data):
+        yield data
         return
     first = data
     for _ in range(depth):
