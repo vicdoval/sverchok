@@ -20,17 +20,24 @@ import bpy
 from bpy.props import EnumProperty, BoolProperty
 
 from sverchok.node_tree import SverchCustomTreeNode
+from sverchok.utils.nodes_mixins.mesh_transport import SvMeshTransportMixin, mesh_input_mode_property, mesh_output_mode_property
+from sverchok.utils.mesh.mesh_transport import SvMesh
 from sverchok.data_structure import zip_long_repeat, updateNode
 from sverchok.utils.nodes_mixins.sockets_config import ModifierNode
 from sverchok.utils.mesh.separate_loose_mesh_mk2 import separate_mesh_with_analysis, resolve_backend
 
 
-class SvSeparateMeshNodeMk2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
+class SvSeparateMeshNodeMk2(SvMeshTransportMixin, ModifierNode, SverchCustomTreeNode, bpy.types.Node):
     """Separate Loose mesh parts"""
     bl_idname = 'SvSeparateMeshNodeMk2'
     bl_label = 'Separate Loose Parts'
     bl_icon = 'OUTLINER_OB_EMPTY'
     sv_icon = 'SV_SEPARATE_LOOSE_PARTS'
+
+    mesh_component_inputs = ('Vertices', 'Edges', 'Polygons')
+    mesh_component_outputs = mesh_component_inputs
+    mesh_input_mode: mesh_input_mode_property()
+    mesh_output_mode: mesh_output_mode_property()
 
     backend: EnumProperty(
         name='Backend',
@@ -82,6 +89,8 @@ class SvSeparateMeshNodeMk2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
 
     def load_from_json(self, node_data, import_version):
         self._ensure_sockets()
+        self._sync_geometry(self.inputs, self.mesh_component_inputs, self.mesh_input_mode)
+        self._sync_geometry(self.outputs, self.mesh_component_outputs, self.mesh_output_mode)
 
     def draw_buttons(self, context, layout):
         layout.prop(self, 'connectivity', text='')
@@ -90,18 +99,22 @@ class SvSeparateMeshNodeMk2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
             layout.label(text='Using Python fallback')
 
     def draw_buttons_ext(self, context, layout):
+        self.draw_geometry_modes(layout)
         layout.prop(self, 'numpy_output')
         layout.prop(self, 'include_isolated')
         layout.prop(self, 'group_by_mesh')
 
     def process(self):
-        linked = tuple(s.is_linked for s in self.outputs)
+        outputs = self.outputs if 'Mesh' not in self.outputs else [s for s in self.outputs if s.name != 'Mesh']
+        linked = tuple(s.is_linked for s in outputs)
+        want_mesh = self.mesh_output_linked()
+        if want_mesh:
+            linked = (True, True, True, *linked[3:])
         if not any(linked):
             return
-        vertices = self.inputs['Vertices'].sv_get(deepcopy=False, default=[])
-        edges = self.inputs['Edges'].sv_get(deepcopy=False, default=[[]])
-        polygons = self.inputs['Polygons'].sv_get(deepcopy=False, default=[[]])
-        result = [[] for _ in self.outputs]
+        vertices, edges, polygons = self.read_geometry(defaults=([], [[]], [[]]), flatten=True)
+        result = [[] for _ in linked]
+        mesh_result = [] if want_mesh else None
         if len(vertices):
             for mesh_index, (v, e, p) in enumerate(zip_long_repeat(
                     vertices, edges if len(edges) else [[]],
@@ -111,6 +124,12 @@ class SvSeparateMeshNodeMk2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
                     numpy_output=self.numpy_output,
                     include_isolated=self.include_isolated, component_ids=linked[7],
                     connectivity=self.connectivity)
+                if want_mesh:
+                    meshes = [SvMesh(v, e, p) for v, e, p in zip(*parts[:3])]
+                    if self.group_by_mesh:
+                        mesh_result.append(meshes)
+                    else:
+                        mesh_result.extend(meshes)
                 for out, data, want in zip(result, parts, linked):
                     if want:
                         if self.group_by_mesh:
@@ -127,7 +146,9 @@ class SvSeparateMeshNodeMk2(ModifierNode, SverchCustomTreeNode, bpy.types.Node):
                     result[7].append(component_ids)
                 if linked[8]:
                     result[8].append([count])
-        for socket, data in zip(self.outputs, result):
+        if want_mesh:
+            self.outputs['Mesh'].sv_set(mesh_result)
+        for socket, data in zip(outputs, result):
             if socket.is_linked:
                 socket.sv_set(data)
 

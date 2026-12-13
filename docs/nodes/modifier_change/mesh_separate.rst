@@ -187,3 +187,12 @@ node, connect edges and polygons to their respective sockets.
 * Viz-> :doc:`Viewer Draw </nodes/viz/viewer_draw_mk4>`
 
 
+
+Mesh sockets
+------------
+
+Geometry Input and Geometry Output in the N-panel enable Mesh transport.
+The separation kernel and all analysis outputs remain unchanged. Mesh
+inputs are flattened into a list of source objects. Group by Mesh keeps
+one list of parts per source object, including empty groups when all
+vertices are excluded. Both output mode shares the generated components.
