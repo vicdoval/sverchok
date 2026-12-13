@@ -28,6 +28,7 @@ There are several ways to create nodes in Sverchok:
     All panels <panels>
     Input socket menus <input_menus>
     Output socket menus <socket_menus>
+    Mesh sockets <mesh_sockets>
     node_shields
     preferences
     shortcuts
