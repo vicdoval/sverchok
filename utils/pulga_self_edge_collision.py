@@ -9,6 +9,7 @@ factor. Detection uses current, not initial, particle positions.
 
 import math
 import numpy as np
+from sverchok.utils.pulga_contact_bvh import ContactBVHCache, _prepare_contact_bvh, _query_contact_bvh
 
 try:
     from sverchok.dependencies import numba
@@ -53,7 +54,7 @@ def _normal_at_zero(dx, dy, dz, rvx, rvy, rvz):
     return nx * scale, ny * scale, nz * scale
 
 
-def _contact_loop(verts, vel, rads, edges, strengths, edge_radii, dampings):
+def _contact_loop(verts, vel, rads, edges, strengths, edge_radii, dampings, use_bvh, cached_tree, cached_order, cached_base):
     """Reference implementation; also JIT-compiled by Numba when available.
 
     Intentionally serial: endpoint forces may receive simultaneous writes from
@@ -61,24 +62,44 @@ def _contact_loop(verts, vel, rads, edges, strengths, edge_radii, dampings):
     """
     count = verts.shape[0]
     out = np.zeros((count, 3), dtype=np.float64)
+    geometry = np.empty((len(edges), 10), dtype=np.float64)
+    for j in range(len(edges)):
+        a, b = edges[j, 0], edges[j, 1]
+        ax, ay, az = verts[a, 0], verts[a, 1], verts[a, 2]
+        bx, by, bz = verts[b, 0], verts[b, 1], verts[b, 2]
+        dx, dy, dz = bx - ax, by - ay, bz - az
+        geometry[j, 0] = min(ax, bx)
+        geometry[j, 1] = min(ay, by)
+        geometry[j, 2] = min(az, bz)
+        geometry[j, 3] = max(ax, bx)
+        geometry[j, 4] = max(ay, by)
+        geometry[j, 5] = max(az, bz)
+        geometry[j, 6] = dx
+        geometry[j, 7] = dy
+        geometry[j, 8] = dz
+        geometry[j, 9] = dx * dx + dy * dy + dz * dz
+    tree, order, base = _prepare_contact_bvh(geometry, use_bvh, cached_tree, cached_order, cached_base)
+    stack = np.empty(64, dtype=np.int64)
+    candidates = np.empty(len(edges), dtype=np.int64)
     for i in range(count):
         px, py, pz = verts[i, 0], verts[i, 1], verts[i, 2]
         radius = rads[i] + edge_radii[i]
         if radius <= 0 or strengths[i] <= 0 and dampings[i] <= 0:
             continue
-        for j in range(edges.shape[0]):
+        candidate_count = (_query_contact_bvh(tree, order, base, px, py, pz, radius, stack, candidates)
+                           if base else len(edges))
+        for candidate in range(candidate_count):
+            j = candidates[candidate] if base else candidate
             a, b = edges[j, 0], edges[j, 1]
             if i == a or i == b or a == b:
                 continue
-            ax, ay, az = verts[a, 0], verts[a, 1], verts[a, 2]
-            bx, by, bz = verts[b, 0], verts[b, 1], verts[b, 2]
-            # Broad phase: reject outside a capsule's enclosing AABB.
-            if (px < min(ax, bx) - radius or px > max(ax, bx) + radius or
-                py < min(ay, by) - radius or py > max(ay, by) + radius or
-                pz < min(az, bz) - radius or pz > max(az, bz) + radius):
+            if (px < geometry[j, 0] - radius or px > geometry[j, 3] + radius or
+                py < geometry[j, 1] - radius or py > geometry[j, 4] + radius or
+                pz < geometry[j, 2] - radius or pz > geometry[j, 5] + radius):
                 continue
-            dx, dy, dz = bx - ax, by - ay, bz - az
-            length2 = dx * dx + dy * dy + dz * dz
+            ax, ay, az = verts[a, 0], verts[a, 1], verts[a, 2]
+            dx, dy, dz = geometry[j, 6], geometry[j, 7], geometry[j, 8]
+            length2 = geometry[j, 9]
             if length2 <= 1e-24:
                 t = 0.0
             else:
@@ -111,7 +132,7 @@ def _contact_loop(verts, vel, rads, edges, strengths, edge_radii, dampings):
             out[b, 0] -= fx * w1
             out[b, 1] -= fy * w1
             out[b, 2] -= fz * w1
-    return out
+    return out, tree, order, base
 
 
 if HAS_NUMBA:
@@ -119,26 +140,47 @@ if HAS_NUMBA:
     _normal_at_zero_numba = numba.njit(cache=True)(_normal_at_zero)
 
     @numba.njit(cache=True)
-    def _numba_contacts(verts, vel, rads, edges, strengths, edge_radii, dampings):
+    def _numba_contacts(verts, vel, rads, edges, strengths, edge_radii, dampings, use_bvh, cached_tree, cached_order, cached_base):
         count = verts.shape[0]
         out = np.zeros((count, 3), dtype=np.float64)
+        geometry = np.empty((len(edges), 10), dtype=np.float64)
+        for j in range(len(edges)):
+            a, b = edges[j, 0], edges[j, 1]
+            ax, ay, az = verts[a, 0], verts[a, 1], verts[a, 2]
+            bx, by, bz = verts[b, 0], verts[b, 1], verts[b, 2]
+            dx, dy, dz = bx - ax, by - ay, bz - az
+            geometry[j, 0] = min(ax, bx)
+            geometry[j, 1] = min(ay, by)
+            geometry[j, 2] = min(az, bz)
+            geometry[j, 3] = max(ax, bx)
+            geometry[j, 4] = max(ay, by)
+            geometry[j, 5] = max(az, bz)
+            geometry[j, 6] = dx
+            geometry[j, 7] = dy
+            geometry[j, 8] = dz
+            geometry[j, 9] = dx * dx + dy * dy + dz * dz
+        tree, order, base = _prepare_contact_bvh(geometry, use_bvh, cached_tree, cached_order, cached_base)
+        stack = np.empty(64, dtype=np.int64)
+        candidates = np.empty(len(edges), dtype=np.int64)
         for i in range(count):
             px, py, pz = verts[i, 0], verts[i, 1], verts[i, 2]
             radius = rads[i] + edge_radii[i]
             if radius <= 0 or (strengths[i] <= 0 and dampings[i] <= 0):
                 continue
-            for j in range(edges.shape[0]):
+            candidate_count = (_query_contact_bvh(tree, order, base, px, py, pz, radius, stack, candidates)
+                               if base else len(edges))
+            for candidate in range(candidate_count):
+                j = candidates[candidate] if base else candidate
                 a, b = edges[j, 0], edges[j, 1]
                 if i == a or i == b or a == b:
                     continue
-                ax, ay, az = verts[a, 0], verts[a, 1], verts[a, 2]
-                bx, by, bz = verts[b, 0], verts[b, 1], verts[b, 2]
-                if (px < min(ax, bx) - radius or px > max(ax, bx) + radius or
-                    py < min(ay, by) - radius or py > max(ay, by) + radius or
-                    pz < min(az, bz) - radius or pz > max(az, bz) + radius):
+                if (px < geometry[j, 0] - radius or px > geometry[j, 3] + radius or
+                    py < geometry[j, 1] - radius or py > geometry[j, 4] + radius or
+                    pz < geometry[j, 2] - radius or pz > geometry[j, 5] + radius):
                     continue
-                dx, dy, dz = bx - ax, by - ay, bz - az
-                length2 = dx * dx + dy * dy + dz * dz
+                ax, ay, az = verts[a, 0], verts[a, 1], verts[a, 2]
+                dx, dy, dz = geometry[j, 6], geometry[j, 7], geometry[j, 8]
+                length2 = geometry[j, 9]
                 if length2 <= 1e-24:
                     t = 0.0
                 else:
@@ -171,11 +213,11 @@ if HAS_NUMBA:
                 out[b, 0] -= fx * w1
                 out[b, 1] -= fy * w1
                 out[b, 2] -= fz * w1
-        return out
+        return out, tree, order, base
 
 
 def contact_forces(verts, vel, rads, edges, strengths, edge_radii, dampings,
-                   engine='AUTO'):
+                   engine='AUTO', use_bvh=True, bvh_cache=None):
     """Return contact forces for all particles as a (V, 3) array.
 
     Indices refer to the Pulga solver's *initial particle order*.
@@ -206,9 +248,12 @@ def contact_forces(verts, vel, rads, edges, strengths, edge_radii, dampings,
         raise RuntimeError('Numba engine selected but Numba is unavailable')
     if len(edges) == 0 or count == 0:
         return np.zeros((count, 3), dtype=np.float64)
-    if engine == 'NUMBA' or (engine == 'AUTO' and HAS_NUMBA):
-        return _numba_contacts(verts, vel, rads, edges, strengths, edge_radii, dampings)
-    return _contact_loop(verts, vel, rads, edges, strengths, edge_radii, dampings)
+    cache = bvh_cache if bvh_cache is not None else ContactBVHCache()
+    kernel = _numba_contacts if engine == 'NUMBA' or (engine == 'AUTO' and HAS_NUMBA) else _contact_loop
+    out, tree, order, base = kernel(verts, vel, rads, edges, strengths, edge_radii, dampings,
+                                    use_bvh, *cache.arguments())
+    cache.update(tree, order, base)
+    return out
 
 
 class SvSelfEdgeCollisionForce:
@@ -233,10 +278,12 @@ class SvSelfEdgeCollisionForce:
         self._strength = _fit_parameter(self.strength, ps.v_len, 'Strength')
         self._edge_radius = _fit_parameter(self.edge_radius, ps.v_len, 'Edge Radius')
         self._damping = _fit_parameter(self.damping, ps.v_len, 'Damping')
+        self._bvh_cache = ContactBVHCache()
 
     def add(self, ps):
         if not len(self._edges):
             return
         ps.force_resultant += contact_forces(
             ps.verts, ps.vel, ps.rads, self._edges,
-            self._strength, self._edge_radius, self._damping, self.engine)
+            self._strength, self._edge_radius, self._damping, self.engine,
+            bvh_cache=self._bvh_cache)

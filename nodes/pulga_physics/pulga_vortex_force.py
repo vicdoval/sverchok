@@ -21,7 +21,7 @@ from bpy.props import FloatVectorProperty, BoolProperty, IntProperty, FloatPrope
 
 from sverchok.node_tree import SverchCustomTreeNode
 from sverchok.data_structure import (zip_long_repeat, updateNode)
-from sverchok.utils.pulga_physics_modular_core import SvVortexForce
+from sverchok.utils.pulga_physics_modular_core import SvVortexForce, HAS_NUMBA_DIRECTED_ATTRACTORS
 
 class SvPulgaVortexForceNode(SverchCustomTreeNode, bpy.types.Node):
     """
@@ -55,6 +55,14 @@ class SvPulgaVortexForceNode(SverchCustomTreeNode, bpy.types.Node):
         default=0.0, precision=3, update=updateNode)
 
 
+    use_numba: BoolProperty(name='Use Numba', default=True, update=updateNode,
+        description='Accelerate vortex forces with Numba when available')
+
+    def sv_draw_buttons_ext(self, context, layout):
+        row = layout.row()
+        row.enabled = HAS_NUMBA_DIRECTED_ATTRACTORS
+        row.prop(self, 'use_numba')
+
     def sv_init(self, context):
         self.inputs.new('SvVerticesSocket', "Location").prop_name = 'loc'
         self.inputs.new('SvVerticesSocket', "Direction").prop_name = 'direction'
@@ -86,7 +94,7 @@ class SvPulgaVortexForceNode(SverchCustomTreeNode, bpy.types.Node):
         forces_out = []
         for force in zip_long_repeat(loc, direction, rotation_strength, inflow_strength, forward_strength, max_distance, decay_power):
 
-            forces_out.append(SvVortexForce(*force))
+            forces_out.append(SvVortexForce(*force, use_numba=self.use_numba))
 
 
         self.outputs[0].sv_set([forces_out])

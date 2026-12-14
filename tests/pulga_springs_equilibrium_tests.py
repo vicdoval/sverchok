@@ -61,6 +61,53 @@ class PulgaEquilibriumTests(unittest.TestCase):
         for vertices in results:
             np.testing.assert_allclose(vertices, results[0], atol=1e-10)
 
+    def test_tension_only_equilibrium_starts_slack(self):
+        for method in methods():
+            for jit in (False,True):
+                cable=core.SvSpringsForce([[0,1]],[10.],[1.],[0.],True,jit,tension_only=True)
+                forces=[cable,*analytic_forces()[1:]]
+                result=eq.solve_equilibrium([[0,0,0],[.5,0,0]],[1.],[1.],
+                    forces,tolerance=1e-9,method=method,use_numba=jit)
+                self.assertTrue(result.converged,result.status)
+                np.testing.assert_allclose(result.vertices,[[0,0,0],[1.2,0,0]],atol=1e-9)
+                np.testing.assert_allclose(result.reactions,[[-2,0,0],[0,0,0]],atol=1e-9)
+
+    def test_tension_only_slack_energy_gradient_and_tangent(self):
+        first,second=np.array([0,0]),np.array([1,2])
+        rest,stiffness=np.ones(2),np.array([2.,3.])
+        flags=np.array([True,False])
+        for evaluator in (eq._spring_values,eq._spring_values_numba):
+            if evaluator is None:
+                continue
+            for length in (0.,.5,1.5):
+                verts=np.array([[0.,0.,0.],[length,0.,0.],[.5,0.,0.]])
+                args=(first,second,rest,stiffness,np.full(2,np.inf))
+                energy,gradient,blocks=evaluator(verts,*args,True,flags)
+                extension=max(length-1.,0.)
+                self.assertAlmostEqual(energy,extension**2+.375)
+                np.testing.assert_allclose(gradient[0],[-2*extension,0,0])
+                np.testing.assert_allclose(gradient[1],[1.5,0,0])
+                if length<1.:
+                    np.testing.assert_array_equal(blocks[0],0.)
+                else:
+                    self.assertAlmostEqual(blocks[0,0,0],2.)
+                    h=1e-6
+                    plus,minus=verts.copy(),verts.copy()
+                    plus[0,0]+=h;minus[0,0]-=h
+                    ep,gp,_=evaluator(plus,*args,False,flags)
+                    em,gm,_=evaluator(minus,*args,False,flags)
+                    np.testing.assert_allclose((gp[0]-gm[0])/(2*h),blocks[0,:,0],atol=1e-8)
+
+    def test_tension_only_cannot_support_compressive_load(self):
+        for method in methods():
+            forces=analytic_forces()
+            forces[0]=core.SvSpringsForce([[0,1]],[10.],[1.],[0.],True,tension_only=True)
+            # Both endpoints fixed: a compressed cable has no reaction.
+            result=eq.solve_equilibrium([[0,0,0],[.5,0,0]],[1],[1],
+                [forces[0],core.SvPinForce([0,1],['XYZ'],[],False)],method=method)
+            self.assertTrue(result.converged)
+            np.testing.assert_array_equal(result.reactions,0.)
+
     def test_goals_only_constrain_selected_axes(self):
         for pins in ([0], [True, False], np.array([1, 0], dtype=np.int32)):
             forces = [spring([[0, 1]], [10.], [1.], fixed=True),
