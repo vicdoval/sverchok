@@ -51,6 +51,7 @@
             - SvPolygonGridNode
             - HilbertNode
             - Hilbert3dNode
+            - SvSpaceColonizationNode
             - HilbertImageNode
             - SvImageComponentsNode
             - SvWFCTextureNode
